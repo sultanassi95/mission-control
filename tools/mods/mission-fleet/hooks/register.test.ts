@@ -548,19 +548,23 @@ test('the app is sent each call sign\'s colour with the fleet, as the store keep
   // FIELDKIT was staffed before colours were kept; SHELF, staffed after it, remembers 4.
   seed(on, { consoles: [{ ...FK, staffedAt: EARLY }, { ...SH, staffedAt: '2026-01-02T00:00:00.000Z' }] })
   const held: Record<string, unknown> = { callSignSlots: { SHELF: 4 } }
-  // The standing app setting reads as off, so no supervisor restarts the server the test stops.
-  on('store.get', (_$, e) => ({ value: e.key === 'appAlways' ? false : held[e.key] }))
+  on('store.get', (_$, e) => ({ value: held[e.key] }))
   on('store.set', (_$, e) => {
     held[e.key] = e.value
     return { value: undefined }
   })
+  on('store.delete', (_$, e) => {
+    delete held[e.key]
+    return { value: undefined }
+  })
+  on('session.id', () => ({ value: 'sid-1' }))
   on('agent.list', () => ({ value: [] }))
   on('process.run', () => ({ value: { exitCode: 0, stdout: '/p/tools/mods/mission-fleet\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
   // The app server as the plugin starts it: ready at once, then running until the test ends it.
   let end: () => void = () => undefined
   const ended = new Promise<void>(resolve => (end = resolve))
   on('process.spawn', async function* () {
-    yield { stream: 'stdout' as const, text: '{"type":"ready","port":4999,"profile":"demo"}\n' }
+    yield { stream: 'stdout' as const, text: '{"type":"ready","port":4999,"name":"demo","profile":"demo"}\n' }
     await ended
     return { value: { code: 0, signal: null } }
   })
@@ -580,6 +584,251 @@ test('the app is sent each call sign\'s colour with the fleet, as the store keep
     await person($, 'app stop')
     // Lets the push loop's wait and the start's timeout run out, so nothing outlives the test.
     await clock.advance(10_000)
+  }
+})
+
+// ---- One app per named session (MC-187) ----
+
+const DAY = 24 * 3_600_000
+// The world an app test runs in: the plugin's store, the session's id, and each server the plugin
+// spawns, ready at once under the name it was given (else its profile's) and running until ended.
+// deno-lint-ignore no-explicit-any
+const appWorld = (on: any, initial: Record<string, unknown> = {}) => {
+  const w = { held: { ...initial } as Record<string, unknown>, id: 'sid-1', spawns: [] as Record<string, string>[], ends: [] as (() => void)[] }
+  on('session.id', () => ({ value: w.id }))
+  on('store.get', (_$: unknown, e: { key: string }) => ({ value: w.held[e.key] }))
+  on('store.set', (_$: unknown, e: { key: string; value: unknown }) => {
+    w.held[e.key] = e.value
+    return { value: undefined }
+  })
+  on('store.delete', (_$: unknown, e: { key: string }) => {
+    delete w.held[e.key]
+    return { value: undefined }
+  })
+  on('store.keys', () => ({ value: Object.keys(w.held) }))
+  on('agent.list', () => ({ value: [] }))
+  on('process.run', () => ({ value: { exitCode: 0, stdout: '/p/tools/mods/mission-fleet\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('http.fetch', () => ({ value: { status: 204, ok: true, headers: {}, text: '' } }))
+  on('process.spawn', async function* (_$: unknown, e: { env?: Record<string, string> }) {
+    w.spawns.push(e.env ?? {})
+    const ended = new Promise<void>(resolve => w.ends.push(resolve))
+    yield { stream: 'stdout' as const, text: `${JSON.stringify({ type: 'ready', port: 4999, name: e.env?.MCAPP_SESSION ?? 'demo', profile: 'demo' })}\n` }
+    await ended
+    return { value: { code: 0, signal: null } }
+  })
+  return w
+}
+// Ends every server, then stops the app, and lets the waits run out, so nothing outlives the test.
+const appDone = async ($: Engine, w: { ends: (() => void)[] }, clock: { advance: (ms: number) => Promise<unknown> }) => {
+  w.ends.forEach(end => end())
+  await person($, 'app stop')
+  await clock.advance(10_000)
+}
+// Session start begins the watch loop's ten-minute wait. On a mocked clock that wait is let go after the
+// test, and the loop then reads an environment already gone, so these tests answer waits themselves.
+// The test runtime has timers; the mod's type library (es2023) does not declare them.
+declare function setTimeout(run: () => void, ms: number): unknown
+const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
+const until = async (done: () => boolean) => {
+  for (let i = 0; i < 30 && !done(); i++) await pause(10)
+}
+// A session start as the engine runs one, with the registrations it makes answered.
+// deno-lint-ignore no-explicit-any
+const sessionStarts = async ($: Engine, on: any) => {
+  on('command.register', (_$: unknown, e: { name: string }) => ({ value: { command: e.name } }))
+  on('agent.register', (_$: unknown, e: { name: string }) => ({ value: { agent: e.name } }))
+  on('tool.register', (_$: unknown, e: { name: string }) => ({ value: { tool: e.name } }))
+  on('session.start', () => ({ cwd: '/p' }))
+  on('fs.write', () => ({ value: undefined }))
+  await $.session.start({ cwd: '/p' } as Parameters<Engine['session']['start']>[0])
+}
+
+test('/console app <name> starts the server under that name and keeps the name for this session', async ($, on) => {
+  portfolio(on)
+  const clock = mock.clock(on, { now: Date.parse(ASKED_AT) })
+  const w = appWorld(on)
+  try {
+    expect((await person($, 'app Alpha')).text).toContain('Mission Control App (alpha, demo profile)')
+    expect(w.spawns[0]?.MCAPP_SESSION).toBe('alpha')
+    expect(w.spawns[0]?.MCAPP_SESSION_ID).toBe('sid-1')
+    expect(w.held['app:sid-1']).toEqual({ name: 'alpha', at: expect.any(String), sid: 'sid-1' })
+    // A second name while it runs changes nothing: the app keeps the name it has.
+    expect((await person($, 'app beta')).text).toContain('The app is already running as alpha')
+    expect(w.spawns).toHaveLength(1)
+    expect((w.held['app:sid-1'] as { name: string }).name).toBe('alpha')
+  } finally {
+    await appDone($, w, clock)
+  }
+  expect(w.held['app:sid-1']).toBeUndefined()
+})
+
+test('a bad session name is refused and nothing spawns', async ($, on) => {
+  portfolio(on)
+  const w = appWorld(on)
+  for (const bad of ['Bad_Name', 'a.b', '../x', 'x'.repeat(41), 'two words']) {
+    expect((await person($, `app ${bad}`)).text).toBe('A session name is letters, digits and dashes, 1 to 40 characters.')
+  }
+  expect((await person($, 'app stop')).text).toContain('not running')
+  expect(w.spawns).toHaveLength(0)
+  expect(Object.keys(w.held)).toEqual([])
+})
+
+test('/console app with no name leaves the name to the server, which uses the profile', async ($, on) => {
+  portfolio(on)
+  const clock = mock.clock(on, { now: Date.parse(ASKED_AT) })
+  const w = appWorld(on)
+  try {
+    expect((await person($, 'app')).text).toContain('Mission Control App (demo, demo profile)')
+    expect(w.spawns[0]?.MCAPP_SESSION).toBeUndefined()
+    expect(w.spawns[0]?.MCAPP_SESSION_ID).toBe('sid-1')
+    expect(w.held['app:sid-1']).toEqual({ at: expect.any(String), sid: 'sid-1' })
+  } finally {
+    await appDone($, w, clock)
+  }
+})
+
+test('session start with a name kept for this session starts the server under it', async ($, on) => {
+  portfolio(on)
+  const w = appWorld(on, { 'app:sid-1': { name: 'alpha', at: new Date(Date.now() - DAY).toISOString() } })
+  on('session.end', (_$, e) => ({ sessionId: e.sessionId }))
+  // The watch loop's wait is refused, which ends that loop at once; the app's short waits pass in real time, cut tenfold.
+  on('clock.sleep', async (_$, e) => {
+    if (e.ms > 60_000) return { deny: 'no long waits in this test' }
+    await pause(Math.min(e.ms, 1000) / 10)
+    return { value: undefined }
+  })
+  try {
+    await sessionStarts($, on)
+    await until(() => w.spawns.length > 0)
+    expect(w.spawns).toHaveLength(1)
+    expect(w.spawns[0]?.MCAPP_SESSION).toBe('alpha')
+  } finally {
+    // The session ends, then its server: the supervisor finds nothing wanted and stops without a wait.
+    await $.session.end({ reason: 'prompt_input_exit', sessionId: 'sid-1', resume: { id: 'sid-1' } } as Parameters<Engine['session']['end']>[0])
+    w.ends.forEach(end => end())
+    await pause(50)
+  }
+  expect(w.held['app:sid-1']).toBeUndefined()
+})
+
+test('appAlways is deleted at session start and never acted on', async ($, on) => {
+  portfolio(on)
+  const w = appWorld(on, { appAlways: true })
+  await sessionStarts($, on)
+  await until(() => w.spawns.length > 0)
+  expect(w.spawns).toHaveLength(0)
+  expect('appAlways' in w.held).toBe(false)
+})
+
+test('a name kept more than 14 days ago is pruned at session start, whichever session kept it', async ($, on) => {
+  portfolio(on)
+  const old = new Date(Date.now() - 15 * DAY).toISOString()
+  const w = appWorld(on, {
+    'app:sid-1': { name: 'alpha', at: old },
+    'app:sid-old': { name: 'beta', at: old },
+    'app:sid-other': { name: 'gamma', at: new Date().toISOString() },
+    callSignSlots: { FIELDKIT: 0 },
+  })
+  await sessionStarts($, on)
+  await until(() => w.spawns.length > 0)
+  expect(w.spawns).toHaveLength(0)
+  expect(Object.keys(w.held).sort()).toEqual(['app:sid-other', 'callSignSlots'])
+})
+
+test('session.end: an intended end forgets the name, a clear or a resume keeps it', async ($, on) => {
+  portfolio(on)
+  const clock = mock.clock(on, { now: Date.parse(ASKED_AT) })
+  const w = appWorld(on)
+  on('session.end', (_$, e) => ({ sessionId: e.sessionId }))
+  const ends = (reason: string, sessionId = 'sid-1') => $.session.end({ reason, sessionId, resume: { id: sessionId } } as Parameters<Engine['session']['end']>[0])
+  try {
+    await person($, 'app alpha')
+    // Another session's end (a Controller's, say) never forgets this session's name.
+    for (const reason of ['other', 'prompt_input_exit', 'logout']) {
+      await ends(reason, 'sid-bg')
+      expect(w.held['app:sid-1']).toBeDefined()
+    }
+    await ends('clear')
+    expect(w.held['app:sid-1']).toBeDefined()
+    await ends('resume')
+    expect(w.held['app:sid-1']).toBeDefined()
+    await ends('prompt_input_exit')
+    expect(w.held['app:sid-1']).toBeUndefined()
+    // Its server ends with the session; nothing starts it again.
+    w.ends.forEach(end => end())
+    await clock.settle()
+    expect(w.spawns).toHaveLength(1)
+    await person($, 'app alpha')
+    expect(w.spawns).toHaveLength(2)
+    await ends('logout')
+    expect(w.held['app:sid-1']).toBeUndefined()
+    w.ends.forEach(end => end())
+    await clock.settle()
+    await person($, 'app alpha')
+    await ends('other')
+    expect(w.held['app:sid-1']).toBeUndefined()
+  } finally {
+    await appDone($, w, clock)
+  }
+})
+
+test('after a clear the name follows the new session id at Flight\'s next turn', async ($, on) => {
+  portfolio(on)
+  const clock = mock.clock(on, { now: Date.parse(ASKED_AT) })
+  const w = appWorld(on)
+  on('turn.start', (_$, e) => ({ turnId: e.turnId }))
+  try {
+    await person($, 'app alpha')
+    w.id = 'sid-2'
+    await $.turn.start({ text: 'hi', turnId: 'flight-1' } as Parameters<Engine['turn']['start']>[0])
+    await clock.settle()
+    expect(w.held['app:sid-1']).toBeUndefined()
+    expect(w.held['app:sid-2']).toEqual({ name: 'alpha', at: expect.any(String), sid: 'sid-1' })
+    expect(w.spawns).toHaveLength(1)
+    // The server ends: it is started again under the id it was first spawned with, which its
+    // registry entry carries, so it can replace a server of its own left behind.
+    w.ends.forEach(end => end())
+    await clock.advance(10_000)
+    expect(w.spawns).toHaveLength(2)
+    expect(w.spawns[1]?.MCAPP_SESSION_ID).toBe('sid-1')
+  } finally {
+    await appDone($, w, clock)
+  }
+  expect(w.held['app:sid-2']).toBeUndefined()
+})
+
+test('a turn of Flight\'s with a name kept and no server running starts it again, as after a reload', async ($, on) => {
+  portfolio(on)
+  const clock = mock.clock(on, { now: Date.parse(ASKED_AT) })
+  const w = appWorld(on, { 'app:sid-1': { name: 'alpha', at: new Date().toISOString() } })
+  on('turn.start', (_$, e) => ({ turnId: e.turnId }))
+  try {
+    await $.turn.start({ text: 'hi', turnId: 'flight-1' } as Parameters<Engine['turn']['start']>[0])
+    await clock.settle()
+    expect(w.spawns).toHaveLength(1)
+    expect(w.spawns[0]?.MCAPP_SESSION).toBe('alpha')
+  } finally {
+    await appDone($, w, clock)
+  }
+})
+
+test('a session that keeps its app running keeps its name past the 14 days: each restart renews it', async ($, on) => {
+  portfolio(on)
+  const clock = mock.clock(on, { now: Date.parse(ASKED_AT) })
+  // The wish's age is read off the wall clock, which the mocked clock does not move: this one turns
+  // 14 days old half a second into the test, while its server runs.
+  const w = appWorld(on, { 'app:sid-1': { name: 'alpha', at: new Date(Date.now() - 14 * DAY + 500).toISOString(), sid: 'sid-1' } })
+  on('turn.start', (_$, e) => ({ turnId: e.turnId }))
+  try {
+    await $.turn.start({ text: 'hi', turnId: 'flight-1' } as Parameters<Engine['turn']['start']>[0])
+    await clock.settle()
+    expect(w.spawns).toHaveLength(1)
+    await pause(800)
+    w.ends.forEach(end => end())
+    await clock.advance(10_000)
+    expect(w.spawns).toHaveLength(2)
+  } finally {
+    await appDone($, w, clock)
   }
 })
 
@@ -1096,8 +1345,10 @@ test('the app\'s Dismiss closes a to-do and tells no one; its Done goes through 
     prompts.push(e.text)
     return { text: e.text }
   })
-  on('store.get', (_$, e) => ({ value: e.key === 'appAlways' ? false : undefined }))
+  on('store.get', () => ({ value: undefined }))
   on('store.set', () => ({ value: undefined }))
+  on('store.delete', () => ({ value: undefined }))
+  on('session.id', () => ({ value: 'sid-1' }))
   on('agent.list', () => ({ value: [] }))
   on('process.run', () => ({ value: { exitCode: 0, stdout: '/p/tools/mods/mission-fleet\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
   on('http.fetch', () => ({ value: { status: 204, ok: true, headers: {}, text: '' } }))
@@ -1106,7 +1357,7 @@ test('the app\'s Dismiss closes a to-do and tells no one; its Done goes through 
   let end: () => void = () => undefined
   const ended = new Promise<void>(resolve => (end = resolve))
   on('process.spawn', async function* () {
-    yield { stream: 'stdout' as const, text: '{"type":"ready","port":4999,"profile":"demo"}\n' }
+    yield { stream: 'stdout' as const, text: '{"type":"ready","port":4999,"name":"demo","profile":"demo"}\n' }
     yield { stream: 'stdout' as const, text: `${JSON.stringify({ type: 'op', id: 1, op: 'console', text: 'dismiss-gate MI9', at: ASKED_AT })}\n` }
     yield { stream: 'stdout' as const, text: `${JSON.stringify({ type: 'op', id: 2, op: 'console', text: 'done MI10', at: ASKED_AT })}\n` }
     await ended

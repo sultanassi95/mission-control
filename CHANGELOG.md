@@ -6,7 +6,21 @@ changes should never reach you silently.
 
 ## Unreleased (pre-publish)
 
-- 2026-10-22 (latest): open a file a session wrote on the Mac from the phone
+- 2026-12-04 (latest): one Mission Control App per named session (MC-187).
+  `/console app <name>` starts the app for that session under the name, so
+  several sessions of one Claude profile each run their own; `/console app`
+  with no name uses the profile's name, as before. A name is unique on the
+  Mac: a second server under a held name is refused, naming the holder's
+  process and profile. The page's switcher lists sessions by name with the
+  profile beneath, routes through `/p/<name>/` and remembers the last one per
+  browser; a browser that remembered a profile opens the session of that name
+  once. The app stops only on `/console app stop` or when its session ends,
+  and comes back by itself after the server dies, a plugin reload or a crash.
+  The standing per-profile setting is gone: the app runs only in a session
+  where `/console app` was typed. Restart every running app after this
+  update: an older server holding the front door answers without names.
+
+- 2026-10-22: open a file a session wrote on the Mac from the phone
   (MC-172), one shared file at a time. Nothing is reachable by default: the
   founder or Flight runs `/share <path>` (the new `share` skill) to share one
   file and get its tailnet link, `/share --list` and `/share --revoke <path>`.

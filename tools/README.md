@@ -356,9 +356,10 @@ Poll and Loops. `app/server.mjs` is Node standard library only, with no build
 step. You do not run it by hand: `/console app` starts it from the mod, and
 `/console app stop` ends it.
 
-- One server runs per Claude profile. The one holding port 4777 is the front
-  door: it serves the app and routes `/p/<profile>/` to the other profiles'
-  servers, so one URL covers every profile.
+- One server runs per named session (`/console app <name>`; no name means the
+  profile's name). The one holding port 4777 is the front door: it serves the
+  app and routes `/p/<name>/` to the other sessions' servers, so one URL covers
+  every session.
 - It listens on 127.0.0.1 only. Reaching it from a phone is through
   `tailscale serve`, never a public tunnel: `framework/remote-access.md`.
 - The design, tokens and states: `app/DESIGN.md`. The token ratchet is held at

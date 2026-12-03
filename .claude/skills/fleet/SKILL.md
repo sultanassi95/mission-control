@@ -56,7 +56,7 @@ flowchart LR
 | `/console answer <n\|text>[ \| <n\|text>]` | **the founder's alone**: answers a question Flight sent to the app, from the Mac (an option number or free text, ` \| ` between several questions); a Controller's question is answered this way too |
 | `/console stand-down <sign>` | asks the Controller for a dated handoff to the front's progress log and lists it stood down as soon as the request is delivered; the Controller writes the handoff, reports it and ends |
 | `/console dismiss <sign>` | the end, nothing written (tests, or no work done) |
-| `/console app [stop]` | **the founder's alone**: starts the Front Room on 127.0.0.1 and makes it a standing setting for this profile: it starts in every session of the profile, restarts after a plugin reload or a crash, and `/console app stop` stops it and turns the setting off |
+| `/console app [<name>\|stop]` | **the founder's alone**: starts this session's Front Room on 127.0.0.1 under `<name>` (no name: the profile's name), one app per named session; it comes back by itself after the server dies, a plugin reload or a crash, and stops only on `/console app stop` or when the session ends |
 
 ## How Flight staffs
 

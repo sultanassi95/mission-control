@@ -8,8 +8,8 @@
 flowchart LR
   P["phone, any network<br/>Tailscale app on"] -->|"WireGuard, end to end"| M["the machine<br/>tailscale serve (HTTPS, tailnet only)"]
   M --> D["127.0.0.1:4777<br/>front door"]
-  D -->|"/p/work/*"| A["one app server<br/>per Claude profile"]
-  D -->|"/p/personal/*"| A2["another profile's server"]
+  D -->|"/p/alpha/*"| A["one app server<br/>per named session"]
+  D -->|"/p/beta/*"| A2["another session's server"]
   A <-->|state, relayed taps| F["Flight<br/>via the mission-fleet mod"]
 ```
 
@@ -21,7 +21,7 @@ flowchart LR
 | Tailscale `serve` | anyone not signed into the founder's tailnet | a device the founder added to the tailnet |
 | Tailnet sign-in | a request that does not come through `tailscale serve` on this Mac's own tailnet name, or that carries another Tailscale login | a same-user process that sets both headers itself |
 | App token | other local web pages, other browsers, a stale link | a same-user process that reads the token file or the session transcript where the link was printed |
-| Fleet guard | Controllers and their back rooms reaching the app's ports (4777 to 4797) or naming the app's home (`~/.mission-control`: the token and the profile registry) in a command or a tool call | a path spelled so the guard cannot see it (a glob, a value assembled by a pipeline or an interpreter, a copy of the home folder read later), and a script file an agent writes and runs later (see the guard's header); closing these takes an OS-level boundary; a same-user process outside the fleet can read the token file |
+| Fleet guard | Controllers and their back rooms reaching the app's ports (4777 to 4797) or naming the app's home (`~/.mission-control`: the token and the session registry) in a command or a tool call | a path spelled so the guard cannot see it (a glob, a value assembled by a pipeline or an interpreter, a copy of the home folder read later), and a script file an agent writes and runs later (see the guard's header); closing these takes an OS-level boundary; a same-user process outside the fleet can read the token file |
 
 ## How a request is let in
 
@@ -35,26 +35,32 @@ uploads, `/file`, `/file-ticket`, `/files.json`, `/p/*`) is accepted on either o
   Tailscale client; with Tailscale absent, the token is the only way in. Funnel
   requests carry no login.
 - **The app token.** One persistent token, kept at `~/.mission-control/app-token`
-  (mode 0600) and shared by every profile's server. The first server writes it,
+  (mode 0600) and shared by every session's server. The first server writes it,
   the rest read it, and it survives restarts. Revoke it by deleting the file and
-  restarting every profile's app; the next start issues a new one.
+  restarting every session's app; the next start issues a new one.
 
 The Host header must be loopback or a Tailscale name, and a POST must come from
 the page's own origin.
 
-## One front door, one server per profile
+## One front door, one server per named session
 
-Each Claude profile (work, personal, and so on) runs its own app server. They all
-try to hold port 4777; whichever holds it is the front door, serves the page and
-routes `/p/<profile>/*` to that profile's server, so the door survives any one
-session closing. The app opens on a profile whose session is running: the one
-this browser showed last, else the profile whose server holds the front door,
-else the first by name. The header's profile switcher shows while two or more
-run. All of them share the one token.
+Each session that runs `/console app <name>` runs its own app server under that
+name. `/console app` with no name uses the session's Claude profile name (work,
+personal, and so on), so one session per profile works as before and several
+sessions of one profile each get their own. A name is unique on the Mac: a
+second server under a name already held is refused, naming the holder's process
+and profile. The servers all try to hold port 4777; whichever holds it is the
+front door, serves the page and routes `/p/<name>/*` to that session's server,
+so the door survives any one session closing. The app opens on a session that
+is running: the one this browser showed last, else the session whose server
+holds the front door, else the first by name. The header's session switcher
+lists each session by name with its profile beneath, and shows while two or
+more run. All of them share the one token.
 
-Once `/console app` has run, the app is a standing setting for the profile: every
-session starts it and a supervisor restarts it when the server dies.
-`/console app stop` turns that off.
+The app runs only in a session where `/console app` was typed, and stops only
+on `/console app stop` or when that session ends. Anything else that takes it
+down (the server dying, a plugin reload, Claude itself crashing and the session
+resumed) brings it back under the same name by itself.
 
 ## What the app does
 
@@ -125,8 +131,9 @@ session starts it and a supervisor restarts it when the server dies.
 
 ## Each time
 
-1. At the terminal: `/console app` starts the app and prints its link. This is
-   needed once; after that the app is always on for the profile.
+1. At the terminal: `/console app` starts the app and prints its link. It runs
+   in the session where it was typed, and comes back by itself after a crash or
+   a reload, until `/console app stop` or that session ends.
 2. Serve it to the tailnet: `tailscale serve --bg 4777` (the port the link
    names). The HTTPS name is `https://<machine>.<tailnet>.ts.net`.
 3. On the phone: open `https://<machine>.<tailnet>.ts.net/`. Signed in to the

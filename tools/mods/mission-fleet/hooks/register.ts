@@ -25,10 +25,17 @@ const pollSeq = atom({ plugin: 'mission-fleet', key: 'pollSeq' } as const, 0)
 const watches = atom({ plugin: 'mission-fleet', key: 'watches' } as const, [] as PrWatch[])
 const WATCH_EVERY = 10 * 60_000
 let watching = false
-// The founder's /console app is a standing setting for this profile (kept in $.store across
-// sessions): while it is on, every session keeps its app running, starting it at session start and
-// after a plugin reload, and restarting it when the server dies. /console app stop turns it off.
-const APP_ALWAYS = 'appAlways'
+// /console app [name] runs the app in this session under that name. The wish is kept in $.store
+// under the session's id, so a dead server, a plugin reload or a resumed session brings the app back;
+// /console app stop and the session's end forget it. A wish older than APP_TTL is pruned; each start
+// of the server renews it. Its sid is the id the server was first spawned with, kept across a /clear.
+const appKey = (id: string) => `app:${id}`
+const APP_NAME = /^[a-z0-9-]{1,40}$/
+const APP_TTL = 14 * 24 * 3_600_000
+// Read once more only to delete it: the per-profile setting the per-session wish replaced.
+const OLD_APP_ALWAYS = 'appAlways'
+// The session id the wish is kept under in this process; a /clear moves it at Flight's next turn.
+let appSession: string | undefined
 let supervising = false
 // Each call sign's colour in the app, also kept in $.store, so a Controller keeps its colour after a
 // reload and in the next session. Placings run one at a time, so two staffings cannot take one colour.
@@ -36,7 +43,7 @@ const SLOTS_KEY = 'callSignSlots'
 let slotChain: Promise<unknown> = Promise.resolve()
 
 // The app bridge: one server per session, started by /console app.
-type App = { port?: number; token: string; key: string; stop: () => Promise<unknown>; stateFile: string; httpOk?: boolean; profile?: string; tokenFile?: string; ended?: Promise<void> }
+type App = { port?: number; token: string; key: string; stop: () => Promise<unknown>; stateFile: string; httpOk?: boolean; name?: string; profile?: string; tokenFile?: string; ended?: Promise<void> }
 let app: App | undefined
 // What the app shows about Flight itself: is a turn running, is it waiting on a question at the terminal.
 let flightBusy = false
@@ -94,7 +101,7 @@ const USAGE = [
   '  /console retune <call-sign> <model|-> [<effort>]',
   '  /console list',
   '  /console call <call-sign> <message>',
-  '  /console app [stop]                 (start or stop the local Mission Control App on 127.0.0.1)',
+  '  /console app [name|stop]            (start this session\'s Mission Control App on 127.0.0.1 under a name, or stop it)',
   '  /console stand-down <call-sign>      (writes a dated handoff to the front\'s progress.md)',
   '  /console dismiss <call-sign>         (ends it with nothing written: a test, or no work done)',
   '  /console answer <n|text>[ | <n|text>] (answers the question Flight sent to the app, from the Mac)',
@@ -214,13 +221,24 @@ export const register: Register = on => {
       await askQueue($)
     })
     await step('app.supervise', async () => {
-      if ((await $.store.get(APP_ALWAYS).catch(() => false)) === true) void superviseApp($)
+      await pruneApps($).catch((err: unknown) => log($, 'session.start', 'app.prune', `failed: ${String(err).slice(0, 160)}`))
+      if (await wantedApp($)) void superviseApp($).catch(() => undefined)
     })
     await step('tool.register', () => $.tool.register({
       name: TOOL,
       description: `Flight's console fleet. Pass the same arguments as the /console command.\n${USAGE}\n${MARKER_RULE}`,
       inputSchema: { type: 'object', properties: { args: { type: 'string', description: 'e.g. "staff fieldkit --model sonnet"' } }, required: ['args'] },
     }))
+    return next(e)
+  })
+
+  // Leaving the session ends its app for good; a /clear or a resume goes on in this process, so the app stays.
+  on('session.end', async ($, e, next) => {
+    if (e.reason === 'prompt_input_exit' || e.reason === 'logout' || e.reason === 'other') {
+      // Only this session's own end: a Controller's background session ends with its own id.
+      const id = appSession ?? (await $.session.id().catch(() => undefined))
+      if (e.sessionId === id) await $.store.delete(appKey(id)).catch(() => undefined)
+    }
     return next(e)
   })
 
@@ -405,8 +423,8 @@ export const register: Register = on => {
       flightActivity = 'Thinking'
       if (app) void pushState($, app).catch(() => undefined)
       // A plugin load that skips session.start (its folder changed mid-session) starts no supervisor,
-      // so every turn of Flight's makes sure one is running while the standing setting is on.
-      if (!supervising && (await $.store.get(APP_ALWAYS).catch(() => false)) === true) void superviseApp($)
+      // so every turn of Flight's makes sure one is running while this session wants the app.
+      void followApp($).catch(() => undefined)
     }
     return started
   })
@@ -580,14 +598,21 @@ async function runConsole($: EngineInterface, args: string, fromPerson: boolean)
 
   if (verb === 'app') {
     if (!fromPerson) return 'The app is started by the founder: type /console app.'
-    if (rest[0] === 'stop') {
-      await $.store.set(APP_ALWAYS, false)
+    const name = rest[0]?.toLowerCase()
+    if (name === 'stop') {
+      await forgetApp($)
       return stopApp($)
     }
-    await $.store.set(APP_ALWAYS, true)
-    const text = await startApp($)
-    void superviseApp($)
-    return `${text}\nIt now runs in every session of this profile and restarts itself; /console app stop turns that off.`
+    if (rest.length > 1 || (name !== undefined && !APP_NAME.test(name))) return 'A session name is letters, digits and dashes, 1 to 40 characters.'
+    if (app?.port) return startApp($, name)
+    const sid = await rememberApp($, name)
+    const text = await startApp($, name, sid)
+    if (!currentApp()?.port) {
+      await forgetApp($)
+      return text
+    }
+    void superviseApp($).catch(() => undefined)
+    return text
   }
 
   if (verb === 'poll') {
@@ -1339,8 +1364,8 @@ async function answerAsk($: EngineInterface, raw: string): Promise<string> {
   return r.ok ? `Answered: ${Object.values(answers).join(' | ')}` : 'That answer did not reach Flight; try again or answer in the app.'
 }
 
-async function startApp($: EngineInterface): Promise<string> {
-  if (app?.port) return `The app is already running for this profile (its server on 127.0.0.1:${app.port}, the front door on ${APP_PORT}). The link was printed when it started; the token is kept in ${app.tokenFile ?? 'the app token file'}, and deleting that file then restarting every profile's app issues a new one.`
+async function startApp($: EngineInterface, name?: string, sid?: string): Promise<string> {
+  if (app?.port) return `The app is already running as ${app.name ?? 'this profile'} (its server on 127.0.0.1:${app.port}, the front door on ${APP_PORT}). The link was printed when it started; the token is kept in ${app.tokenFile ?? 'the app token file'}, and deleting that file then restarting every app issues a new one.`
   const root = await findRoot($)
   if (!root) return 'No portfolio found, so there is nowhere to keep the app state.'
   const real = (await $.process.run(['realpath', $.plugin.root])).stdout.trim() || $.plugin.root
@@ -1348,7 +1373,10 @@ async function startApp($: EngineInterface): Promise<string> {
   const token = hex(24)
   const key = hex(24)
   const stateFile = `${root}/_command/fleet/app-state.json`
-  const stream = $.process.spawn({ argv: ['node', server], env: { MCAPP_PORT: String(APP_PORT), MCAPP_STATE_FILE: stateFile }, input: `${JSON.stringify({ token, key })}\n` })
+  // With no name the server takes its profile's; the session id lets a server this session left behind be replaced.
+  const env: Record<string, string> = { MCAPP_PORT: String(APP_PORT), MCAPP_STATE_FILE: stateFile, MCAPP_SESSION_ID: sid ?? appSession ?? (await $.session.id()) }
+  if (name) env.MCAPP_SESSION = name
+  const stream = $.process.spawn({ argv: ['node', server], env, input: `${JSON.stringify({ token, key })}\n` })
   let markEnded: () => void = () => undefined
   const current: App = { token, key, stateFile, stop: () => stream.return(undefined as never), ended: new Promise<void>(r => (markEnded = r)) }
   app = current
@@ -1365,16 +1393,17 @@ async function startApp($: EngineInterface): Promise<string> {
         const line = buffer.slice(0, nl)
         buffer = buffer.slice(nl + 1)
         nl = buffer.indexOf('\n')
-        let msg: { type?: string; port?: number; op?: string; text?: string; token?: string; profile?: string; stateFile?: string; tokenFile?: string; reason?: string }
+        let msg: { type?: string; port?: number; op?: string; text?: string; token?: string; name?: string; profile?: string; stateFile?: string; tokenFile?: string; reason?: string }
         try {
           msg = JSON.parse(line)
         } catch {
           continue
         }
         if (msg.type === 'ready') {
-          // The server answers with the shared token every profile's server uses, and its own profile and state file.
+          // The server answers with the shared token every server uses, and its own name, profile and state file.
           if (typeof msg.token === 'string' && msg.token.length >= 32) current.token = msg.token
           if (typeof msg.stateFile === 'string' && msg.stateFile) current.stateFile = msg.stateFile
+          current.name = msg.name
           current.profile = msg.profile
           current.tokenFile = msg.tokenFile
           current.port = msg.port
@@ -1399,18 +1428,18 @@ async function startApp($: EngineInterface): Promise<string> {
     if (app === current) app = undefined
     return refused ? `The app did not start: ${refused}.` : 'The app server did not start within 8 seconds. Is node on the PATH?'
   }
-  void pushLoop($, current)
-  await log($, 'app', 'server', `started on 127.0.0.1:${port} as ${current.profile ?? 'unknown'}`)
+  void pushLoop($, current).catch(() => undefined)
+  await log($, 'app', 'server', `started on 127.0.0.1:${port} as ${current.name ?? 'unknown'} (${current.profile ?? 'unknown'})`)
   return [
-    `Mission Control App (${current.profile ?? 'this'} profile): http://127.0.0.1:${APP_PORT}/?t=${current.token}`,
-    `Every profile's app shares the front door on ${APP_PORT} and one token; switch profiles from the app header. Open the link once per browser. The app is now a standing setting for this profile: every session of it keeps the app running until /console app stop.`,
+    `Mission Control App (${current.name ?? 'this session'}, ${current.profile ?? 'this'} profile): http://127.0.0.1:${APP_PORT}/?t=${current.token}`,
+    `Every session's app shares the front door on ${APP_PORT} and one token; switch sessions from the app header. Open the link once per browser. The app keeps running here until this session ends or /console app stop; it comes back by itself after a crash or a reload.`,
     'From the phone: `tailscale serve --bg ' + APP_PORT + '` serves it to your tailnet only (see the remote-access runbook).',
   ].join('\n')
 }
 
 /**
- * Keeps the app running while the founder's standing setting is on: starts it, waits for the server
- * to end, and starts it again with a backoff (1 s doubling to 60 s, back to 1 s after 5 minutes up).
+ * Keeps the app running while this session wants it: starts it under the kept name, waits for the
+ * server to end, and starts it again with a backoff (1 s doubling to 60 s, back to 1 s after 5 minutes up).
  * One supervisor per plugin load; a reload's new load starts its own.
  */
 const currentApp = (): App | undefined => app
@@ -1421,12 +1450,13 @@ async function superviseApp($: EngineInterface) {
   let backoff = 1000
   let refusedOnce = false
   try {
-    while ((await $.store.get(APP_ALWAYS).catch(() => false)) === true) {
+    for (let wanted = await wantedApp($); wanted; wanted = await wantedApp($)) {
       if (!app) {
-        const text = await startApp($)
+        await renewApp($)
+        const text = await startApp($, wanted.name, wanted.sid)
         // startApp sets the module's app; read it fresh, past TypeScript's narrowing of the check above.
         if (!currentApp()?.port) {
-          // Another session of this profile holds the app (it takes over when that one ends), or the start failed.
+          // Another session holds the name (this one takes over when that one ends), or the start failed.
           if (!refusedOnce) await log($, 'app', 'supervisor', `waiting: ${text.slice(0, 160)}`)
           refusedOnce = true
           await $.clock.sleep(backoff)
@@ -1437,7 +1467,7 @@ async function superviseApp($: EngineInterface) {
       }
       const upSince = Date.now()
       await currentApp()?.ended
-      if ((await $.store.get(APP_ALWAYS).catch(() => false)) !== true) break
+      if (!(await wantedApp($))) break
       backoff = Date.now() - upSince > 300_000 ? 1000 : Math.min(backoff * 2, 60_000)
       await log($, 'app', 'supervisor', `server ended; restarting in ${Math.round(backoff / 1000)} s`)
       await $.clock.sleep(backoff)
@@ -1445,6 +1475,62 @@ async function superviseApp($: EngineInterface) {
   } finally {
     supervising = false
   }
+}
+
+type AppWish = { name?: string; at: string; sid?: string }
+
+/** The name this session wants its app under (none: the profile's), when the wish is kept and fresh. */
+async function wantedApp($: EngineInterface): Promise<{ name?: string; sid: string } | undefined> {
+  const id = appSession ?? (await $.session.id())
+  const kept = await $.store.get(appKey(id)).catch(() => undefined)
+  if (!fresh(kept)) return undefined
+  appSession = id
+  return { name: kept.name, sid: typeof kept.sid === 'string' ? kept.sid : id }
+}
+
+function fresh(kept: unknown): kept is AppWish {
+  const k = kept as { name?: unknown; at?: unknown } | undefined
+  return typeof k === 'object' && k !== null && typeof k.at === 'string' && Date.now() - Date.parse(k.at) < APP_TTL &&
+    (k.name === undefined || (typeof k.name === 'string' && APP_NAME.test(k.name)))
+}
+
+/** Keeps the wish under this session's id and returns the id its server is spawned with. */
+async function rememberApp($: EngineInterface, name: string | undefined): Promise<string> {
+  appSession ??= await $.session.id()
+  const kept = (await $.store.get(appKey(appSession)).catch(() => undefined)) as AppWish | undefined
+  const sid = typeof kept?.sid === 'string' ? kept.sid : appSession
+  await $.store.set(appKey(appSession), { ...(name ? { name } : {}), at: new Date().toISOString(), sid })
+  return sid
+}
+
+async function renewApp($: EngineInterface) {
+  if (!appSession) return
+  const kept = (await $.store.get(appKey(appSession)).catch(() => undefined)) as AppWish | undefined
+  if (kept) await $.store.set(appKey(appSession), { ...kept, at: new Date().toISOString() })
+}
+
+async function forgetApp($: EngineInterface) {
+  await $.store.delete(appKey(appSession ?? (await $.session.id())))
+  appSession = undefined
+}
+
+/** At session start: the old per-profile setting goes, and so does any wish stale or malformed. */
+async function pruneApps($: EngineInterface) {
+  for (const key of await $.store.keys()) {
+    if (key === OLD_APP_ALWAYS || (key.startsWith('app:') && !fresh(await $.store.get(key)))) await $.store.delete(key)
+  }
+}
+
+/** At Flight's turn: a /clear gave the session a new id, so the wish moves to it; then the app runs if wanted. */
+async function followApp($: EngineInterface) {
+  const id = await $.session.id()
+  if (appSession && appSession !== id) {
+    const kept = await $.store.get(appKey(appSession))
+    await $.store.delete(appKey(appSession))
+    if (kept !== undefined) await $.store.set(appKey(id), { sid: appSession, ...(kept as AppWish) })
+    appSession = id
+  }
+  if (!supervising && (await wantedApp($))) void superviseApp($).catch(() => undefined)
 }
 
 async function stopApp($: EngineInterface): Promise<string> {
