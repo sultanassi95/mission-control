@@ -6,7 +6,29 @@ changes should never reach you silently.
 
 ## Unreleased (pre-publish)
 
-- 2026-12-04 (latest): the fleet pins a Controller's bare git and gh calls itself
+- 2026-12-04 (latest): a Controller's question or to-do is one item, closed
+  once (MC-192). A report that listed again a decision or to-do the founder
+  had answered, checked off or dismissed was matched only against open
+  items, so it opened a new item with a new id, a new alert and a new ask;
+  a dismissal was never told to the Controller, whose brief made it list
+  every decision it still believed open. A report's line that asks the same
+  thing (the same words for a question, the same to-do key for a to-do) or
+  names the old id, from the same Controller within 14 days of the close,
+  now opens nothing: the audit logs `repeat <id> <sign>: <line>`, and the
+  Controller is sent the recorded outcome (the answer, the check-off, or
+  "The founder dismissed <id>: <title>. Drop it; do not raise it again.")
+  once per item, kept as `outcomeToldAt`. A typed `/console dismiss-gate`
+  tells the Controller at once. From the app, Dismiss and Done write the
+  item closed in place, so the card goes on the next push, and only the
+  message rides through Flight: `done <id>`, or the new relayed `tell <id>`
+  after a Dismiss; either sends nothing for an item already told.
+  `/console answer <id> <n|text>` answers that open question wherever it
+  waits, and a `/console call` whose message names an open question of
+  that Controller by id closes it as answered with the message (`answered
+  <id> by call`). The brief says a closed item is never listed again and a
+  new one says which answer it follows. A superseded item, which its own
+  Controller withdrew, still opens again when listed.
+- 2026-12-04: the fleet pins a Controller's bare git and gh calls itself
   (MC-188). A call with no `cd` or `-C` was refused as unpinned, because the
   engine drops a leading `cd` to the directory the shell is already in and
   its CwdChanged event never fired. The fleet now follows each fleet agent's

@@ -1864,7 +1864,7 @@ test('a report that re-lists an answered question and a dismissed to-do opens no
   expect((polls.at(-1) ?? []).map(p => `${p.id} ${p.state}`)).toEqual(['MI7 answered', 'MI9 dismissed'])
   const repeats = audit.filter(l => l.includes('\trepeat\t'))
   expect(repeats).toHaveLength(2)
-  expect(repeats[0]).toContain('\trepeat\tMI7\tMISSION-CONTROL: which branch should MC-136   build on?')
+  expect(repeats[0]).toContain('\trepeat\tMI7\tMISSION-CONTROL: which branch should MC-136 build on?')
   expect(repeats[1]).toContain('\trepeat\tMI9\tMISSION-CONTROL: **Close** PR #31')
   expect(audit.some(l => l.includes('\tasked\t') || l.includes('\ttodo\t'))).toBe(false)
   expect(prompts).toEqual([])
