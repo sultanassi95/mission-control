@@ -120,8 +120,10 @@
   const knownSigns = () => new Set([...consoles().map(c => c.callSign), ...Object.keys(slots())])
   // A to-do's text with its links live; escaped first, so only an http(s) link becomes markup.
   const linked = t => esc(t).replace(/https?:\/\/[^\s<]+/g, u => `<a href="${u}" target="_blank" rel="noopener">${u}</a>`)
-  // A to-do card's meta line: the call sign, then id and time.
-  const meta = (p, at) => `<div class="kind">${call(p.from)}<span>· ${esc(p.id)}${at ? ` · ${esc(time(at))}` : ''}</span></div>`
+  // A card's id, the time it was raised and how long it has waited; each state push repaints the age.
+  const stamp = (p, at = p.at) => `${esc(p.id)}${time(at) ? ` · ${esc(time(at))} · ${esc(age(at))}` : ''}`
+  // A to-do card's meta line: the call sign, then id, time and age.
+  const meta = (p, at) => `<div class="kind">${call(p.from)}<span>· ${stamp(p, at)}</span></div>`
   const report = (p, key = p.id) => (p.detail ? `<details data-id="${esc(key)}"${S.details.has(key) ? ' open' : ''}><summary>The report it came from</summary><pre>${esc(p.detail)}</pre></details>` : '')
 
   function statusOf(c) {
@@ -133,7 +135,13 @@
     return ['idle', 'Idle']
   }
   const pill = ([cls, label]) => `<span class="pill st-${cls}">${esc(label)}</span>`
-  const time = iso => (iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '')
+  const time = iso => (iso && !Number.isNaN(Date.parse(iso)) ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '')
+  const age = iso => {
+    const min = Math.floor((Date.now() - Date.parse(iso)) / 60000)
+    if (!(min >= 1)) return 'just now'
+    if (min < 60) return `${min} min`
+    return min < 1440 ? `${Math.floor(min / 60)} h` : `${Math.floor(min / 1440)} d`
+  }
 
   const reportOf = sign => consoles().find(c => c.callSign === sign)?.report ?? {}
 
@@ -168,7 +176,10 @@
     // A Controller's question is asked as one of Flight's own (the card below); one Flight has not asked yet says so.
     const onCard = new Set((f.ask?.questions ?? []).map(q => str(q.header).toLowerCase()))
     const queued = questions().filter(p => !onCard.has(str(p.id).toLowerCase()))
-    if (queued.length) parts.push(`<section class="notice" aria-label="Questions Flight has yet to ask"><ul>${queued.map(p => `<li>${call(p.from)} asks${p.urgent ? ' (urgent)' : ''}: ${esc(p.title)}${p.stoodDown ? ` <span class="hint">(its Controller has stood down, so Flight will not ask it; /console dismiss-gate ${esc(p.id)} at the Mac closes it)</span>` : ''}</li>`).join('')}</ul><p>Flight asks ${queued.length === 1 ? 'it' : 'them'} here when its turn ends.</p></section>`)
+    // The oldest of them says since when it has waited.
+    const first = queued.filter(p => time(p.at)).sort((a, b) => Date.parse(a.at) - Date.parse(b.at))[0]
+    const since = first ? ` Waiting since ${esc(time(first.at))} (${esc(age(first.at))}).` : ''
+    if (queued.length) parts.push(`<section class="notice" aria-label="Questions Flight has yet to ask"><ul>${queued.map(p => `<li>${call(p.from)} asks${p.urgent ? ' (urgent)' : ''}: ${esc(p.title)}${p.stoodDown ? ` <span class="hint">(its Controller has stood down, so Flight will not ask it; /console dismiss-gate ${esc(p.id)} at the Mac closes it)</span>` : ''}</li>`).join('')}</ul><p>Flight asks ${queued.length === 1 ? 'it' : 'them'} here when its turn ends.${since}</p></section>`)
     if (f.ask) parts.push(askCard(f.ask))
     else if (f.asking) parts.push(`<div class="notice" role="status">Flight is waiting for your answer on the Mac: ${esc(f.asking)}</div>`)
     // What Flight is doing right now, so a long turn never looks like nothing is happening.
@@ -336,7 +347,7 @@
         <input class="note ask-other" autocomplete="off" autocorrect="off" spellcheck="false" autocapitalize="sentences" data-q="${qi}" placeholder="Or type your own answer" value="${esc(d.other ?? '')}">`
       // A Controller's question carries its id as the header: shown with that Controller's call sign, as a to-do card is.
       const from = questions().find(p => str(p.id).toLowerCase() === str(q.header).toLowerCase())
-      const head = from ? `${call(from.from)}<span>· ${esc(from.id)}${from.urgent ? ' · urgent' : ''}</span>` : esc(q.header)
+      const head = from ? `${call(from.from)}<span>· ${stamp(from)}${from.urgent ? ' · urgent' : ''}</span>` : esc(q.header)
       return `<div class="ask-q">${q.header ? `<p class="kind">${head}${q.multiSelect ? ' · pick any' : ''}</p>` : ''}<h2>${esc(q.question)}</h2>${input}</div>`
     }).join('')
     // A question may be left unanswered; one answer is enough to send.
