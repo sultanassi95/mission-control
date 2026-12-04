@@ -10,7 +10,7 @@
  * branches also need server-side branch protection.
  *
  * It also keeps fleet agents away from the app's home (~/.mission-control:
- * the app token and the profile registry, names fixed in tools/app/server.mjs)
+ * the app token and the session registry, names fixed in tools/app/server.mjs)
  * and from the app's ports. A path spelled so the tokenizer cannot see it (a
  * glob, a value assembled by a pipeline or an interpreter, a copy of the home
  * folder read later) is outside it; only an OS-level boundary closes that.
@@ -24,13 +24,13 @@ export const ALWAYS_PROTECTED = ['main', 'master', 'dev', 'develop', 'test', 'st
 /** Portfolio files only Flight writes (plus everything under _command/fleet/: the audit log and the app's state). */
 export const FLIGHT_ONLY_FILES = ['_command/trackers/fronts.md', '_command/daily/today.md']
 // The app's home (~/.mission-control): its token drives Flight through the app, and its registry
-// names every profile's server. Matched in any case (the disk is case-insensitive), after any
+// names every session's server. Matched in any case (the disk is case-insensitive), after any
 // non-name character (a brace, a ; or <), and by the token's own file name; checked on the raw
 // text and again on the shell's resolved words, so quoting inside the name does not hide it. The
 // leading dot keeps the workspace folder named mission-control readable. The cost, accepted: a
 // Controller on the mission-control front cannot edit the few lines that name this path.
 const APP_HOME = /(?<![A-Za-z0-9_-])\.mission-control(\/|\b|$)|(?<![A-Za-z0-9_-])app-token\b/i
-const APP_HOME_REFUSAL = 'The app\'s token and profile registry (~/.mission-control) are the founder\'s: fleet agents do not read them.'
+const APP_HOME_REFUSAL = 'The app\'s token and session registry (~/.mission-control) are the founder\'s: fleet agents do not read them.'
 
 export type Role = 'controller' | 'back room'
 
@@ -902,8 +902,8 @@ function pinFollowsCdpath(commands: Simple[], index: number): boolean {
  * The repo directory a git or gh call is pinned to: `git -C <dir>`, else the
  * last literal `cd` before it on the line (directly, or linked to it by `&&` through
  * STAYS commands only); undefined when nothing pins it.
- * A fleet agent's shell starts wherever Flight's does, so an unpinned git call
- * can land in the wrong repo.
+ * The fleet seeds a Controller's shell at its console's directory and follows it from there; a call it
+ * cannot pin is refused, since an unpinned git call can land in the wrong repo.
  */
 export function pinnedDir(commands: Simple[], index: number, start?: string): string | undefined {
   const target = commands[index]

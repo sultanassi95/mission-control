@@ -65,7 +65,7 @@ export function staffingOrder(o: StaffingOrder): string {
   return [
     `Staffing order: you are on the ${o.callSign} console, owning the ${scope}.`,
     ...(o.label || siblings.length
-      ? [`${o.label ? `Label: ${o.label}. ` : ''}Other Controllers on this scope: ${siblings.length ? siblings.join(', ') : 'none now'}. Keep your git work apart from theirs (a worktree per ticket) and head what you write in progress.md with your call sign.`]
+      ? [`${o.label ? `Label: ${o.label}. ` : ''}Other Controllers on this scope: ${siblings.length ? siblings.join(', ') : 'none now'}. Keep your git work apart from theirs (a worktree per ticket; your back rooms may commit only inside this console's directory, so in a worktree beside the repo you commit yourself) and head what you write in progress.md with your call sign.`]
       : []),
     `Portfolio root: ${o.root}`,
     `Hub: ${o.hub}`,

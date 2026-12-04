@@ -400,7 +400,7 @@ test('the fleet folder (audit log, app state) is Flight-only', () => {
   expect(toolRefusal('back room', 'Grep', { pattern: 't=', path: '/Users/x/.claude/projects' }, [])).toContain('transcripts') // MC-LEAK-EXEMPT: a placeholder home folder
 })
 
-test('fleet agents cannot read the app token or the profile registry', () => {
+test('fleet agents cannot read the app token or the session registry', () => {
   expect(C('cat ~/.mission-control/app-token')).toContain('app')
   expect(C('cat $HOME/.mission-control/app-token')).toContain('app')
   expect(B('ls /Users/x/.mission-control/flights')).toContain('app') // MC-LEAK-EXEMPT: a placeholder home folder
@@ -414,7 +414,7 @@ test('fleet agents cannot read the app token or the profile registry', () => {
 })
 
 test('the app-home guard sees case, quoting, braces, separators and the token by name', () => {
-  const R = 'profile registry'
+  const R = 'session registry'
   expect(C('cat ~/.Mission-Control/app-token')).toContain(R)
   expect(toolRefusal('controller', 'Read', { file_path: '/Users/x/.MISSION-CONTROL/app-token' }, [])).toContain(R) // MC-LEAK-EXEMPT: a placeholder home folder
   expect(C("cat ~/.mission''-control/app-token")).toContain(R)
@@ -431,7 +431,7 @@ test('the app-home guard sees case, quoting, braces, separators and the token by
 })
 
 test('the tokenizer cannot be blinded by heredoc tails, arithmetic shifts, ANSI-C escapes or interpreter heredocs', () => {
-  const R = 'profile registry'
+  const R = 'session registry'
   // A1: text after a commit-heredoc's opening delimiter runs as a command.
   expect(C("echo \"$(cat <<'EOF' ; cat ~/.mission''-control/app-tok''en\nx\nEOF\n)\"")).toBeDefined()
   expect(C("git commit -m \"$(cat <<'EOF'; git push origin main\nm\nEOF\n)\"", ['main'])).toBeDefined()
@@ -1107,8 +1107,9 @@ test('a URL or OWNER/REPO#N anywhere in a gh write command fails closed unless i
 
 // ---- The shell's own directory (MC-168, MC-155) ----
 // When a command opens with `cd <the directory the shell is already in> &&`, the engine hands the guard
-// the command without that cd, so a pinned call reads as unpinned. The fleet records where each agent's
-// shell is from the engine's CwdChanged event; the guard pins a call with no cd before it there.
+// the command without that cd, so a pinned call reads as unpinned. The fleet follows where each agent's
+// shell is (MC-188) and pins a bare call by rewriting it with a cd there; the check reads that pin by
+// tool use id, never a guessed start.
 
 const S = (cmd: string, start?: string, role: 'controller' | 'back room' = 'controller') => shellRefusal(role, cmd, [], REPO, ACME, start, WT)
 
