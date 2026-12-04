@@ -1,7 +1,8 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine, TestBody } from 'claude-code/testing'
 
-import type { Console, PendingAdvisory, PollItem } from '../types'
+import type { Console, Lineage, PendingAdvisory, PollItem } from '../types'
+import { toolRefusal } from './guards'
 import { parseArgs } from './register'
 
 // The kit stamps origin and presentation on a command run, as a session does.
@@ -244,7 +245,7 @@ const OPEN: PollItem = { id: 'MI2', at: '2026-10-16T00:50:00.000Z', from: 'MISSI
 
 // The fleet as a live session holds it, answered beneath the plugin until the plugin writes its own.
 // deno-lint-ignore no-explicit-any
-const seed = (on: any, values: { poll?: PollItem[]; consoles?: Console[]; pending?: PendingAdvisory[] }) => {
+const seed = (on: any, values: { poll?: PollItem[]; consoles?: Console[]; pending?: PendingAdvisory[]; lineage?: Lineage[] }) => {
   on('state.get', async (_$: unknown, e: { plugin: string; key: string }, next: (e: unknown) => Promise<{ value?: { version: number } }>) => {
     const got = await next(e)
     const held = e.plugin === 'mission-fleet' ? values[e.key as keyof typeof values] : undefined
@@ -364,7 +365,7 @@ test('a console\'s own front stays on its record when the portfolio\'s folder ca
   expect(reserved?.cloneFronts).toEqual(['shelf'])
 })
 // A Bash call in a Controller's own loop, decided by the tool.check chain as a session decides it.
-const bashBy = ($: Engine, command: string, agentId = 'f1') => $.tool.check({ tool: 'Bash', input: { command }, agentId } as Parameters<Engine['tool']['check']>[0])
+const bashBy = ($: Engine, command: string, agentId = 'f1', id?: string) => $.tool.check({ tool: 'Bash', input: { command }, agentId, tool_use_id: id } as Parameters<Engine['tool']['check']>[0])
 
 test('the tool.check hook judges a staffed Controller\'s clone by the folder and fronts on its record', async ($, on) => {
   portfolio(on)
@@ -508,6 +509,175 @@ test('a call sign whose remembered colour a console staffed earlier holds is giv
   expect(slotWrites(sets).at(-1)).toEqual({ FIELDKIT: 2, SHELF: 0 })
 })
 
+// ---- Many Controllers on one front or project (MC-174) ----
+
+const FK2: Console = { ...FK, callSign: 'FIELDKIT-2', name: 'console-fieldkit-2', agentId: 'f2' }
+
+// Each spawn a staffing raises, by agent name and staffing order, held until release(), so overlapping staff calls really overlap.
+// deno-lint-ignore no-explicit-any
+const heldSpawns = (on: any) => {
+  const names: string[] = []
+  const prompts: string[] = []
+  let release: () => void = () => undefined
+  const released = new Promise<void>(resolve => (release = resolve))
+  on('agent.spawn', async (_$: unknown, e: { name?: string; prompt?: string }) => {
+    names.push(e.name ?? '')
+    prompts.push(e.prompt ?? '')
+    await released
+    return { deny: 'stop here' }
+  })
+  return { names, prompts, release }
+}
+const staffedSign = (text = '') => /Could not staff (\S+): stop here/.exec(text)?.[1] ?? text
+
+test('three staff calls on one front hold three call signs at once: the plain one, the --name one and the next numbered one', async ($, on) => {
+  portfolio(on)
+  on('agent.list', () => ({ value: [] }))
+  const spawn = heldSpawns(on)
+  const first = run($, 'staff fieldkit')
+  await until(() => spawn.names.length === 1)
+  const second = run($, 'staff fieldkit --name swd-05')
+  await until(() => spawn.names.length === 2)
+  const third = run($, 'staff fieldkit')
+  await until(() => spawn.names.length === 3)
+  const listed = (await run($, 'list')).text
+  spawn.release()
+  expect([(await first).text, (await second).text, (await third).text].map(staffedSign)).toEqual(['FIELDKIT', 'FIELDKIT-SWD-05', 'FIELDKIT-2'])
+  // The guard knows a starting Controller by its agent name, so each one's is its own.
+  expect(spawn.names).toEqual(['console-fieldkit', 'console-fieldkit-swd-05', 'console-fieldkit-2'])
+  expect(listed).toMatch(/^FIELDKIT +staffing .*\nFIELDKIT-SWD-05 +staffing .*\nFIELDKIT-2 +staffing /)
+})
+
+test('two overlapping unlabelled staff calls on one front take different call signs', async ($, on) => {
+  portfolio(on)
+  const spawn = heldSpawns(on)
+  const both = Promise.all([run($, 'staff fieldkit'), run($, 'staff fieldkit')])
+  await until(() => spawn.names.length === 2)
+  spawn.release()
+  expect((await both).map(r => staffedSign(r.text)).sort()).toEqual(['FIELDKIT', 'FIELDKIT-2'])
+  expect([...spawn.names].sort()).toEqual(['console-fieldkit', 'console-fieldkit-2'])
+})
+
+test('two overlapping staff calls with one --name give one staffing and one refusal', async ($, on) => {
+  portfolio(on)
+  const spawn = heldSpawns(on)
+  let settled = 0
+  const staffing = () => run($, 'staff fieldkit --name alpha').then(r => (settled++, r))
+  const both = Promise.all([staffing(), staffing()])
+  await until(() => settled === 1 && spawn.names.length === 1)
+  spawn.release()
+  const texts = (await both).map(r => r.text).sort()
+  expect(texts[0]).toContain('Could not staff FIELDKIT-ALPHA: stop here')
+  expect(texts[1]).toContain('FIELDKIT-ALPHA is already staffing')
+  expect(spawn.names).toEqual(['console-fieldkit-alpha'])
+})
+
+test('a --name whose call sign is held is refused, and a bad --name is refused before anything spawns', async ($, on) => {
+  portfolio(on)
+  seed(on, { consoles: [{ ...FK, callSign: 'FIELDKIT-ALPHA', name: 'console-fieldkit-alpha', agentId: 'fa' }] })
+  let spawns = 0
+  on('agent.spawn', () => { spawns++; return { deny: 'unexpected' } })
+  expect((await run($, 'staff fieldkit --name alpha')).text).toContain('FIELDKIT-ALPHA is already staffed (agent fa)')
+  expect((await run($, 'staff fieldkit --name Alpha')).text).toContain('FIELDKIT-ALPHA is already staffed (agent fa)')
+  for (const bad of ['a.b', 'a/b', 'x'.repeat(25), '-', '_', '-x']) {
+    expect((await run($, `staff fieldkit --name ${bad}`)).text).toContain('--name must be letters, digits, - and _, 1 to 24 characters, starting with a letter or digit.')
+  }
+  expect(spawns).toBe(0)
+})
+
+test('--name 2 is a label like any other, and the numbered signs then skip -2', async ($, on) => {
+  portfolio(on)
+  seed(on, { consoles: [FK, FK2] })
+  const names: string[] = []
+  on('agent.spawn', (_$, e) => { names.push(e.name ?? ''); return { deny: 'stop here' } })
+  expect((await run($, 'staff fieldkit --name 2')).text).toContain('FIELDKIT-2 is already staffed (agent f2)')
+  expect((await run($, 'staff fieldkit')).text).toContain('Could not staff FIELDKIT-3: stop here')
+  expect(names).toEqual(['console-fieldkit-3'])
+})
+
+test('a stood-down -2 is replaced by the next unlabelled staff, which takes -2 again and keeps its colour', async ($, on) => {
+  portfolio(on)
+  seed(on, { consoles: [FK, { ...FK2, status: 'stood-down' }] })
+  const seen = writes(on, 'consoles')
+  const sets = storeOf(on, { callSignSlots: { 'FIELDKIT-2': 3 } })
+  on('agent.spawn', () => ({ deny: 'stop here' }))
+  expect((await run($, 'staff fieldkit')).text).toContain('Could not staff FIELDKIT-2: stop here')
+  const reservation = (seen.get('consoles') as Console[][])[0] ?? []
+  expect(reservation.filter(c => c.callSign === 'FIELDKIT-2').map(c => c.status)).toEqual(['staffing'])
+  expect(slotWrites(sets).at(-1)).toEqual({ FIELDKIT: 0, 'FIELDKIT-2': 3 })
+})
+
+test('a project console takes a --name the same way', async ($, on) => {
+  portfolio(on)
+  let seen: { name?: string; cwd?: string } = {}
+  on('agent.spawn', (_$, e) => { seen = { name: e.name, cwd: e.cwd }; return { deny: 'stop here' } })
+  expect((await run($, 'staff fieldkit --project api --name x')).text).toContain('Could not staff FIELDKIT-API-X: stop here')
+  expect(seen).toEqual({ name: 'console-fieldkit-api-x', cwd: '/p/fronts/fieldkit/api' })
+})
+
+test('a --name that reads as a project\'s call sign is refused, and a sign another scope has used is never taken', async ($, on) => {
+  portfolio(on)
+  seed(on, {
+    consoles: [
+      { ...FK, callSign: 'FIELDKIT-API', project: 'api', name: 'console-fieldkit-api', agentId: 'fp' },
+      { ...FK, callSign: 'FIELDKIT-X', front: 'fieldkit-x', name: 'console-fieldkit-x', agentId: 'fx', status: 'stood-down' },
+      { ...FK, callSign: 'FIELDKIT-WEB', name: 'console-fieldkit-web', agentId: 'fw', status: 'stood-down' },
+    ],
+  })
+  const names: string[] = []
+  on('agent.spawn', (_$, e) => { names.push(e.name ?? ''); return { deny: 'stop here' } })
+  expect((await run($, 'staff fieldkit --name api')).text).toContain('--name api reads as project api\'s call sign; pick another label.')
+  expect((await run($, 'staff fieldkit --name x')).text).toContain('FIELDKIT-X already names a console of another front or project; pick another label.')
+  expect((await run($, 'staff fieldkit --project web')).text).toContain('Could not staff FIELDKIT-WEB-2: stop here')
+  expect(names).toEqual(['console-fieldkit-web-2'])
+})
+
+test('a console staffed beside another on its scope is told their call signs; one staffed alone, or on another scope, is not', async ($, on) => {
+  portfolio(on)
+  const spawn = heldSpawns(on)
+  const first = run($, 'staff fieldkit')
+  await until(() => spawn.prompts.length === 1)
+  const second = run($, 'staff fieldkit --name swd-05')
+  await until(() => spawn.prompts.length === 2)
+  const third = run($, 'staff fieldkit --project api')
+  await until(() => spawn.prompts.length === 3)
+  spawn.release()
+  await Promise.all([first, second, third])
+  expect(spawn.prompts[0]).not.toContain('Other Controllers')
+  expect(spawn.prompts[1]).toContain("Label: swd-05. Other Controllers on this scope: FIELDKIT. Keep your git work apart from theirs (a worktree per ticket; your back rooms may commit only inside this console's directory, so in a worktree beside the repo you commit yourself) and head what you write in progress.md with your call sign.")
+  expect(spawn.prompts[2]).not.toContain('Other Controllers')
+})
+
+test('a call, a retune and a dismiss to one of three Controllers on a front leave the other two staffed and untouched', async ($, on) => {
+  portfolio(on)
+  const FK3: Console = { ...FK, callSign: 'FIELDKIT-SWD-05', name: 'console-fieldkit-swd-05', agentId: 'f3' }
+  seed(on, { consoles: [FK, FK2, FK3] })
+  const seen = writes(on, 'consoles')
+  on('agent.list', () => ({ value: [] }))
+  const sent: string[] = []
+  on('session.send', (_$, e) => { sent.push(JSON.stringify(e.to)); return { isDelivered: true } })
+  expect((await run($, 'list')).text).toMatch(/^FIELDKIT +unknown .* agent f1\nFIELDKIT-2 +unknown .* agent f2\nFIELDKIT-SWD-05 +unknown .* agent f3$/)
+  expect((await run($, 'call FIELDKIT-2 rebase on main')).text).toContain('Called FIELDKIT-2.')
+  expect((await run($, 'retune FIELDKIT-2 opus high')).text).toContain('FIELDKIT-2 retuned')
+  expect((await run($, 'dismiss FIELDKIT-2')).text).toContain('FIELDKIT-2 dismissed')
+  expect(sent).toHaveLength(2)
+  for (const to of sent) expect(to).toContain('f2')
+  expect((await run($, 'list')).text).toMatch(/^FIELDKIT +unknown .* agent f1\nFIELDKIT-2 +stood-down .* agent f2\nFIELDKIT-SWD-05 +unknown .* agent f3$/)
+  const last = (seen.get('consoles') as Console[][]).at(-1) ?? []
+  expect(last.find(c => c.callSign === 'FIELDKIT')).toEqual(FK)
+  expect(last.find(c => c.callSign === 'FIELDKIT-SWD-05')).toEqual(FK3)
+  expect(last.find(c => c.callSign === 'FIELDKIT-2')?.tune?.effort).toBe('high')
+})
+
+test('a stand-down asks for a handoff headed with the call sign, so two on one front never write the same one', async ($, on) => {
+  portfolio(on)
+  seed(on, { consoles: [FK, FK2] })
+  const sent: string[] = []
+  on('session.send', (_$, e) => { sent.push(e.text); return { isDelivered: true } })
+  expect((await run($, 'stand-down FIELDKIT-2')).text).toContain('FIELDKIT-2: handoff requested')
+  expect(sent[0]).toContain('a dated handoff headed FIELDKIT-2')
+})
+
 test('the console tool tells Flight the marker that badges a message with its Controllers', async ($, on) => {
   let description = ''
   on('command.register', (_$, e) => ({ value: { command: e.name } }))
@@ -548,19 +718,23 @@ test('the app is sent each call sign\'s colour with the fleet, as the store keep
   // FIELDKIT was staffed before colours were kept; SHELF, staffed after it, remembers 4.
   seed(on, { consoles: [{ ...FK, staffedAt: EARLY }, { ...SH, staffedAt: '2026-01-02T00:00:00.000Z' }] })
   const held: Record<string, unknown> = { callSignSlots: { SHELF: 4 } }
-  // The standing app setting reads as off, so no supervisor restarts the server the test stops.
-  on('store.get', (_$, e) => ({ value: e.key === 'appAlways' ? false : held[e.key] }))
+  on('store.get', (_$, e) => ({ value: held[e.key] }))
   on('store.set', (_$, e) => {
     held[e.key] = e.value
     return { value: undefined }
   })
+  on('store.delete', (_$, e) => {
+    delete held[e.key]
+    return { value: undefined }
+  })
+  on('session.id', () => ({ value: 'sid-1' }))
   on('agent.list', () => ({ value: [] }))
   on('process.run', () => ({ value: { exitCode: 0, stdout: '/p/tools/mods/mission-fleet\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
   // The app server as the plugin starts it: ready at once, then running until the test ends it.
   let end: () => void = () => undefined
   const ended = new Promise<void>(resolve => (end = resolve))
   on('process.spawn', async function* () {
-    yield { stream: 'stdout' as const, text: '{"type":"ready","port":4999,"profile":"demo"}\n' }
+    yield { stream: 'stdout' as const, text: '{"type":"ready","port":4999,"name":"demo","profile":"demo"}\n' }
     await ended
     return { value: { code: 0, signal: null } }
   })
@@ -580,6 +754,251 @@ test('the app is sent each call sign\'s colour with the fleet, as the store keep
     await person($, 'app stop')
     // Lets the push loop's wait and the start's timeout run out, so nothing outlives the test.
     await clock.advance(10_000)
+  }
+})
+
+// ---- One app per named session (MC-187) ----
+
+const DAY = 24 * 3_600_000
+// The world an app test runs in: the plugin's store, the session's id, and each server the plugin
+// spawns, ready at once under the name it was given (else its profile's) and running until ended.
+// deno-lint-ignore no-explicit-any
+const appWorld = (on: any, initial: Record<string, unknown> = {}) => {
+  const w = { held: { ...initial } as Record<string, unknown>, id: 'sid-1', spawns: [] as Record<string, string>[], ends: [] as (() => void)[] }
+  on('session.id', () => ({ value: w.id }))
+  on('store.get', (_$: unknown, e: { key: string }) => ({ value: w.held[e.key] }))
+  on('store.set', (_$: unknown, e: { key: string; value: unknown }) => {
+    w.held[e.key] = e.value
+    return { value: undefined }
+  })
+  on('store.delete', (_$: unknown, e: { key: string }) => {
+    delete w.held[e.key]
+    return { value: undefined }
+  })
+  on('store.keys', () => ({ value: Object.keys(w.held) }))
+  on('agent.list', () => ({ value: [] }))
+  on('process.run', () => ({ value: { exitCode: 0, stdout: '/p/tools/mods/mission-fleet\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('http.fetch', () => ({ value: { status: 204, ok: true, headers: {}, text: '' } }))
+  on('process.spawn', async function* (_$: unknown, e: { env?: Record<string, string> }) {
+    w.spawns.push(e.env ?? {})
+    const ended = new Promise<void>(resolve => w.ends.push(resolve))
+    yield { stream: 'stdout' as const, text: `${JSON.stringify({ type: 'ready', port: 4999, name: e.env?.MCAPP_SESSION ?? 'demo', profile: 'demo' })}\n` }
+    await ended
+    return { value: { code: 0, signal: null } }
+  })
+  return w
+}
+// Ends every server, then stops the app, and lets the waits run out, so nothing outlives the test.
+const appDone = async ($: Engine, w: { ends: (() => void)[] }, clock: { advance: (ms: number) => Promise<unknown> }) => {
+  w.ends.forEach(end => end())
+  await person($, 'app stop')
+  await clock.advance(10_000)
+}
+// Session start begins the watch loop's ten-minute wait. On a mocked clock that wait is let go after the
+// test, and the loop then reads an environment already gone, so these tests answer waits themselves.
+// The test runtime has timers; the mod's type library (es2023) does not declare them.
+declare function setTimeout(run: () => void, ms: number): unknown
+const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
+const until = async (done: () => boolean) => {
+  for (let i = 0; i < 30 && !done(); i++) await pause(10)
+}
+// A session start as the engine runs one, with the registrations it makes answered.
+// deno-lint-ignore no-explicit-any
+const sessionStarts = async ($: Engine, on: any) => {
+  on('command.register', (_$: unknown, e: { name: string }) => ({ value: { command: e.name } }))
+  on('agent.register', (_$: unknown, e: { name: string }) => ({ value: { agent: e.name } }))
+  on('tool.register', (_$: unknown, e: { name: string }) => ({ value: { tool: e.name } }))
+  on('session.start', () => ({ cwd: '/p' }))
+  on('fs.write', () => ({ value: undefined }))
+  await $.session.start({ cwd: '/p' } as Parameters<Engine['session']['start']>[0])
+}
+
+test('/console app <name> starts the server under that name and keeps the name for this session', async ($, on) => {
+  portfolio(on)
+  const clock = mock.clock(on, { now: Date.parse(ASKED_AT) })
+  const w = appWorld(on)
+  try {
+    expect((await person($, 'app Alpha')).text).toContain('Mission Control App (alpha, demo profile)')
+    expect(w.spawns[0]?.MCAPP_SESSION).toBe('alpha')
+    expect(w.spawns[0]?.MCAPP_SESSION_ID).toBe('sid-1')
+    expect(w.held['app:sid-1']).toEqual({ name: 'alpha', at: expect.any(String), sid: 'sid-1' })
+    // A second name while it runs changes nothing: the app keeps the name it has.
+    expect((await person($, 'app beta')).text).toContain('The app is already running as alpha')
+    expect(w.spawns).toHaveLength(1)
+    expect((w.held['app:sid-1'] as { name: string }).name).toBe('alpha')
+  } finally {
+    await appDone($, w, clock)
+  }
+  expect(w.held['app:sid-1']).toBeUndefined()
+})
+
+test('a bad session name is refused and nothing spawns', async ($, on) => {
+  portfolio(on)
+  const w = appWorld(on)
+  for (const bad of ['Bad_Name', 'a.b', '../x', 'x'.repeat(41), 'two words']) {
+    expect((await person($, `app ${bad}`)).text).toBe('A session name is letters, digits and dashes, 1 to 40 characters.')
+  }
+  expect((await person($, 'app stop')).text).toContain('not running')
+  expect(w.spawns).toHaveLength(0)
+  expect(Object.keys(w.held)).toEqual([])
+})
+
+test('/console app with no name leaves the name to the server, which uses the profile', async ($, on) => {
+  portfolio(on)
+  const clock = mock.clock(on, { now: Date.parse(ASKED_AT) })
+  const w = appWorld(on)
+  try {
+    expect((await person($, 'app')).text).toContain('Mission Control App (demo, demo profile)')
+    expect(w.spawns[0]?.MCAPP_SESSION).toBeUndefined()
+    expect(w.spawns[0]?.MCAPP_SESSION_ID).toBe('sid-1')
+    expect(w.held['app:sid-1']).toEqual({ at: expect.any(String), sid: 'sid-1' })
+  } finally {
+    await appDone($, w, clock)
+  }
+})
+
+test('session start with a name kept for this session starts the server under it', async ($, on) => {
+  portfolio(on)
+  const w = appWorld(on, { 'app:sid-1': { name: 'alpha', at: new Date(Date.now() - DAY).toISOString() } })
+  on('session.end', (_$, e) => ({ sessionId: e.sessionId }))
+  // The watch loop's wait is refused, which ends that loop at once; the app's short waits pass in real time, cut tenfold.
+  on('clock.sleep', async (_$, e) => {
+    if (e.ms > 60_000) return { deny: 'no long waits in this test' }
+    await pause(Math.min(e.ms, 1000) / 10)
+    return { value: undefined }
+  })
+  try {
+    await sessionStarts($, on)
+    await until(() => w.spawns.length > 0)
+    expect(w.spawns).toHaveLength(1)
+    expect(w.spawns[0]?.MCAPP_SESSION).toBe('alpha')
+  } finally {
+    // The session ends, then its server: the supervisor finds nothing wanted and stops without a wait.
+    await $.session.end({ reason: 'prompt_input_exit', sessionId: 'sid-1', resume: { id: 'sid-1' } } as Parameters<Engine['session']['end']>[0])
+    w.ends.forEach(end => end())
+    await pause(50)
+  }
+  expect(w.held['app:sid-1']).toBeUndefined()
+})
+
+test('appAlways is deleted at session start and never acted on', async ($, on) => {
+  portfolio(on)
+  const w = appWorld(on, { appAlways: true })
+  await sessionStarts($, on)
+  await until(() => w.spawns.length > 0)
+  expect(w.spawns).toHaveLength(0)
+  expect('appAlways' in w.held).toBe(false)
+})
+
+test('a name kept more than 14 days ago is pruned at session start, whichever session kept it', async ($, on) => {
+  portfolio(on)
+  const old = new Date(Date.now() - 15 * DAY).toISOString()
+  const w = appWorld(on, {
+    'app:sid-1': { name: 'alpha', at: old },
+    'app:sid-old': { name: 'beta', at: old },
+    'app:sid-other': { name: 'gamma', at: new Date().toISOString() },
+    callSignSlots: { FIELDKIT: 0 },
+  })
+  await sessionStarts($, on)
+  await until(() => w.spawns.length > 0)
+  expect(w.spawns).toHaveLength(0)
+  expect(Object.keys(w.held).sort()).toEqual(['app:sid-other', 'callSignSlots'])
+})
+
+test('session.end: an intended end forgets the name, a clear or a resume keeps it', async ($, on) => {
+  portfolio(on)
+  const clock = mock.clock(on, { now: Date.parse(ASKED_AT) })
+  const w = appWorld(on)
+  on('session.end', (_$, e) => ({ sessionId: e.sessionId }))
+  const ends = (reason: string, sessionId = 'sid-1') => $.session.end({ reason, sessionId, resume: { id: sessionId } } as Parameters<Engine['session']['end']>[0])
+  try {
+    await person($, 'app alpha')
+    // Another session's end (a Controller's, say) never forgets this session's name.
+    for (const reason of ['other', 'prompt_input_exit', 'logout']) {
+      await ends(reason, 'sid-bg')
+      expect(w.held['app:sid-1']).toBeDefined()
+    }
+    await ends('clear')
+    expect(w.held['app:sid-1']).toBeDefined()
+    await ends('resume')
+    expect(w.held['app:sid-1']).toBeDefined()
+    await ends('prompt_input_exit')
+    expect(w.held['app:sid-1']).toBeUndefined()
+    // Its server ends with the session; nothing starts it again.
+    w.ends.forEach(end => end())
+    await clock.settle()
+    expect(w.spawns).toHaveLength(1)
+    await person($, 'app alpha')
+    expect(w.spawns).toHaveLength(2)
+    await ends('logout')
+    expect(w.held['app:sid-1']).toBeUndefined()
+    w.ends.forEach(end => end())
+    await clock.settle()
+    await person($, 'app alpha')
+    await ends('other')
+    expect(w.held['app:sid-1']).toBeUndefined()
+  } finally {
+    await appDone($, w, clock)
+  }
+})
+
+test('after a clear the name follows the new session id at Flight\'s next turn', async ($, on) => {
+  portfolio(on)
+  const clock = mock.clock(on, { now: Date.parse(ASKED_AT) })
+  const w = appWorld(on)
+  on('turn.start', (_$, e) => ({ turnId: e.turnId }))
+  try {
+    await person($, 'app alpha')
+    w.id = 'sid-2'
+    await $.turn.start({ text: 'hi', turnId: 'flight-1' } as Parameters<Engine['turn']['start']>[0])
+    await clock.settle()
+    expect(w.held['app:sid-1']).toBeUndefined()
+    expect(w.held['app:sid-2']).toEqual({ name: 'alpha', at: expect.any(String), sid: 'sid-1' })
+    expect(w.spawns).toHaveLength(1)
+    // The server ends: it is started again under the id it was first spawned with, which its
+    // registry entry carries, so it can replace a server of its own left behind.
+    w.ends.forEach(end => end())
+    await clock.advance(10_000)
+    expect(w.spawns).toHaveLength(2)
+    expect(w.spawns[1]?.MCAPP_SESSION_ID).toBe('sid-1')
+  } finally {
+    await appDone($, w, clock)
+  }
+  expect(w.held['app:sid-2']).toBeUndefined()
+})
+
+test('a turn of Flight\'s with a name kept and no server running starts it again, as after a reload', async ($, on) => {
+  portfolio(on)
+  const clock = mock.clock(on, { now: Date.parse(ASKED_AT) })
+  const w = appWorld(on, { 'app:sid-1': { name: 'alpha', at: new Date().toISOString() } })
+  on('turn.start', (_$, e) => ({ turnId: e.turnId }))
+  try {
+    await $.turn.start({ text: 'hi', turnId: 'flight-1' } as Parameters<Engine['turn']['start']>[0])
+    await clock.settle()
+    expect(w.spawns).toHaveLength(1)
+    expect(w.spawns[0]?.MCAPP_SESSION).toBe('alpha')
+  } finally {
+    await appDone($, w, clock)
+  }
+})
+
+test('a session that keeps its app running keeps its name past the 14 days: each restart renews it', async ($, on) => {
+  portfolio(on)
+  const clock = mock.clock(on, { now: Date.parse(ASKED_AT) })
+  // The wish's age is read off the wall clock, which the mocked clock does not move: this one turns
+  // 14 days old half a second into the test, while its server runs.
+  const w = appWorld(on, { 'app:sid-1': { name: 'alpha', at: new Date(Date.now() - 14 * DAY + 500).toISOString(), sid: 'sid-1' } })
+  on('turn.start', (_$, e) => ({ turnId: e.turnId }))
+  try {
+    await $.turn.start({ text: 'hi', turnId: 'flight-1' } as Parameters<Engine['turn']['start']>[0])
+    await clock.settle()
+    expect(w.spawns).toHaveLength(1)
+    await pause(800)
+    w.ends.forEach(end => end())
+    await clock.advance(10_000)
+    expect(w.spawns).toHaveLength(2)
+  } finally {
+    await appDone($, w, clock)
   }
 })
 
@@ -777,6 +1196,46 @@ test('Flight\'s question answered at the Mac reaches the Controller that asked i
   // Flight reads what became of each answer after the tool's result; the founder never sees it.
   expect(JSON.stringify(r)).toContain('MI7 (MISSION-CONTROL): answered 2) Its own branch off main, told MISSION-CONTROL.')
   expect(audit.join('\n')).toContain('\tanswered\tMI7\ttold MISSION-CONTROL')
+})
+
+test('questions from two Controllers on one front are listed under each call sign, and answering one reaches and closes only that one', async ($, on) => {
+  portfolio(on)
+  turnCore(on)
+  const clock = mock.clock(on, { now: Date.parse(ASKED_AT) })
+  const polls = pollWrites(on)
+  seed(on, { consoles: [{ ...FK, agentId: 'a1' }, { ...FK2, front: 'fieldkit', agentId: 'a2' }] })
+  dialog(on, { 'Ship the web build tonight?': 'Yes' })
+  const sent: string[] = []
+  on('session.send', (_$, e) => { sent.push(JSON.stringify(e.to)); return { isDelivered: true } })
+  await reportEnds($, clock, 'a1', 'state: planned\ndecisions:\n- Rebase onto main first? | 1) Yes: rebase | 2) No: merge as is\nnext: wait')
+  await reportEnds($, clock, 'a2', 'state: built\ndecisions:\n- Ship the web build tonight? | 1) Yes: ship | 2) No: wait\nnext: wait')
+  const open = polls.at(-1) ?? []
+  expect(open.map(p => `${p.from}: ${p.title} (${p.state})`)).toEqual(['FIELDKIT: Rebase onto main first? (open)', 'FIELDKIT-2: Ship the web build tonight? (open)'])
+  const listed = (await person($, 'poll')).text ?? ''
+  const ids = open.map(p => p.id)
+  expect(listed).toContain(`${ids[0]}  FIELDKIT  question: Rebase onto main first?`)
+  expect(listed).toContain(`${ids[1]}  FIELDKIT-2  question: Ship the web build tonight?`)
+  await ask($, [{ header: ids[1] ?? '', question: 'Ship the web build tonight?', options: [{ label: 'Yes' }, { label: 'No' }] }])
+  expect(sent).toHaveLength(1)
+  expect(sent[0]).toContain('a2')
+  const after = polls.at(-1) ?? []
+  expect(after.map(p => `${p.from}: ${p.state}`)).toEqual(['FIELDKIT: open', 'FIELDKIT-2: answered'])
+})
+
+test('an advisory\'s Tell them reaches every Controller staffed on the front it names', async ($, on) => {
+  portfolio(on)
+  const audit = auditLines(on)
+  const ADV: PollItem = { id: 'SH4', at: ASKED_AT, from: 'SHELF', kind: 'advisory', title: 'contract change: /v1 ids', detail: 'contract: /v1 ids', state: 'open', agentId: 's1', targets: ['fieldkit'] }
+  seed(on, { poll: [ADV], consoles: [SH, FK, FK2] })
+  dialog(on, { [ADV.title]: 'Tell them' })
+  const sent: string[] = []
+  on('session.send', (_$, e) => { sent.push(JSON.stringify(e.to)); return { isDelivered: true } })
+  const r = await ask($, [{ header: 'SH4', question: ADV.title, options: [{ label: 'Tell them' }, { label: 'Don\'t tell' }] }])
+  expect(sent).toHaveLength(2)
+  expect(sent[0]).toContain('f1')
+  expect(sent[1]).toContain('f2')
+  expect(JSON.stringify(r)).toContain('told FIELDKIT, FIELDKIT-2')
+  expect(audit.join('\n')).toContain('\tgo\tSH4\ttold FIELDKIT, FIELDKIT-2')
 })
 
 test('an answer in the founder\'s own words is passed on as written', async ($, on) => {
@@ -1005,24 +1464,242 @@ test('a Controller\'s call the engine stripped of its cd to the shell\'s own dir
   on('agent.list', () => ({ value: [] }))
   on('tool.check', () => ({ decision: 'allow' as const }))
   on('classic.CwdChanged', () => ({}))
-  // Before any move is known, an unpinned call is refused, as before.
-  const before = await bashBy($, 'gh pr list --limit 1')
-  expect(before.decision).toBe('deny')
-  expect(before.reason).toContain('Pin the repo')
+  const received = bashTool(on)
+  // Staffing leaves the shell in the console's directory, and the rewrite's cd makes it so (MC-188).
   await moved($, 'f1', '/p/fronts/fieldkit')
-  expect((await bashBy($, 'gh pr list --limit 1')).decision).toBe('allow')
-  expect((await bashBy($, 'git status')).decision).toBe('allow')
-  expect(audit.join('\n')).toContain('\tguard\tFIELDKIT\tcontroller Bash pinned by the shell directory /p/fronts/fieldkit')
-  // A cd on the line moves the shell again, so its start pins nothing.
-  expect((await bashBy($, 'cd /tmp; git status')).reason).toContain('Pin the repo')
+  await bashCall($, 'gh pr list --limit 1', 'f1', 't1')
+  expect((await bashBy($, 'gh pr list --limit 1', 'f1', 't1')).decision).toBe('allow')
+  await moved($, 'f1', '/p/fronts/fieldkit/web')
+  await bashCall($, 'git status', 'f1', 't2')
+  expect(received.at(-1)).toBe('cd /p/fronts/fieldkit/web && git status')
+  expect((await bashBy($, 'git status', 'f1', 't2')).decision).toBe('allow')
+  expect(audit.join('\n')).toContain('\tguard\tFIELDKIT\tcontroller Bash pinned to /p/fronts/fieldkit/web')
+  // A bare call the fleet did not pin is refused, whatever the shell's directory.
+  expect((await bashBy($, 'git status', 'f1', 't9')).reason).toContain('Pin the repo')
+  // A cd on the line moves the shell again, so the rewrite pins nothing after it.
+  expect((await bashCall($, 'cd /tmp; git status', 'f1', 't3')).deny).toContain('Pin the repo')
   // Another agent's move is not this one's.
   await moved($, 'other', '/p/fronts/shelf')
-  expect((await bashBy($, 'gh pr list --limit 1')).decision).toBe('allow')
+  await bashCall($, 'gh pr list --limit 1', 'f1', 't4')
+  expect(received.at(-1)).toBe('cd /p/fronts/fieldkit/web && gh pr list --limit 1')
   // A shell outside the console is refused by where it is.
   await moved($, 'f1', '/p/_command/portfolio/fieldkit')
-  const outside = await bashBy($, 'gh pr list --limit 1')
-  expect(outside.decision).toBe('deny')
-  expect(outside.reason).toContain('/p/_command/portfolio/fieldkit is outside your console\'s directory (/p/fronts/fieldkit)')
+  const outside = await bashCall($, 'gh pr list --limit 1', 'f1', 't5')
+  expect(outside.deny).toContain('/p/_command/portfolio/fieldkit is outside your console\'s directory (/p/fronts/fieldkit)')
+})
+
+// ---- The fleet pins a bare call to the shell's directory (MC-188) ----
+
+// A Bash call in the loop of the given id, as the engine raises it, under the given tool use id.
+const bashCall = ($: Engine, command: string, agentId = 'f1', id?: string) => $.tool.call({ tool: 'Bash', command, agentId, tool_use_id: id } as Parameters<Engine['tool']['call']>[0])
+// The Bash tool beneath the plugin: records each command it is sent, and answers an error for one in `failing`.
+// deno-lint-ignore no-explicit-any
+const bashTool = (on: any, failing: string[] = []) => {
+  const received: string[] = []
+  on('tool.call', (_$: unknown, e: { command?: string }) => {
+    received.push(e.command ?? '')
+    return failing.includes(e.command ?? '') ? { result: 'make: *** [all] Error 2', isError: true } : { result: '' }
+  })
+  return received
+}
+// The shell where staffing leaves it, the console's directory, reported as a move there.
+// deno-lint-ignore no-explicit-any
+const shellAt = (on: any, $: Engine, agentId: string, dir: string) => {
+  on('classic.CwdChanged', () => ({}))
+  return moved($, agentId, dir)
+}
+// A project console whose repo has a registered worktree beside it, api-ven218.
+const API_WT: Console = { ...FK, callSign: 'FIELDKIT-API', project: 'api', name: 'console-fieldkit-api', agentId: 'p1', cwd: '/p/fronts/fieldkit/api' }
+// deno-lint-ignore no-explicit-any
+const worktreeFront = (on: any) => {
+  const files: Record<string, string> = { ...FILES, '/p/fronts/fieldkit/api-ven218/.git': 'gitdir: /p/fronts/fieldkit/api/.git/worktrees/api-ven218\n' }
+  on('session.root', () => ({ value: '/p' }))
+  on('fs.read', (_$: unknown, e: { path: string }) => (files[e.path] !== undefined ? { value: files[e.path] } : { deny: `ENOENT ${e.path}` }))
+  on('fs.list', (_$: unknown, e: { path: string }) => (e.path === '/p/fronts/fieldkit' ? { value: [{ name: 'api', kind: 'dir', size: 0 }, { name: 'api-ven218', kind: 'dir', size: 0 }] } : { deny: `ENOENT ${e.path}` }))
+}
+
+test('a Controller\'s bare git call is rewritten with a cd to its repo and allowed, with one audit line', async ($, on) => {
+  portfolio(on)
+  const audit = auditLines(on)
+  seed(on, { consoles: [FK] })
+  on('agent.list', () => ({ value: [] }))
+  on('tool.check', () => ({ decision: 'allow' as const }))
+  const received = bashTool(on)
+  await shellAt(on, $, 'f1', '/p/fronts/fieldkit')
+  await bashCall($, 'git push origin feat/x', 'f1', 't1')
+  expect(received.at(-1)).toBe('cd /p/fronts/fieldkit && git push origin feat/x')
+  // The check, fed the bare line the engine strips the rewrite back to, under the same call.
+  expect((await bashBy($, 'git push origin feat/x', 'f1', 't1')).decision).toBe('allow')
+  expect(audit.join('\n')).toContain('\tguard\tFIELDKIT\tcontroller Bash pinned to /p/fronts/fieldkit')
+  expect(audit.filter(l => l.includes('pinned'))).toHaveLength(1)
+  // A call already pinned, and a line with no git or gh, are sent as written.
+  await bashCall($, 'git -C /p/fronts/fieldkit/web status', 'f1', 't2')
+  expect(received.at(-1)).toBe('git -C /p/fronts/fieldkit/web status')
+  await bashCall($, 'npm test', 'f1', 't3')
+  expect(received.at(-1)).toBe('npm test')
+})
+
+test('a rewrite the guard refuses is denied with that refusal, and never reaches the check bare', async ($, on) => {
+  portfolio(on)
+  const audit = auditLines(on)
+  seed(on, { consoles: [FK] })
+  on('agent.list', () => ({ value: [] }))
+  on('tool.check', () => ({ decision: 'allow' as const }))
+  const received = bashTool(on)
+  await shellAt(on, $, 'f1', '/p/fronts/fieldkit')
+  // The push after || runs even when the cd failed, so the rewrite cannot pin it.
+  const r = await bashCall($, 'git fetch || git push origin feat/x', 'f1', 't1')
+  expect(r.deny).toContain('Pin the repo')
+  expect(received).toEqual([])
+  expect(audit.join('\n')).toContain('\tguard\tFIELDKIT\tcontroller Bash denied: ')
+  expect((await bashBy($, 'git fetch || git push origin feat/x', 'f1', 't1')).reason).toContain('Pin the repo')
+})
+
+test('a console directory the rewrite cannot spell is never rewritten, and its bare call is refused', async ($, on) => {
+  portfolio(on)
+  seed(on, { consoles: [{ ...FK, cwd: '/p/fronts/field kit' }] })
+  on('agent.list', () => ({ value: [] }))
+  on('tool.check', () => ({ decision: 'allow' as const }))
+  const received = bashTool(on)
+  await shellAt(on, $, 'f1', '/p/fronts/field kit')
+  await bashCall($, 'git push origin feat/x', 'f1', 't1')
+  expect(received.at(-1)).toBe('git push origin feat/x')
+  expect((await bashBy($, 'git push origin feat/x', 'f1', 't1')).reason).toContain('Pin the repo')
+})
+
+test('after a cd into a registered worktree the next bare call pins there; after cd $X it is refused', async ($, on) => {
+  worktreeFront(on)
+  seed(on, { consoles: [API_WT] })
+  on('agent.list', () => ({ value: [] }))
+  on('tool.check', () => ({ decision: 'allow' as const }))
+  const received = bashTool(on)
+  await bashCall($, 'cd /p/fronts/fieldkit/api-ven218 && ls', 'p1', 't1')
+  await bashCall($, 'git status', 'p1', 't2')
+  expect(received.at(-1)).toBe('cd /p/fronts/fieldkit/api-ven218 && git status')
+  expect((await bashBy($, 'git status', 'p1', 't2')).decision).toBe('allow')
+  await bashCall($, 'cd $X && ls', 'p1', 't3')
+  expect((await bashCall($, 'git status', 'p1', 't4')).deny).toContain('Pin the repo: the fleet lost your shell after `cd $X && ls`')
+  expect(received.at(-1)).toBe('cd $X && ls')
+  expect((await bashBy($, 'git status', 'p1', 't4')).reason).toContain('Pin the repo')
+})
+
+test('the rewrite reads the worktrees a call names, as the check does', async ($, on) => {
+  worktreeFront(on)
+  seed(on, { consoles: [API_WT] })
+  on('agent.list', () => ({ value: [] }))
+  on('tool.check', () => ({ decision: 'allow' as const }))
+  const received = bashTool(on)
+  await shellAt(on, $, 'p1', '/p/fronts/fieldkit/api')
+  await bashCall($, 'git -C /p/fronts/fieldkit/api-ven218 status && git status', 'p1', 't1')
+  expect(received.at(-1)).toBe('cd /p/fronts/fieldkit/api && git -C /p/fronts/fieldkit/api-ven218 status && git status')
+  expect((await bashBy($, 'git -C /p/fronts/fieldkit/api-ven218 status && git status', 'p1', 't1')).decision).toBe('allow')
+})
+
+test('a base-branch push, a force push and a stash are refused on the rewritten text', async ($, on) => {
+  portfolio(on)
+  seed(on, { consoles: [FK] })
+  on('agent.list', () => ({ value: [] }))
+  on('tool.check', () => ({ decision: 'allow' as const }))
+  const received = bashTool(on)
+  await shellAt(on, $, 'f1', '/p/fronts/fieldkit')
+  expect(toolRefusal('controller', 'Bash', { command: 'cd /p/fronts/fieldkit && git push origin main' }, FK.protectedBranches, FK.cwd)).toContain('main is a base or deploy branch')
+  expect((await bashCall($, 'git push origin main', 'f1', 't1')).deny).toContain('main is a base or deploy branch')
+  expect((await bashCall($, 'git push --force origin feat/x', 'f1', 't2')).deny).toContain('force pushes are not allowed')
+  expect((await bashCall($, 'git stash', 'f1', 't3')).deny).toContain('never stashes')
+  expect(received).toEqual([])
+  const r = await bashBy($, 'git push origin main', 'f1', 't1')
+  expect(r.decision).toBe('deny')
+  expect(r.reason).toContain('Pin the repo')
+})
+
+test('a failed command loses the shell', async ($, on) => {
+  portfolio(on)
+  seed(on, { consoles: [FK] })
+  on('agent.list', () => ({ value: [] }))
+  on('tool.check', () => ({ decision: 'allow' as const }))
+  const received = bashTool(on, ['cd sub && make'])
+  await shellAt(on, $, 'f1', '/p/fronts/fieldkit')
+  await bashCall($, 'cd sub && make', 'f1', 't1')
+  expect((await bashCall($, 'git status', 'f1', 't2')).deny).toContain('Pin the repo: the fleet lost your shell after `cd sub && make`, which failed;')
+  expect(received.at(-1)).toBe('cd sub && make')
+  expect((await bashBy($, 'git status', 'f1', 't2')).reason).toContain('Pin the repo')
+})
+
+test('a head the guard does not know loses the shell, so the next bare call is refused', async ($, on) => {
+  portfolio(on)
+  seed(on, { consoles: [FK] })
+  on('agent.list', () => ({ value: [] }))
+  on('tool.check', () => ({ decision: 'allow' as const }))
+  const received = bashTool(on)
+  await shellAt(on, $, 'f1', '/p/fronts/fieldkit')
+  await bashCall($, 'noglob cd /p/fronts/globex && ls', 'f1', 't1')
+  expect((await bashCall($, 'git push origin feat/x', 'f1', 't2')).deny).toContain('Pin the repo: the fleet lost your shell after `noglob cd /p/fronts/globex && ls`;')
+  expect(received.at(-1)).toBe('noglob cd /p/fronts/globex && ls')
+  expect((await bashBy($, 'git push origin feat/x', 'f1', 't2')).reason).toContain('Pin the repo')
+})
+
+test('a lost shell is named in the refusal with the way back: a cd on its own line, or a cd before the call', async ($, on) => {
+  portfolio(on)
+  const audit = auditLines(on)
+  seed(on, { consoles: [FK] })
+  on('agent.list', () => ({ value: [] }))
+  on('tool.check', () => ({ decision: 'allow' as const }))
+  const received = bashTool(on)
+  await shellAt(on, $, 'f1', '/p/fronts/fieldkit')
+  await bashCall($, 'make -v', 'f1', 't1')
+  const r = await bashCall($, 'gh pr list --limit 1', 'f1', 't2')
+  expect(r.deny).toContain('Pin the repo: the fleet lost your shell after `make -v`; run `cd <absolute repo path>` on its own line')
+  expect(received).toEqual(['make -v'])
+  expect(audit.join('\n')).toContain('\tguard\tFIELDKIT\tcontroller Bash denied: Pin the repo: the fleet lost your shell after `make -v`')
+  // A cd before the call pins it even when the engine strips that cd from what the check reads.
+  await bashCall($, 'cd /p/fronts/fieldkit && gh pr list --limit 1', 'f1', 't3')
+  expect(received.at(-1)).toBe('cd /p/fronts/fieldkit && gh pr list --limit 1')
+  expect((await bashBy($, 'gh pr list --limit 1', 'f1', 't3')).decision).toBe('allow')
+  await bashCall($, 'make -v', 'f1', 't4')
+  await bashCall($, 'cd /p/fronts/fieldkit', 'f1', 't5')
+  await bashCall($, 'gh pr list --limit 1', 'f1', 't6')
+  expect(received.at(-1)).toBe('cd /p/fronts/fieldkit && gh pr list --limit 1')
+  expect((await bashBy($, 'gh pr list --limit 1', 'f1', 't6')).decision).toBe('allow')
+})
+
+test('a Controller\'s own leading cd pins its call at the check, whether or not the engine strips it', async ($, on) => {
+  portfolio(on)
+  seed(on, { consoles: [FK] })
+  on('agent.list', () => ({ value: [] }))
+  on('tool.check', () => ({ decision: 'allow' as const }))
+  const received = bashTool(on)
+  await bashCall($, 'cd /p/fronts/fieldkit && git status', 'f1', 't1')
+  expect(received.at(-1)).toBe('cd /p/fronts/fieldkit && git status')
+  expect((await bashBy($, 'git status', 'f1', 't1')).decision).toBe('allow')
+  expect((await bashBy($, 'git status', 'f1', 't2')).reason).toContain('Pin the repo')
+})
+
+test('a back-room agent starts in its parent\'s directory and keeps the back-room rules', async ($, on) => {
+  portfolio(on)
+  seed(on, { consoles: [FK] })
+  on('agent.list', () => ({ value: [] }))
+  on('tool.check', () => ({ decision: 'allow' as const }))
+  on('agent.spawn', () => ({ model: 'sonnet', agentId: 'b1' }))
+  const received = bashTool(on)
+  await bashCall($, 'cd /p/fronts/fieldkit/web && ls', 'f1', 't1')
+  expect((await $.agent.spawn({ prompt: 'x', parentAgentId: 'f1' } as Parameters<Engine['agent']['spawn']>[0])).agentId).toBe('b1')
+  await bashCall($, 'git status', 'b1', 't2')
+  expect(received.at(-1)).toBe('cd /p/fronts/fieldkit/web && git status')
+  expect((await bashBy($, 'git status', 'b1', 't2')).decision).toBe('allow')
+  expect((await bashCall($, 'git push origin feat/x', 'b1', 't3')).deny).toContain('never runs git push')
+})
+
+test('an agent the fleet does not place is never rewritten', async ($, on) => {
+  portfolio(on)
+  const audit = auditLines(on)
+  // Its recorded parent is no console's, so the hook must not place it.
+  seed(on, { consoles: [FK], lineage: [{ agentId: 'stranger', parentId: 'nobody' }] })
+  on('agent.list', () => ({ value: [] }))
+  const received = bashTool(on)
+  const r = await bashCall($, 'git status', 'stranger', 't1')
+  expect(r.deny).toBeUndefined()
+  expect(received).toEqual(['git status'])
+  expect(audit.filter(l => l.includes('pinned'))).toEqual([])
 })
 
 // ---- Worktrees beside the repo, registered (MC-167) ----
@@ -1096,8 +1773,10 @@ test('the app\'s Dismiss closes a to-do and tells no one; its Done goes through 
     prompts.push(e.text)
     return { text: e.text }
   })
-  on('store.get', (_$, e) => ({ value: e.key === 'appAlways' ? false : undefined }))
+  on('store.get', () => ({ value: undefined }))
   on('store.set', () => ({ value: undefined }))
+  on('store.delete', () => ({ value: undefined }))
+  on('session.id', () => ({ value: 'sid-1' }))
   on('agent.list', () => ({ value: [] }))
   on('process.run', () => ({ value: { exitCode: 0, stdout: '/p/tools/mods/mission-fleet\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
   on('http.fetch', () => ({ value: { status: 204, ok: true, headers: {}, text: '' } }))
@@ -1106,7 +1785,7 @@ test('the app\'s Dismiss closes a to-do and tells no one; its Done goes through 
   let end: () => void = () => undefined
   const ended = new Promise<void>(resolve => (end = resolve))
   on('process.spawn', async function* () {
-    yield { stream: 'stdout' as const, text: '{"type":"ready","port":4999,"profile":"demo"}\n' }
+    yield { stream: 'stdout' as const, text: '{"type":"ready","port":4999,"name":"demo","profile":"demo"}\n' }
     yield { stream: 'stdout' as const, text: `${JSON.stringify({ type: 'op', id: 1, op: 'console', text: 'dismiss-gate MI9', at: ASKED_AT })}\n` }
     yield { stream: 'stdout' as const, text: `${JSON.stringify({ type: 'op', id: 2, op: 'console', text: 'done MI10', at: ASKED_AT })}\n` }
     await ended
@@ -1217,4 +1896,27 @@ test('an admitted workflow starts only the agents it was admitted for, each guar
   expect((await workflowAgent($, 'tu-never-seen', 'wf_y', 1)).deny).toContain('did not see start')
   // A workflow agent of a run the guard never admitted, under a fleet agent, is refused.
   expect((await workflowAgent($, 'tu-unknown', 'wf_9', 1, 'f1')).deny).toContain('runs only as the guard admitted it')
+})
+
+test('a workflow back room starts where its Controller\'s shell is, and an agent whose shell the fleet never saw is refused, never sent to the console\'s directory', async ($, on) => {
+  worktreeFront(on)
+  storeOf(on, { controllerWorkflows: true })
+  seed(on, { consoles: [API_WT], lineage: [{ agentId: 'p1-unseen', parentId: 'p1' }] })
+  on('agent.list', () => ({ value: [] }))
+  on('tool.check', () => ({ decision: 'allow' as const }))
+  let n = 0
+  on('agent.spawn', () => ({ model: 'sonnet', agentId: `wt-w${++n}` }))
+  const received = bashTool(on)
+  await bashCall($, 'cd /p/fronts/fieldkit/api/src', 'p1', 'x1')
+  expect((await workflowBy($, WF_SCRIPT, 'tu-wt', 'p1')).decision).toBe('allow')
+  expect((await workflowAgent($, 'tu-wt', 'wf_wt', 1, 'p1')).agentId).toBe('wt-w1')
+  await bashCall($, 'git status', 'wt-w1', 'x2')
+  expect(received.at(-1)).toBe('cd /p/fronts/fieldkit/api/src && git status')
+  // In a worktree beside the repo, the back room is judged there (a back room runs git only inside the console's directory).
+  await bashCall($, 'cd /p/fronts/fieldkit/api-ven218', 'p1', 'x3')
+  expect((await workflowAgent($, 'tu-wt', 'wf_wt', 2, 'p1')).agentId).toBe('wt-w2')
+  expect((await bashCall($, 'git status', 'wt-w2', 'x4')).deny).toContain('/p/fronts/fieldkit/api-ven218 is outside your console\'s directory')
+  const unseen = await bashCall($, 'git status', 'p1-unseen', 'x5')
+  expect(unseen.deny).toContain('Pin the repo: the fleet lost your shell')
+  expect(received).not.toContain('cd /p/fronts/fieldkit/api && git status')
 })

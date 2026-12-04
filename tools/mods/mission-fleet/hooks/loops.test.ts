@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import type { PollItem } from '../types'
-import { advisoryText, answerWord, ASK_AGAIN, ASK_BATCH, askPrompt, asSlots, decisionText, dependentsOf, GO_NOGO, isAsked, isNothing, liveSeat, matchAnswers, MAX_DECISIONS, MAX_OPTIONS, MAX_TODOS, migratePoll, newTodos, nextAsks, optionsOf, parseDecision, parseReport, parseStatus, placeSlots, plainReason, pollId, prSignature, prsIn, SLOT_COUNT } from './loops'
+import { advisoryText, answerWord, ASK_AGAIN, ASK_BATCH, askPrompt, asSlots, decisionText, dependentsOf, freeSign, GO_NOGO, isAsked, isNothing, liveSeat, matchAnswers, MAX_DECISIONS, MAX_OPTIONS, MAX_TODOS, migratePoll, newTodos, nextAsks, optionsOf, parseDecision, parseReport, parseStatus, placeSlots, plainReason, pollId, prSignature, prsIn, SLOT_COUNT } from './loops'
 import type { StoredPollItem } from './loops'
 
 // The refusal MI1's GO met on 2026-10-16, in part: written for the model, not for the founder.
@@ -32,6 +32,14 @@ test('nothing-values do not open a gate', () => {
 test('poll ids are short and stable, dependents come from other fronts\' maps', () => {
   expect(pollId('FIELDKIT-API', 3)).toBe('FI3')
   expect(dependentsOf('api', [{ front: 'fieldkit', text: 'api --> web' }, { front: 'shelf', text: 'uses fieldkit api for media' }, { front: 'initech', text: 'nothing' }], 'fieldkit')).toEqual(['shelf'])
+})
+
+test('a free call sign is the plain one, else the lowest free number, and a label\'s sign as given', () => {
+  expect(freeSign('fieldkit', undefined, new Set())).toBe('FIELDKIT')
+  expect(freeSign('fieldkit', undefined, new Set(['FIELDKIT']))).toBe('FIELDKIT-2')
+  expect(freeSign('fieldkit', undefined, new Set(['FIELDKIT', 'FIELDKIT-2']))).toBe('FIELDKIT-3')
+  expect(freeSign('fieldkit-api', undefined, new Set(['FIELDKIT', 'FIELDKIT-API']))).toBe('FIELDKIT-API-2')
+  expect(freeSign('fieldkit', 'swd_05', new Set(['FIELDKIT-SWD-05']))).toBe('FIELDKIT-SWD-05')
 })
 
 test('PRs named in a report are found, and a PR signature changes when checks or comments do', () => {

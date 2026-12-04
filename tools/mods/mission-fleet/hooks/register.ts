@@ -8,9 +8,9 @@ import { commonDir, CONTROLLER_PROMPT, CONTROLLER_TYPE, DEFAULT_BUDGET, EFFORTS,
 const APP_PORT = 4777
 const MODEL_LIST = Object.keys(MODEL_IDS).join(', ')
 import { workflowCheck } from './workflow'
-import { fleetSelfApproval, isRelayedVerb, protectedFromSpoke, registersWorktree, RELAY_TTL, splitRelayCode, spendRelayCode, toolRefusal } from './guards'
-import type { RelayCodes } from './guards'
-import { advisoryText, answerWord, askPrompt, asSlots, decisionText, dependentsOf, isAsked, isNothing, liveSeat, matchAnswers, migratePoll, newTodos, nextAsks, optionsOf, parseReport, parseStatus, placeSlots, plainReason, pollId, prSignature, prsIn } from './loops'
+import { fleetSelfApproval, isRelayedVerb, protectedFromSpoke, leadingCd, registersWorktree, RELAY_TTL, shellAfter, splitRelayCode, spendRelayCode, toolRefusal, unpinnedGitGh } from './guards'
+import type { CloneScope, RelayCodes } from './guards'
+import { advisoryText, answerWord, askPrompt, asSlots, callSignOf, decisionText, dependentsOf, freeSign, isAsked, isNothing, liveSeat, matchAnswers, migratePoll, newTodos, nextAsks, optionsOf, parseReport, parseStatus, placeSlots, plainReason, pollId, prSignature, prsIn } from './loops'
 import type { StoredPollItem } from './loops'
 import type { Role as GuardRole } from './guards'
 
@@ -25,10 +25,17 @@ const pollSeq = atom({ plugin: 'mission-fleet', key: 'pollSeq' } as const, 0)
 const watches = atom({ plugin: 'mission-fleet', key: 'watches' } as const, [] as PrWatch[])
 const WATCH_EVERY = 10 * 60_000
 let watching = false
-// The founder's /console app is a standing setting for this profile (kept in $.store across
-// sessions): while it is on, every session keeps its app running, starting it at session start and
-// after a plugin reload, and restarting it when the server dies. /console app stop turns it off.
-const APP_ALWAYS = 'appAlways'
+// /console app [name] runs the app in this session under that name. The wish is kept in $.store
+// under the session's id, so a dead server, a plugin reload or a resumed session brings the app back;
+// /console app stop and the session's end forget it. A wish older than APP_TTL is pruned; each start
+// of the server renews it. Its sid is the id the server was first spawned with, kept across a /clear.
+const appKey = (id: string) => `app:${id}`
+const APP_NAME = /^[a-z0-9-]{1,40}$/
+const APP_TTL = 14 * 24 * 3_600_000
+// Read once more only to delete it: the per-profile setting the per-session wish replaced.
+const OLD_APP_ALWAYS = 'appAlways'
+// The session id the wish is kept under in this process; a /clear moves it at Flight's next turn.
+let appSession: string | undefined
 let supervising = false
 // Each call sign's colour in the app, also kept in $.store, so a Controller keeps its colour after a
 // reload and in the next session. Placings run one at a time, so two staffings cannot take one colour.
@@ -36,7 +43,7 @@ const SLOTS_KEY = 'callSignSlots'
 let slotChain: Promise<unknown> = Promise.resolve()
 
 // The app bridge: one server per session, started by /console app.
-type App = { port?: number; token: string; key: string; stop: () => Promise<unknown>; stateFile: string; httpOk?: boolean; profile?: string; tokenFile?: string; ended?: Promise<void> }
+type App = { port?: number; token: string; key: string; stop: () => Promise<unknown>; stateFile: string; httpOk?: boolean; name?: string; profile?: string; tokenFile?: string; ended?: Promise<void> }
 let app: App | undefined
 // What the app shows about Flight itself: is a turn running, is it waiting on a question at the terminal.
 let flightBusy = false
@@ -67,8 +74,24 @@ let flightAsking: string | undefined
 // A question of Flight's routed to the app while it runs: the app answers it, or /console answer at the Mac.
 type AskQuestion = { question?: string; header?: string; options?: { label?: string; description?: string }[]; multiSelect?: boolean; type?: string; min?: number; max?: number; step?: number; unit?: string; placeholder?: string }
 let flightAsk: { id: string; questions: AskQuestion[] } | undefined
-// Where each fleet agent's shell is now, by agent id, as the engine's CwdChanged event last said.
-const shellDirs = new Map<string, string>()
+// Where each Controller's and back room's shell is now, by id: seeded where it starts, followed from the commands it
+// runs, and from the engine's CwdChanged event should it fire. With no dir the fleet lost track of it, after `lost`.
+const shellDirs = new Map<string, { dir?: string; lost?: string }>()
+function rememberShell(agentId: string, dir: string | undefined, lost?: string) {
+  shellDirs.delete(agentId)
+  shellDirs.set(agentId, { dir, lost })
+  while (shellDirs.size > 500) shellDirs.delete(shellDirs.keys().next().value as string)
+}
+/** Where a Controller's or back room's shell is; undefined when the fleet does not know (never guessed). */
+function trackedDir(agentId: string): string | undefined {
+  return shellDirs.get(agentId)?.dir
+}
+// The directory each call was pinned to, by tool use id, until its check reads it: the rewrite's cd, or the call's own leading cd.
+const pinnedCalls = new Map<string, string>()
+function pinCall(id: string, dir: string) {
+  pinnedCalls.set(id, dir)
+  while (pinnedCalls.size > 500) pinnedCalls.delete(pinnedCalls.keys().next().value as string)
+}
 // The headers (poll ids, lower case) of the question Flight is asking now, in the app or at the terminal.
 let onScreen = new Set<string>()
 // The result of the last action the app sent, so the page can say what actually happened.
@@ -90,11 +113,11 @@ const FRONT = /^[a-z0-9][a-z0-9_-]{0,63}$/i
 
 const USAGE = [
   'Usage:',
-  '  /console staff <front> [--project <p>] [--model haiku|sonnet|opus|fable] [--effort low|medium|high|xhigh|max] [--budget <n>] [--cwd <dir>]',
+  '  /console staff <front> [--project <p>] [--name <label>] [--model haiku|sonnet|opus|fable] [--effort low|medium|high|xhigh|max] [--budget <n>] [--cwd <dir>]',
   '  /console retune <call-sign> <model|-> [<effort>]',
   '  /console list',
   '  /console call <call-sign> <message>',
-  '  /console app [stop]                 (start or stop the local Mission Control App on 127.0.0.1)',
+  '  /console app [name|stop]            (start this session\'s Mission Control App on 127.0.0.1 under a name, or stop it)',
   '  /console stand-down <call-sign>      (writes a dated handoff to the front\'s progress.md)',
   '  /console dismiss <call-sign>         (ends it with nothing written: a test, or no work done)',
   '  /console answer <n|text>[ | <n|text>] (answers the question Flight sent to the app, from the Mac)',
@@ -108,8 +131,7 @@ const USAGE = [
 // (tools/app/public/badge.js) and badges the message in each Controller's colour.
 const MARKER_RULE = 'When a message to the founder is about one or more Controllers, open it with their call signs in bold, spelled as /console list shows them, on a line of their own and joined by a middle dot: **<CALL-SIGN>**, or **<CALL-SIGN> · <CALL-SIGN>** for several. The app badges the message with each one in its colour. Write no marker when you speak for yourself.'
 
-const callSignOf = (scope: string) => scope.toUpperCase().replace(/[^A-Z0-9]+/g, '-')
-const nameOf = (scope: string) => `console-${scope.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`
+const LABEL = /^[A-Za-z0-9][A-Za-z0-9_-]{0,23}$/
 const NOT_SPOKES = new Set(['_front.md', 'progress.md', 'deviations.md', '_map.md', 'scripts.md', 'DESIGN.md'])
 
 export type Parsed = { verb: string; rest: string[]; flags: Record<string, string>; error?: string }
@@ -214,7 +236,8 @@ export const register: Register = on => {
       await askQueue($)
     })
     await step('app.supervise', async () => {
-      if ((await $.store.get(APP_ALWAYS).catch(() => false)) === true) void superviseApp($)
+      await pruneApps($).catch((err: unknown) => log($, 'session.start', 'app.prune', `failed: ${String(err).slice(0, 160)}`))
+      if (await wantedApp($)) void superviseApp($).catch(() => undefined)
     })
     await step('tool.register', () => $.tool.register({
       name: TOOL,
@@ -224,18 +247,24 @@ export const register: Register = on => {
     return next(e)
   })
 
+  // Leaving the session ends its app for good; a /clear or a resume goes on in this process, so the app stays.
+  on('session.end', async ($, e, next) => {
+    if (e.reason === 'prompt_input_exit' || e.reason === 'logout' || e.reason === 'other') {
+      // Only this session's own end: a Controller's background session ends with its own id.
+      const id = appSession ?? (await $.session.id().catch(() => undefined))
+      if (e.sessionId === id) await $.store.delete(appKey(id)).catch(() => undefined)
+    }
+    return next(e)
+  })
+
   // Flight reaches for the console tool every turn, so its schema stays in the prompt's list rather
   // than behind ToolSearch. Placement is tool.describe's answer; the register call takes none.
   on('tool.describe', { tool: `mcp__mission-fleet__${TOOL}` }, async ($, e, next) => ({ ...(await next(e)), isDeferred: false }))
 
-  // Where a fleet agent's shell is, as the engine tracks it. The engine drops a leading
-  // `cd <that directory> &&` from the command tool.check reads, so the guard pins such a call there
-  // instead of refusing it as unpinned (MC-168). Only agents with a recorded move are pinned this way.
+  // Where a Controller's or back room's shell moved, should the engine report it (MC-168). It feeds the map the
+  // Bash rewrite reads; the check itself pins only a call the rewrite pinned.
   on('classic.CwdChanged', async ($, e, next) => {
-    if (e.agent_id && typeof e.new_cwd === 'string') {
-      shellDirs.set(e.agent_id, e.new_cwd)
-      while (shellDirs.size > 500) shellDirs.delete(shellDirs.keys().next().value as string)
-    }
+    if (e.agent_id && typeof e.new_cwd === 'string') rememberShell(e.agent_id, e.new_cwd)
     return next(e)
   }).catch(($, e, next) => next(e))
 
@@ -271,14 +300,10 @@ export const register: Register = on => {
       return next(e)
     }
     const c = role.console
-    // A console staffed before clones were allowed has no folder on record, so it clones nothing; one
-    // staffed while a clone landed only in its own front has no fronts on record, so it keeps that.
-    const clone = c.cloneHome ? { home: c.cloneHome, fronts: c.cloneFronts ?? [c.front] } : undefined
-    const start = shellDirs.get(e.agentId)
-    // Folders beside the repo are read only when the call names one (by the repo's name and a dash, in
-    // any spelling a cd or -C folds) or starts in one.
-    const beside = `${c.cwd.replace(/\/+$/, '').split('/').pop() ?? ''}-`
-    const worktrees = beside.length > 1 && (JSON.stringify(e.input ?? {}).includes(beside) || (start ?? '').includes(beside)) ? await worktreesBeside($, c) : []
+    // A call with no cd of its own starts only where the rewrite's cd put it.
+    const start = e.tool_use_id ? pinnedCalls.get(e.tool_use_id) : undefined
+    if (e.tool_use_id) pinnedCalls.delete(e.tool_use_id)
+    const { clone, worktrees } = await guardScope($, c, JSON.stringify(e.input ?? {}), start)
     const room = e.tool === 'Workflow' && role.kind === 'controller' && (await $.store.get(WORKFLOWS).catch(() => false)) === true ? workflowRoom(c, await $.agent.list()) : undefined
     // A workflow whose call has no id could not be told apart from another's, so its agents could not be guarded.
     const why = toolRefusal(role.kind, e.tool, e.input, c.protectedBranches, c.cwd, clone, start, worktrees, room) ??
@@ -288,14 +313,58 @@ export const register: Register = on => {
       admit(e.tool_use_id as string, { callSign: c.callSign, agentId: c.agentId, cap: workflowCheck(e.input, room).agents, started: 0, live: new Set(), at: Date.now() })
       await log($, 'workflow', c.callSign, `admitted: up to ${workflowCheck(e.input, room).agents} agents of ${room} room`)
     }
-    if (!why) {
-      // Audited when only the recorded shell directory pinned the call, so a live run shows where it came from.
-      if (start && toolRefusal(role.kind, e.tool, e.input, c.protectedBranches, c.cwd, clone, undefined, worktrees)) await log($, 'guard', role.console.callSign, `${role.kind} ${e.tool} pinned by the shell directory ${start}`)
-      return next(e)
-    }
+    // A call pinned through the rewrite was audited there, so it is not audited again.
+    if (!why) return next(e)
     await log($, 'guard', role.console.callSign, `${role.kind} ${e.tool} denied: ${why}`)
     return { decision: 'deny' as const, reason: why }
   }).catch(($, e, next) => (e.agentId ? { decision: 'deny' as const, reason: 'The fleet guard could not decide, so it refused.' } : next(e)))
+
+  // A Controller's or back room's bare git or gh call is sent with a cd to where the fleet followed its shell,
+  // so the cd makes that directory true and the guard judges it there (MC-188); a rewrite the guard refuses
+  // is denied, and so is a bare call whose shell the fleet lost, with the way back. One whose directory the rewrite
+  // cannot spell goes as written, and the check refuses it. Each call moves the shell.
+  on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
+    if (e.tool !== 'Bash' || !e.agentId) return next(e)
+    const role = await roleOf($, e.agentId)
+    if (!role) return next(e)
+    const c = role.console
+    const dir = trackedDir(e.agentId)
+    let sent = e
+    if (dir === undefined && unpinnedGitGh(e.command)) {
+      const why = `Pin the repo: the fleet lost your shell after ${shellDirs.get(e.agentId)?.lost ?? 'a command it does not follow'}; run \`cd <absolute repo path>\` on its own line (your console's is ${c.cwd}), then the call.`
+      await log($, 'guard', c.callSign, `${role.kind} Bash denied: ${why}`)
+      return { deny: why }
+    }
+    if (dir !== undefined && /^\/[A-Za-z0-9._\/+@-]*$/.test(dir) && unpinnedGitGh(e.command)) {
+      const command = `cd ${dir} && ${e.command}`
+      const { clone, worktrees } = await guardScope($, c, command, dir)
+      const why = toolRefusal(role.kind, 'Bash', { command }, c.protectedBranches, c.cwd, clone, undefined, worktrees)
+      if (why) {
+        await log($, 'guard', c.callSign, `${role.kind} Bash denied: ${why}`)
+        return { deny: why }
+      }
+      sent = { ...e, command }
+      if (e.tool_use_id) pinCall(e.tool_use_id, dir)
+      await log($, 'guard', c.callSign, `${role.kind} Bash pinned to ${dir}`)
+    } else if (e.tool_use_id) {
+      // The engine drops a leading cd to where the shell already is, so the check may see this call bare.
+      const own = leadingCd(e.command)
+      if (own !== undefined) pinCall(e.tool_use_id, own)
+    }
+    try {
+      const done = await next(sent)
+      // A refused call ran nothing; one that failed may have stopped anywhere on its line.
+      if (done.deny === undefined) {
+        const after = done.isError ? undefined : shellAfter(sent.command, dir)
+        const line = (e.command.split('\n')[0] ?? '').slice(0, 80)
+        rememberShell(e.agentId, after, after === undefined ? `\`${line}\`${done.isError ? ', which failed' : ''}` : undefined)
+      }
+      return done
+    } catch (err) {
+      rememberShell(e.agentId, undefined, 'a call that did not finish')
+      throw err
+    }
+  }).catch(($, e, next) => (next.called ? next(e) : { deny: 'the fleet guard could not judge this call; run it again' }))
 
   // The back-room budget, and Controllers staffed only through the console.
   on('agent.spawn', async ($, e, next) => {
@@ -323,6 +392,8 @@ export const register: Register = on => {
         // The engine does not list a workflow's agents, so the parent link recorded here is what makes each one this Controller's back room.
         if (started.agentId) {
           run.live.add(started.agentId)
+          // A workflow's back room starts where its Controller's shell is.
+          if (!shellDirs.has(started.agentId)) rememberShell(started.agentId, trackedDir(run.agentId))
           await update($, lineage, list => [...list.filter(l => l.agentId !== started.agentId), { agentId: started.agentId as string, parentId: run.agentId }].slice(-2000))
         } else if (started.deny === undefined) await log($, 'workflow', run.callSign, `agent ${e.workflow.agentIndex} started with no id to guard`)
         return started
@@ -369,6 +440,8 @@ export const register: Register = on => {
     try {
       const started = await next(e)
       const child = started.agentId
+      // A back room's shell starts where its parent's is.
+      if (child && !shellDirs.has(child)) rememberShell(child, trackedDir(e.parentAgentId))
       // Persist the parent link: the engine drops finished agents from its list, and a running back room must stay guarded.
       if (child) await update($, lineage, list => [...list.filter(l => l.agentId !== child), { agentId: child, parentId: e.parentAgentId as string }].slice(-2000))
       return started
@@ -405,8 +478,8 @@ export const register: Register = on => {
       flightActivity = 'Thinking'
       if (app) void pushState($, app).catch(() => undefined)
       // A plugin load that skips session.start (its folder changed mid-session) starts no supervisor,
-      // so every turn of Flight's makes sure one is running while the standing setting is on.
-      if (!supervising && (await $.store.get(APP_ALWAYS).catch(() => false)) === true) void superviseApp($)
+      // so every turn of Flight's makes sure one is running while this session wants the app.
+      void followApp($).catch(() => undefined)
     }
     return started
   })
@@ -580,14 +653,21 @@ async function runConsole($: EngineInterface, args: string, fromPerson: boolean)
 
   if (verb === 'app') {
     if (!fromPerson) return 'The app is started by the founder: type /console app.'
-    if (rest[0] === 'stop') {
-      await $.store.set(APP_ALWAYS, false)
+    const name = rest[0]?.toLowerCase()
+    if (name === 'stop') {
+      await forgetApp($)
       return stopApp($)
     }
-    await $.store.set(APP_ALWAYS, true)
-    const text = await startApp($)
-    void superviseApp($)
-    return `${text}\nIt now runs in every session of this profile and restarts itself; /console app stop turns that off.`
+    if (rest.length > 1 || (name !== undefined && !APP_NAME.test(name))) return 'A session name is letters, digits and dashes, 1 to 40 characters.'
+    if (app?.port) return startApp($, name)
+    const sid = await rememberApp($, name)
+    const text = await startApp($, name, sid)
+    if (!currentApp()?.port) {
+      await forgetApp($)
+      return text
+    }
+    void superviseApp($).catch(() => undefined)
+    return text
   }
 
   if (verb === 'poll') {
@@ -638,7 +718,7 @@ async function runConsole($: EngineInterface, args: string, fromPerson: boolean)
     if (!c) return `No staffed console ${rest[0] ?? ''}.`
     const text = verb === 'dismiss'
       ? 'Dismissed by Flight: stop now. Write nothing to any file, make no git calls, and reply with one line: dismissed.'
-      : `Stand down. Append a dated handoff (state, open work, next) to the "${c.front}" front's progress.md, report it in your four lines, and end.`
+      : `Stand down. Append a dated handoff headed ${c.callSign} (state, open work, next) to the "${c.front}" front's progress.md, report it in your four lines, and end.`
     const sent = await $.session.send({ to: { agentId: c.agentId }, text })
     if (!sent.isDelivered) {
       await log($, verb, c.callSign, `refused: ${sent.reason}`)
@@ -732,6 +812,19 @@ async function worktreesBeside($: EngineInterface, c: Console): Promise<string[]
     if (registersWorktree(text, repo, `${home}/${entry.name}`)) out.push(`${home}/${entry.name}`)
   }
   return out
+}
+
+/**
+ * What the guard judges a console's call against: the clone scope on its record and the worktrees beside its
+ * repo, read only when the call's text or its start names one (by the repo's name and a dash).
+ */
+async function guardScope($: EngineInterface, c: Console, text: string, start: string | undefined): Promise<{ clone?: CloneScope; worktrees: string[] }> {
+  // A console staffed before clones were allowed has no folder on record, so it clones nothing; one
+  // staffed while a clone landed only in its own front has no fronts on record, so it keeps that.
+  const clone = c.cloneHome ? { home: c.cloneHome, fronts: c.cloneFronts ?? [c.front] } : undefined
+  const beside = `${c.cwd.replace(/\/+$/, '').split('/').pop() ?? ''}-`
+  const worktrees = beside.length > 1 && (text.includes(beside) || (start ?? '').includes(beside)) ? await worktreesBeside($, c) : []
+  return { clone, worktrees }
 }
 
 const ACTIVE_STATUS = new Set(['pending', 'running', 'waiting'])
@@ -869,6 +962,8 @@ async function staff($: EngineInterface, front: string | undefined, flags: Recor
   if (flags.effort && !(EFFORTS as readonly string[]).includes(flags.effort)) return `--effort must be one of ${EFFORTS.join(', ')}.`
   const budget = flags.budget === undefined ? DEFAULT_BUDGET : /^\d{1,2}$/.test(flags.budget) ? Number(flags.budget) : NaN
   if (!(budget >= 0 && budget <= 20)) return '--budget must be a whole number from 0 to 20.'
+  const label = flags.name
+  if (label !== undefined && !LABEL.test(label)) return '--name must be letters, digits, - and _, 1 to 24 characters, starting with a letter or digit.'
 
   const root = await findRoot($)
   if (!root) return 'No portfolio found: no _command/trackers/fronts.md above this session\'s directory.'
@@ -881,6 +976,7 @@ async function staff($: EngineInterface, front: string | undefined, flags: Recor
   }
   const spokes = await spokesOf($, frontDir, project)
   if (project && spokes.length === 0) return `No project "${project}" on front "${front}": no spoke with a path found.`
+  if (label !== undefined && !project && (await spokesOf($, frontDir, label)).length > 0) return `--name ${label} reads as project ${label}'s call sign; pick another label.`
   const repoDir = commonDir(spokes.map(x => x.path))
   const cwd = flags.cwd ?? (repoDir ? `${root}/${repoDir}` : root)
   // A clone of any repository lands one level under the folder of any front the portfolio has now.
@@ -888,14 +984,23 @@ async function staff($: EngineInterface, front: string | undefined, flags: Recor
   const cloneFronts = [...new Set([...(await frontsOf($, root)), front])].sort()
 
   const scope = project ? `${front}-${project}` : front
-  const callSign = callSignOf(scope)
-  const name = nameOf(scope)
+  let callSign = callSignOf(scope, label)
+  let name = ''
+  let siblings: string[] = []
 
-  // Reserve the call sign inside the state write, so two overlapping staff calls cannot both spawn.
+  // Choose and reserve the call sign inside the state write, so two overlapping staff calls cannot take one sign.
+  // A sign is taken while a live console holds it, and for good once a console of another scope has had it.
   let holder: Console | undefined
+  let foreign = false
   await update($, consoles, list => {
-    holder = list.find(c => c.callSign === callSign && (c.status === 'staffed' || c.status === 'staffing'))
-    if (holder) return list
+    const live = list.filter(c => c.status === 'staffed' || c.status === 'staffing')
+    const elsewhere = new Set(list.filter(c => c.front !== front || c.project !== project).map(c => c.callSign))
+    callSign = freeSign(scope, label, new Set([...live.map(c => c.callSign), ...elsewhere]))
+    foreign = elsewhere.has(callSign)
+    holder = live.find(c => c.callSign === callSign)
+    if (foreign || holder) return list
+    name = `console-${callSign.toLowerCase()}`
+    siblings = live.filter(c => c.front === front && c.project === project).map(c => c.callSign)
     const reserved: Console = {
       callSign, front, ...(project ? { project } : {}), name, agentId: '', cwd, budget,
       protectedBranches: [...new Set(spokes.flatMap(x => protectedFromSpoke(x.base)))], cloneHome, cloneFronts,
@@ -903,7 +1008,9 @@ async function staff($: EngineInterface, front: string | undefined, flags: Recor
     }
     return [...list.filter(c => c.callSign !== callSign), reserved]
   })
+  if (foreign) return `${callSign} already names a console of another front or project; pick another label.`
   if (holder) return `${callSign} is already ${holder.status} (agent ${holder.agentId || 'starting'}). Use /console call ${callSign} <message>.`
+  const mark = label ?? (callSign === callSignOf(scope) ? undefined : callSign.slice(callSignOf(scope).length + 1))
   // Its colour in the app: the one it had before, unless a console staffed earlier holds it.
   await keepSlots($).catch((err: unknown) => log($, 'slots', callSign, `not kept: ${String(err).slice(0, 120)}`))
 
@@ -911,7 +1018,7 @@ async function staff($: EngineInterface, front: string | undefined, flags: Recor
   let spawned: Awaited<ReturnType<EngineInterface['agent']['spawn']>>
   try {
     spawned = await $.agent.spawn({
-      prompt: staffingOrder({ front, ...(project ? { project } : {}), callSign, root, hub, spokes: spokes.map(x => x.file), cwd, budget, progress: `${frontDir}/progress.md`, clone: { home: cloneHome, fronts: cloneFronts } }),
+      prompt: staffingOrder({ front, ...(project ? { project } : {}), callSign, ...(mark ? { label: mark } : {}), siblings, root, hub, spokes: spokes.map(x => x.file), cwd, budget, progress: `${frontDir}/progress.md`, clone: { home: cloneHome, fronts: cloneFronts } }),
       description: `${callSign} console`,
       subagentType: `mission-fleet:${CONTROLLER_TYPE}`,
       name,
@@ -933,6 +1040,8 @@ async function staff($: EngineInterface, front: string | undefined, flags: Recor
   await update($, consoles, list =>
     list.map(c => (c.callSign === callSign && c.status === 'staffing' ? { ...c, agentId, model: spawned.model, status: 'staffed' as const } : c)),
   )
+  // Its shell starts in the console's directory.
+  rememberShell(agentId, cwd)
   await log($, 'staff', callSign, `agent ${agentId} on ${spawned.model} in ${cwd}`)
   // What waited while no console held this call sign: its front's held advisories.
   const handed = await deliverHeld($, { callSign, front, agentId })
@@ -1276,12 +1385,14 @@ async function deliver($: EngineInterface, item: PollItem, choice: number, note:
     const fleet = await read($, consoles)
     const text = `Advisory from Flight: ${item.from} reports a ${item.title}. Check what your front consumes from it before your next change.`
     for (const front of item.targets ?? []) {
-      const target = fleet.find(c => c.front === front && c.status === 'staffed')
-      const sent = target ? await sendTo($, target.agentId, text) : undefined
-      if (target && sent?.isDelivered) {
+      let reached = false
+      for (const target of fleet.filter(c => c.front === front && c.status === 'staffed')) {
+        if (!(await sendTo($, target.agentId, text)).isDelivered) continue
+        reached = true
         told.push(target.callSign)
         await addLoop($, { from: 'FLIGHT', to: target.callSign, kind: 'advisory', text })
-      } else await hold($, front, text)
+      }
+      if (!reached) await hold($, front, text)
     }
   }
   await log($, state, item.id, failed ? `NOT delivered to ${item.from}: ${failed}` : told.length ? `told ${told.join(', ')}` : 'recorded; held for unstaffed fronts')
@@ -1339,8 +1450,8 @@ async function answerAsk($: EngineInterface, raw: string): Promise<string> {
   return r.ok ? `Answered: ${Object.values(answers).join(' | ')}` : 'That answer did not reach Flight; try again or answer in the app.'
 }
 
-async function startApp($: EngineInterface): Promise<string> {
-  if (app?.port) return `The app is already running for this profile (its server on 127.0.0.1:${app.port}, the front door on ${APP_PORT}). The link was printed when it started; the token is kept in ${app.tokenFile ?? 'the app token file'}, and deleting that file then restarting every profile's app issues a new one.`
+async function startApp($: EngineInterface, name?: string, sid?: string): Promise<string> {
+  if (app?.port) return `The app is already running as ${app.name ?? 'this profile'} (its server on 127.0.0.1:${app.port}, the front door on ${APP_PORT}). The link was printed when it started; the token is kept in ${app.tokenFile ?? 'the app token file'}, and deleting that file then restarting every app issues a new one.`
   const root = await findRoot($)
   if (!root) return 'No portfolio found, so there is nowhere to keep the app state.'
   const real = (await $.process.run(['realpath', $.plugin.root])).stdout.trim() || $.plugin.root
@@ -1348,7 +1459,10 @@ async function startApp($: EngineInterface): Promise<string> {
   const token = hex(24)
   const key = hex(24)
   const stateFile = `${root}/_command/fleet/app-state.json`
-  const stream = $.process.spawn({ argv: ['node', server], env: { MCAPP_PORT: String(APP_PORT), MCAPP_STATE_FILE: stateFile }, input: `${JSON.stringify({ token, key })}\n` })
+  // With no name the server takes its profile's; the session id lets a server this session left behind be replaced.
+  const env: Record<string, string> = { MCAPP_PORT: String(APP_PORT), MCAPP_STATE_FILE: stateFile, MCAPP_SESSION_ID: sid ?? appSession ?? (await $.session.id()) }
+  if (name) env.MCAPP_SESSION = name
+  const stream = $.process.spawn({ argv: ['node', server], env, input: `${JSON.stringify({ token, key })}\n` })
   let markEnded: () => void = () => undefined
   const current: App = { token, key, stateFile, stop: () => stream.return(undefined as never), ended: new Promise<void>(r => (markEnded = r)) }
   app = current
@@ -1365,16 +1479,17 @@ async function startApp($: EngineInterface): Promise<string> {
         const line = buffer.slice(0, nl)
         buffer = buffer.slice(nl + 1)
         nl = buffer.indexOf('\n')
-        let msg: { type?: string; port?: number; op?: string; text?: string; token?: string; profile?: string; stateFile?: string; tokenFile?: string; reason?: string }
+        let msg: { type?: string; port?: number; op?: string; text?: string; token?: string; name?: string; profile?: string; stateFile?: string; tokenFile?: string; reason?: string }
         try {
           msg = JSON.parse(line)
         } catch {
           continue
         }
         if (msg.type === 'ready') {
-          // The server answers with the shared token every profile's server uses, and its own profile and state file.
+          // The server answers with the shared token every server uses, and its own name, profile and state file.
           if (typeof msg.token === 'string' && msg.token.length >= 32) current.token = msg.token
           if (typeof msg.stateFile === 'string' && msg.stateFile) current.stateFile = msg.stateFile
+          current.name = msg.name
           current.profile = msg.profile
           current.tokenFile = msg.tokenFile
           current.port = msg.port
@@ -1399,18 +1514,18 @@ async function startApp($: EngineInterface): Promise<string> {
     if (app === current) app = undefined
     return refused ? `The app did not start: ${refused}.` : 'The app server did not start within 8 seconds. Is node on the PATH?'
   }
-  void pushLoop($, current)
-  await log($, 'app', 'server', `started on 127.0.0.1:${port} as ${current.profile ?? 'unknown'}`)
+  void pushLoop($, current).catch(() => undefined)
+  await log($, 'app', 'server', `started on 127.0.0.1:${port} as ${current.name ?? 'unknown'} (${current.profile ?? 'unknown'})`)
   return [
-    `Mission Control App (${current.profile ?? 'this'} profile): http://127.0.0.1:${APP_PORT}/?t=${current.token}`,
-    `Every profile's app shares the front door on ${APP_PORT} and one token; switch profiles from the app header. Open the link once per browser. The app is now a standing setting for this profile: every session of it keeps the app running until /console app stop.`,
+    `Mission Control App (${current.name ?? 'this session'}, ${current.profile ?? 'this'} profile): http://127.0.0.1:${APP_PORT}/?t=${current.token}`,
+    `Every session's app shares the front door on ${APP_PORT} and one token; switch sessions from the app header. Open the link once per browser. The app keeps running here until this session ends or /console app stop; it comes back by itself after a crash or a reload.`,
     'From the phone: `tailscale serve --bg ' + APP_PORT + '` serves it to your tailnet only (see the remote-access runbook).',
   ].join('\n')
 }
 
 /**
- * Keeps the app running while the founder's standing setting is on: starts it, waits for the server
- * to end, and starts it again with a backoff (1 s doubling to 60 s, back to 1 s after 5 minutes up).
+ * Keeps the app running while this session wants it: starts it under the kept name, waits for the
+ * server to end, and starts it again with a backoff (1 s doubling to 60 s, back to 1 s after 5 minutes up).
  * One supervisor per plugin load; a reload's new load starts its own.
  */
 const currentApp = (): App | undefined => app
@@ -1421,12 +1536,13 @@ async function superviseApp($: EngineInterface) {
   let backoff = 1000
   let refusedOnce = false
   try {
-    while ((await $.store.get(APP_ALWAYS).catch(() => false)) === true) {
+    for (let wanted = await wantedApp($); wanted; wanted = await wantedApp($)) {
       if (!app) {
-        const text = await startApp($)
+        await renewApp($)
+        const text = await startApp($, wanted.name, wanted.sid)
         // startApp sets the module's app; read it fresh, past TypeScript's narrowing of the check above.
         if (!currentApp()?.port) {
-          // Another session of this profile holds the app (it takes over when that one ends), or the start failed.
+          // Another session holds the name (this one takes over when that one ends), or the start failed.
           if (!refusedOnce) await log($, 'app', 'supervisor', `waiting: ${text.slice(0, 160)}`)
           refusedOnce = true
           await $.clock.sleep(backoff)
@@ -1437,7 +1553,7 @@ async function superviseApp($: EngineInterface) {
       }
       const upSince = Date.now()
       await currentApp()?.ended
-      if ((await $.store.get(APP_ALWAYS).catch(() => false)) !== true) break
+      if (!(await wantedApp($))) break
       backoff = Date.now() - upSince > 300_000 ? 1000 : Math.min(backoff * 2, 60_000)
       await log($, 'app', 'supervisor', `server ended; restarting in ${Math.round(backoff / 1000)} s`)
       await $.clock.sleep(backoff)
@@ -1445,6 +1561,62 @@ async function superviseApp($: EngineInterface) {
   } finally {
     supervising = false
   }
+}
+
+type AppWish = { name?: string; at: string; sid?: string }
+
+/** The name this session wants its app under (none: the profile's), when the wish is kept and fresh. */
+async function wantedApp($: EngineInterface): Promise<{ name?: string; sid: string } | undefined> {
+  const id = appSession ?? (await $.session.id())
+  const kept = await $.store.get(appKey(id)).catch(() => undefined)
+  if (!fresh(kept)) return undefined
+  appSession = id
+  return { name: kept.name, sid: typeof kept.sid === 'string' ? kept.sid : id }
+}
+
+function fresh(kept: unknown): kept is AppWish {
+  const k = kept as { name?: unknown; at?: unknown } | undefined
+  return typeof k === 'object' && k !== null && typeof k.at === 'string' && Date.now() - Date.parse(k.at) < APP_TTL &&
+    (k.name === undefined || (typeof k.name === 'string' && APP_NAME.test(k.name)))
+}
+
+/** Keeps the wish under this session's id and returns the id its server is spawned with. */
+async function rememberApp($: EngineInterface, name: string | undefined): Promise<string> {
+  appSession ??= await $.session.id()
+  const kept = (await $.store.get(appKey(appSession)).catch(() => undefined)) as AppWish | undefined
+  const sid = typeof kept?.sid === 'string' ? kept.sid : appSession
+  await $.store.set(appKey(appSession), { ...(name ? { name } : {}), at: new Date().toISOString(), sid })
+  return sid
+}
+
+async function renewApp($: EngineInterface) {
+  if (!appSession) return
+  const kept = (await $.store.get(appKey(appSession)).catch(() => undefined)) as AppWish | undefined
+  if (kept) await $.store.set(appKey(appSession), { ...kept, at: new Date().toISOString() })
+}
+
+async function forgetApp($: EngineInterface) {
+  await $.store.delete(appKey(appSession ?? (await $.session.id())))
+  appSession = undefined
+}
+
+/** At session start: the old per-profile setting goes, and so does any wish stale or malformed. */
+async function pruneApps($: EngineInterface) {
+  for (const key of await $.store.keys()) {
+    if (key === OLD_APP_ALWAYS || (key.startsWith('app:') && !fresh(await $.store.get(key)))) await $.store.delete(key)
+  }
+}
+
+/** At Flight's turn: a /clear gave the session a new id, so the wish moves to it; then the app runs if wanted. */
+async function followApp($: EngineInterface) {
+  const id = await $.session.id()
+  if (appSession && appSession !== id) {
+    const kept = await $.store.get(appKey(appSession))
+    await $.store.delete(appKey(appSession))
+    if (kept !== undefined) await $.store.set(appKey(id), { sid: appSession, ...(kept as AppWish) })
+    appSession = id
+  }
+  if (!supervising && (await wantedApp($))) void superviseApp($).catch(() => undefined)
 }
 
 async function stopApp($: EngineInterface): Promise<string> {

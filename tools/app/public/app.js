@@ -29,12 +29,12 @@
   const summed = new Set()
   const TABS =[['flight', 'Flight'], ['consoles', 'Consoles'], ['loops', 'Loops']]
 
-  // The remembered profile (localStorage mcapp-profile) is a wish, not the state: nothing is named or
-  // connected until the first listing of live profiles decides which one opens (loadFlights).
+  // The remembered session (localStorage mcapp-session) is a wish, not the state: nothing is named or
+  // connected until the first listing of live sessions decides which one opens (loadFlights).
   // files: the attachment tray, in the order picked; upload: which of them is going up while a message sends.
-  const S = { tab: 'flight', state: null, live: false, sheet: null, sel: null, filter: 'ALL', query: '', open: new Set(), queued: [], files: [], upload: null, tune: null, details: new Set(), sending: false, opener: null, flights: [], profile: '', resolved: false, listFailed: false, streamFailed: false }
-  // Every request goes to the chosen profile's Flight through the front door.
-  const base = () => (S.profile ? `/p/${encodeURIComponent(S.profile)}` : '')
+  const S = { tab: 'flight', state: null, live: false, sheet: null, sel: null, filter: 'ALL', query: '', open: new Set(), queued: [], files: [], upload: null, tune: null, details: new Set(), sending: false, opener: null, flights: [], session: '', resolved: false, listFailed: false, streamFailed: false }
+  // Every request goes to the chosen session's Flight through the front door.
+  const base = () => (S.session ? `/p/${encodeURIComponent(S.session)}` : '')
   const authHeaders = () => (token ? { 'x-mcapp-token': token } : {})
   const label = p => str(p).charAt(0).toUpperCase() + str(p).slice(1)
   // Claude Code records its own notices (a background task finishing, a system reminder) as user
@@ -56,12 +56,12 @@
   const TYPE_OF = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', ...OPENS_AS }
   const kept = new Map()
   const keptFile = (id, ext) => {
-    const key = `${S.profile}/${id}`
+    const key = `${S.session}/${id}`
     if (!kept.has(key)) {
       kept.set(key, { state: 'loading', url: '' })
       fetch(`${base()}/upload/${id}`, { headers: authHeaders() })
         .then(async r => {
-          // Only the server's own answer for a pruned file means gone; a 404 from the front door (a profile
+          // Only the server's own answer for a pruned file means gone; a 404 from the front door (a session
           // restarting, so not listed for a moment) is asked again like any other failure.
           if (r.status === 404 && (await r.text().catch(() => '')) === 'that file is gone') kept.set(key, { state: 'gone', url: '' })
           else if (!r.ok) throw new Error(`upload ${r.status}`)
@@ -257,16 +257,16 @@
         <button class="primary" type="button" data-a="applytune">Retune to ${esc(t.model)} · ${esc(t.effort)}</button>`
     } else if (S.sheet === 'standdown') {
       head = `Stand down ${call(S.sel)}?`
-      body = `<p>The console writes a dated handoff to its front's progress.md, then ends. <b>Dismiss</b> ends it with nothing written.</p>
+      body = `<p>The console writes a dated handoff, headed with its call sign, to its front's progress.md, then ends. <b>Dismiss</b> ends it with nothing written.</p>
         <div class="btnrow"><button class="ghost" type="button" data-a="back">Keep</button><button class="ghost" type="button" data-a="dismiss">Dismiss</button><button class="danger" type="button" data-a="sdyes">Stand down</button></div>`
-    } else if (S.sheet === 'profiles') {
-      head = 'Profiles'
+    } else if (S.sheet === 'sessions') {
+      head = 'Sessions'
       body = S.listFailed
-        ? `<p class="sys">Can't reach the Mac to list profiles; trying again.</p>`
+        ? `<p class="sys">Can't reach the Mac to list sessions; trying again.</p>`
         : S.flights.length
-        ? `<div class="profiles">${S.flights.map(f => `<button class="prof" type="button" data-a="profile" data-v="${esc(f.profile)}" aria-pressed="${f.profile === S.profile}"><span class="prof-name">${esc(label(f.profile))}</span>${f.unreachable ? pill(['failed', 'Not answering']) : f.gates ? pill(['waiting', `${f.gates} waiting`]) : f.busy ? pill(['running', 'Working']) : pill(['idle', 'Idle'])}</button>`).join('')}</div>
-          <p class="hint">A profile appears here while its session runs /console app.</p>`
-        : '<p class="empty">No Flight is running. Type /console app in a Claude session.</p>'
+        ? `<div class="sessions">${S.flights.map(f => `<button class="prof" type="button" data-a="session" data-v="${esc(f.name)}" aria-pressed="${f.name === S.session}"><span class="grow"><span class="prof-name">${esc(label(f.name))}</span><span class="sub">${esc(f.profile)} profile</span></span>${f.unreachable ? pill(['failed', 'Not answering']) : f.gates ? pill(['waiting', `${f.gates} waiting`]) : f.busy ? pill(['running', 'Working']) : pill(['idle', 'Idle'])}</button>`).join('')}</div>
+          <p class="hint">A session appears here while it runs /console app &lt;name&gt;.</p>`
+        : '<p class="empty">No session is running. Type /console app &lt;name&gt; in a Claude session.</p>'
     } else if (S.sheet === 'menu') {
       const live = consoles().filter(c => c.status !== 'stood-down')
       head = 'Fleet'
@@ -345,7 +345,7 @@
   }
 
   // Flight stays pinned to the newest message unless the founder scrolled up to read; opening the
-  // app, returning to it, coming back to the Flight tab or switching profile pins it again.
+  // app, returning to it, coming back to the Flight tab or switching session pins it again.
   let stick = true
   const tabScroll = {}
   let restoreScroll = true
@@ -357,21 +357,21 @@
       main.className = `main view-${S.tab}`
       paint(main, 'main', views[S.tab]())
       const busy = fleet().flight?.busy
-      // No listing means the Mac is out of reach; a listing with no stream means only this profile's Flight is not answering.
+      // No listing means the Mac is out of reach; a listing with no stream means only this session's Flight is not answering.
       const down = S.listFailed ? 'Not connected: sign in to Tailscale, or open the link /console app printed' : S.streamFailed ? 'Flight not answering; retrying' : 'Connecting to Flight…'
       $('link-text').textContent = S.live ? (busy ? `Live · ${fleet().flight?.activity || 'Flight is working'}` : 'Live · connected to Flight') : S.state ? 'Reconnecting…' : down
       document.querySelector('.dot').className = `dot ${S.live ? (busy ? 'busy' : 'live') : ''}`
-      const others = S.flights.filter(f => f.profile !== S.profile && (f.gates || f.busy))
-      // The switcher names only a listed profile and shows only while there is another to switch to: it waits for the
-      // first listing and hides while fewer than two profiles are listed or the Mac cannot be reached.
-      const hideSwitcher = !S.resolved || S.listFailed || !S.profile || S.flights.length < 2
+      const others = S.flights.filter(f => f.name !== S.session && (f.gates || f.busy))
+      // The switcher names only a listed session and shows only while there is another to switch to: it waits for the
+      // first listing and hides while fewer than two sessions are listed or the Mac cannot be reached.
+      const hideSwitcher = !S.resolved || S.listFailed || !S.session || S.flights.length < 2
       // A switcher that hides while it has focus hands focus to the menu beside it, so a keyboard user is not dropped.
-      if (hideSwitcher && document.activeElement === $('profile')) $('menu').focus()
-      $('profile').hidden = hideSwitcher
-      $('profile-name').textContent = S.profile ? label(S.profile) : 'Profile'
-      $('profile').setAttribute('aria-label', `Profile: ${S.profile ? label(S.profile) : 'none'}${others.length ? `, ${others.length} other ${others.length === 1 ? 'profile needs' : 'profiles need'} a look` : ''}. Switch profile`)
-      $('profile-dot').className = `dot ${others.some(f => f.gates) ? 'busy' : 'live'}`
-      $('profile-dot').hidden = !others.length
+      if (hideSwitcher && document.activeElement === $('session')) $('menu').focus()
+      $('session').hidden = hideSwitcher
+      $('session-name').textContent = S.session ? label(S.session) : 'Session'
+      $('session').setAttribute('aria-label', `Session: ${S.session ? label(S.session) : 'none'}${others.length ? `, ${others.length} other ${others.length === 1 ? 'session needs' : 'sessions need'} a look` : ''}. Switch session`)
+      $('session-dot').className = `dot ${others.some(f => f.gates) ? 'busy' : 'live'}`
+      $('session-dot').hidden = !others.length
       $('composer').hidden = S.tab !== 'flight'
       $('tray').hidden = !S.files.length
       paint($('tray-items'), 'tray', trayItems())
@@ -387,7 +387,7 @@
         const first = document.querySelector('.sheet input, .sheet .sheet-body button, .sheet [data-a="close"]')
         first?.focus()
       } else if (repainted && last.sheet === '' && wasOpen) {
-        // The switcher hides when one profile is left, even with its sheet open; focus then goes to the menu beside it.
+        // The switcher hides when one session is left, even with its sheet open; focus then goes to the menu beside it.
         const back = S.opener?.hidden ? $('menu') : S.opener
         back?.focus?.()
         S.opener = null
@@ -429,7 +429,7 @@
   const STILL_CONNECTING = 'Still connecting to Flight. Try again in a moment.'
   // One op, toasting nothing: { id } once the server has it (the fleet's result returns as lastOp with that id), or { error }.
   async function post(op, text) {
-    // Before the first listing the request would reach the front door's own profile, which may not be the one about to open.
+    // Before the first listing the request would reach the front door's own session, which may not be the one about to open.
     if (!S.resolved) return { error: STILL_CONNECTING }
     try {
       const headers = { 'Content-Type': 'application/json', ...authHeaders() }
@@ -454,7 +454,7 @@
     const v = b.dataset.v
     if (['open', 'stopask', 'appstopask'].includes(a) && !S.sheet) S.opener = b
     switch (a) {
-      case 'profile': S.sheet = null; switchProfile(v); return
+      case 'session': S.sheet = null; switchSession(v); return
       case 'theme': setTheme(v); break
       case 'askpick': {
         const ask = fleet().flight?.ask
@@ -550,7 +550,7 @@
   document.addEventListener('toggle', e => {
     if (e.target.tagName === 'DETAILS' && e.target.dataset.id) e.target.open ? S.details.add(e.target.dataset.id) : S.details.delete(e.target.dataset.id)
   }, true)
-  $('profile').addEventListener('click', () => { S.opener = $('profile'); S.sheet = 'profiles'; render(); void loadFlights(false) })
+  $('session').addEventListener('click', () => { S.opener = $('session'); S.sheet = 'sessions'; render(); void loadFlights(false) })
   $('menu').addEventListener('click', () => { S.opener = $('menu'); S.sheet = 'menu'; render() })
   $('slash').addEventListener('click', () => { S.opener = $('slash'); S.sheet = 'slash'; S.query = ''; render() })
   $('send').addEventListener('submit', async e => {
@@ -567,7 +567,7 @@
     if (text.length > TEXT_MAX) return tooLong(text.length, false)
     if (picked.length) {
       // Locked while the files go up, one at a time, so the files and the draft sent are the ones on screen.
-      const where = S.profile
+      const where = S.session
       const unlock = () => {
         S.sending = false
         S.upload = null
@@ -581,9 +581,9 @@
         render()
         if (!f.stored) {
           const r = await upload(f)
-          if (S.profile !== where) {
+          if (S.session !== where) {
             unlock()
-            toast('The profile changed while the files were going up, so nothing was sent. Send it again.', 'error')
+            toast('The session changed while the files were going up, so nothing was sent. Send it again.', 'error')
             return render()
           }
           if (r.error) {
@@ -603,7 +603,7 @@
             f.url = URL.createObjectURL(new Blob([f.blob], { type: TYPE_OF[ext] }))
           }
           // The page holds the file already: its bubble shows it at once, queued and once Flight has it.
-          kept.set(`${S.profile}/${f.stored.id}`, { state: 'ready', url: f.url })
+          kept.set(`${S.session}/${f.stored.id}`, { state: 'ready', url: f.url })
           f.shared = true
         }
         lines.push(line({ kind: f.kind, path: f.stored.path, name: f.name }))
@@ -779,7 +779,7 @@
     // Over the tailnet the signed-in Tailscale identity is enough; a token is needed only on the Mac's own address.
     es = new EventSource(token ? `${base()}/events?t=${encodeURIComponent(token)}` : `${base()}/events`)
     es.onopen = () => { S.live = true; S.streamFailed = false; render() }
-    // A non-200 (the profile's server restarting) closes an EventSource for good; open a new one.
+    // A non-200 (the session's server restarting) closes an EventSource for good; open a new one.
     es.onerror = () => { S.live = false; if (!S.state) S.streamFailed = true; render(); if (es.readyState === EventSource.CLOSED) setTimeout(() => es.readyState === EventSource.CLOSED && connect(), 3000) }
     es.onmessage = m => {
       const first = S.state === null
@@ -798,11 +798,11 @@
       render()
     }
   }
-  // The live profiles, refreshed every few seconds. The first listing that names a profile decides which one opens:
+  // The live sessions, refreshed every few seconds. The first listing that names a session decides which one opens:
   // the remembered one when it is listed, else the front door's own, else the first listed; until then the front door's own
-  // Flight is shown unnamed. A profile missing from two timed listings in a row is left the same way; a listing a tap
-  // asks for refreshes the list but never counts as a miss, so a restarting profile keeps its grace. Every move is
-  // remembered, so a profile that stopped never pulls the app back when it runs again.
+  // Flight is shown unnamed. A session missing from two timed listings in a row is left the same way; a listing a tap
+  // asks for refreshes the list but never counts as a miss, so a restarting session keeps its grace. Every move is
+  // remembered, so a session that stopped never pulls the app back when it runs again.
   let misses = 0
   async function loadFlights(counted = true) {
     let list
@@ -816,47 +816,55 @@
     }
     S.listFailed = false
     S.flights = Array.isArray(list) ? list : []
-    const listed = p => S.flights.some(f => f.profile === p)
-    const fallback = S.flights.find(f => f.self)?.profile ?? S.flights[0]?.profile ?? ''
-    if (!S.resolved || !S.profile) {
+    const listed = n => S.flights.some(f => f.name === n)
+    const fallback = S.flights.find(f => f.self)?.name ?? S.flights[0]?.name ?? ''
+    if (!S.resolved || !S.session) {
       const opening = !S.resolved
       S.resolved = true
       let chosen = ''
-      try { chosen = localStorage.getItem('mcapp-profile') ?? '' } catch {}
+      try {
+        chosen = localStorage.getItem('mcapp-session') ?? ''
+        // A browser that last showed a profile keeps it as the wish once: an app started without a name runs under its profile's name.
+        const old = localStorage.getItem('mcapp-profile')
+        if (old !== null) {
+          if (!chosen && old) localStorage.setItem('mcapp-session', (chosen = old))
+          localStorage.removeItem('mcapp-profile')
+        }
+      } catch {}
       const pick = chosen && listed(chosen) ? chosen : fallback
-      // An empty listing (the front door's own entry missing) names no profile and says nothing about the remembered
-      // one: the front door's own Flight opens unnamed, and the next listing that names a profile decides.
-      if (!pick) return opening ? switchProfile('', false) : render()
+      // An empty listing (the front door's own entry missing) names no session and says nothing about the remembered
+      // one: the front door's own Flight opens unnamed, and the next listing that names a session decides.
+      if (!pick) return opening ? switchSession('', false) : render()
       if (chosen && pick !== chosen) toast(`${label(chosen)} is not running; showing ${label(pick)}.`)
-      return switchProfile(pick)
+      return switchSession(pick)
     }
-    // A profile missing from one listing is often only restarting; it is left after two timed misses in a row.
-    if (listed(S.profile)) misses = 0
+    // A session missing from one listing is often only restarting; it is left after two timed misses in a row.
+    if (listed(S.session)) misses = 0
     else if (counted) misses++
-    if (misses >= 2 && fallback && fallback !== S.profile) {
-      toast(`${label(S.profile)} is not running; showing ${label(fallback)}.`)
-      return switchProfile(fallback)
+    if (misses >= 2 && fallback && fallback !== S.session) {
+      toast(`${label(S.session)} is not running; showing ${label(fallback)}.`)
+      return switchSession(fallback)
     }
     render()
   }
-  function switchProfile(p, remember = true) {
-    if (remember) try { localStorage.setItem('mcapp-profile', p) } catch {}
+  function switchSession(name, remember = true) {
+    if (remember) try { localStorage.setItem('mcapp-session', name) } catch {}
     misses = 0
-    if (p === S.profile && es) return render()
-    S.profile = p
+    if (name === S.session && es) return render()
+    S.session = name
     stick = true
     S.state = null
     S.live = false
     S.streamFailed = false
     S.queued = []
-    // The tray keeps its files; they go up to the new profile when the message is sent.
+    // The tray keeps its files; they go up to the new session when the message is sent.
     for (const f of S.files) f.stored = null
     S.sel = null
     S.tune = null
     S.details = new Set()
-    // A move the app makes keeps the profiles sheet open, so a tap on the switcher is never closed underneath;
-    // a profile picked in the sheet closes it in the click handler.
-    if (S.sheet !== 'profiles') S.sheet = null
+    // A move the app makes keeps the sessions sheet open, so a tap on the switcher is never closed underneath;
+    // a session picked in the sheet closes it in the click handler.
+    if (S.sheet !== 'sessions') S.sheet = null
     seenOp = 0
     summed.clear()
     connect()
@@ -871,7 +879,7 @@
   document.addEventListener('visibilitychange', repin)
   window.addEventListener('pageshow', repin)
   render()
-  // The stream opens once the first listing has chosen a profile (switchProfile connects).
+  // The stream opens once the first listing has chosen a session (switchSession connects).
   void loadFlights()
   setInterval(() => loadFlights(), 5000)
 })()

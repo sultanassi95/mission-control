@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { fleetSelfApproval, isFlightOnly, isRelayedVerb, RELAY_TTL, splitRelayCode, spendRelayCode, isShellLikeTool, pinnedDir, protectedFromSpoke, pushDestination, registersWorktree, shellRefusal, tokenize, toolRefusal } from './guards'
+import { fleetSelfApproval, isFlightOnly, isRelayedVerb, RELAY_TTL, splitRelayCode, spendRelayCode, isShellLikeTool, pinnedDir, protectedFromSpoke, pushDestination, registersWorktree, shellAfter, shellRefusal, tokenize, toolRefusal, unpinnedGitGh } from './guards'
 import type { CloneScope, RelayCodes } from './guards'
 
 const C = (cmd: string, prot: string[] = []) => shellRefusal('controller', cmd, prot)
@@ -358,13 +358,14 @@ test('a fleet agent cannot start another Claude session', () => {
   expect(B('cd /tmp && claude -p x')).toContain('never starts another Claude session')
 })
 
-test('a pin counts only for a directly preceding cd chain, with no options or subshells', () => {
+test('a pin counts only for a cd linked to the call by && through known programs, with no options, pipes or subshells', () => {
   const P = (cmd: string) => shellRefusal('controller', cmd, [], '/w/fronts/acme')
   expect(P('false && cd /w/fronts/acme; git status')).toContain('Pin the repo')
   expect(P('(cd /w/fronts/acme); git status')).toContain('Pin the repo')
   expect(P('cd /w/fronts/acme | cat; git status')).toContain('Pin the repo')
   expect(P('cd -P /w/fronts/acme && git status')).toContain('Pin the repo')
-  expect(P('cd /w/fronts/acme && npm test && git status')).toContain('Pin the repo')
+  // Something between the cd and the call that may move the shell (MC-188: a program in STAYS does not).
+  expect(P('cd /w/fronts/acme && make && git status')).toContain('Pin the repo')
   expect(P('cd /w/fronts/acme/ && git status')).toBeUndefined()
   expect(P('cd /w/fronts/acme && gh -R other/repo pr list')).toContain('gh -R')
 })
@@ -399,7 +400,7 @@ test('the fleet folder (audit log, app state) is Flight-only', () => {
   expect(toolRefusal('back room', 'Grep', { pattern: 't=', path: '/Users/x/.claude/projects' }, [])).toContain('transcripts') // MC-LEAK-EXEMPT: a placeholder home folder
 })
 
-test('fleet agents cannot read the app token or the profile registry', () => {
+test('fleet agents cannot read the app token or the session registry', () => {
   expect(C('cat ~/.mission-control/app-token')).toContain('app')
   expect(C('cat $HOME/.mission-control/app-token')).toContain('app')
   expect(B('ls /Users/x/.mission-control/flights')).toContain('app') // MC-LEAK-EXEMPT: a placeholder home folder
@@ -413,7 +414,7 @@ test('fleet agents cannot read the app token or the profile registry', () => {
 })
 
 test('the app-home guard sees case, quoting, braces, separators and the token by name', () => {
-  const R = 'profile registry'
+  const R = 'session registry'
   expect(C('cat ~/.Mission-Control/app-token')).toContain(R)
   expect(toolRefusal('controller', 'Read', { file_path: '/Users/x/.MISSION-CONTROL/app-token' }, [])).toContain(R) // MC-LEAK-EXEMPT: a placeholder home folder
   expect(C("cat ~/.mission''-control/app-token")).toContain(R)
@@ -430,7 +431,7 @@ test('the app-home guard sees case, quoting, braces, separators and the token by
 })
 
 test('the tokenizer cannot be blinded by heredoc tails, arithmetic shifts, ANSI-C escapes or interpreter heredocs', () => {
-  const R = 'profile registry'
+  const R = 'session registry'
   // A1: text after a commit-heredoc's opening delimiter runs as a command.
   expect(C("echo \"$(cat <<'EOF' ; cat ~/.mission''-control/app-tok''en\nx\nEOF\n)\"")).toBeDefined()
   expect(C("git commit -m \"$(cat <<'EOF'; git push origin main\nm\nEOF\n)\"", ['main'])).toBeDefined()
@@ -1106,8 +1107,9 @@ test('a URL or OWNER/REPO#N anywhere in a gh write command fails closed unless i
 
 // ---- The shell's own directory (MC-168, MC-155) ----
 // When a command opens with `cd <the directory the shell is already in> &&`, the engine hands the guard
-// the command without that cd, so a pinned call reads as unpinned. The fleet records where each agent's
-// shell is from the engine's CwdChanged event; the guard pins a call with no cd before it there.
+// the command without that cd, so a pinned call reads as unpinned. The fleet follows where each agent's
+// shell is (MC-188) and pins a bare call by rewriting it with a cd there; the check reads that pin by
+// tool use id, never a guessed start.
 
 const S = (cmd: string, start?: string, role: 'controller' | 'back room' = 'controller') => shellRefusal(role, cmd, [], REPO, ACME, start, WT)
 
@@ -1155,6 +1157,56 @@ test('anything before the call that is not a known program could move the shell,
     expect(`${before} -> ${S(`${before} git status`, REPO) ?? 'allowed'}`).toBe(`${before} -> allowed`)
   }
 })
+
+// ---- The fleet pins a bare call to the shell's directory (MC-188) ----
+// The fleet follows each Controller's and back room's shell from the commands it runs and sends a bare git or gh call with a
+// cd to that directory; a cd chain pins every later segment on the line while nothing between moves the shell.
+
+{
+  const R = '/w/fronts/acme/acme'
+  test('shellAfter follows a leading cd chain and a trailing cd, and loses the shell on what it cannot read', () => {
+    expect(shellAfter('cd /w/fronts/acme/acme && npm test', undefined)).toBe(R)
+    expect(shellAfter('cd ../acme-beta-318 && git status', R)).toBe('/w/fronts/acme/acme-beta-318')
+    expect(shellAfter('npm test && cd sub', R)).toBe(`${R}/sub`)
+    expect(shellAfter('ls', R)).toBe(R)
+    expect(shellAfter('cd $X && ls', R)).toBeUndefined()
+    expect(shellAfter('pushd /tmp && ls', R)).toBeUndefined()
+    expect(shellAfter('eval "cd /tmp"', R)).toBeUndefined()
+    expect(shellAfter('cd /tmp || cd /var; ls', R)).toBeUndefined()
+    expect(shellAfter('ls', undefined)).toBeUndefined()
+    // Any head that is neither a literal cd nor a known program may move the shell, so it is lost.
+    for (const line of ['noglob cd /tmp && ls', 'repeat 1 cd /tmp', 'nocorrect cd /tmp', 'z globex', 'go_there', 'chdir /tmp', 'make && ls']) {
+      expect(`${line} -> ${shellAfter(line, R) ?? 'lost'}`).toBe(`${line} -> lost`)
+    }
+  })
+  test('a cd chain pins every later git segment while nothing between moves the shell', () => {
+    expect(S(`cd ${R} && git fetch origin && git push origin feat/x`)).toBeUndefined()
+    // Only && links the cd to the call: after ; or a newline the call runs even when the cd failed.
+    expect(S(`cd ${R} && git fetch origin; git status`)).toContain('Pin the repo')
+    expect(S(`cd ${R} && git fetch origin\ngit status`)).toContain('Pin the repo')
+    expect(S('cd /w/fronts/acme/acme/typo && git fetch; git push origin feat/x')).toContain('Pin the repo')
+    expect(S(`cd ${R} && git fetch origin && cd /tmp && git status`)).toContain('/tmp is outside')
+    expect(S(`cd ${R} && make && git status`)).toContain('Pin the repo')     // make is not in STAYS
+  })
+  test('a cd pins only when it runs in the shell: first on its command, and after nothing, &&, ; or a newline', () => {
+    const lines = [
+      `true || cd ${R} && git push origin feat/x`,
+      `nohup cd ${R} && git push origin feat/x`,
+      `! cd ${R}/missing && git push origin feat/x`,
+      `nohup cd ${R} && ls && git push origin feat/x`,
+    ]
+    const verdict = (line: string) => (S(line)?.includes('Pin the repo') ? 'Pin the repo' : S(line) ?? 'allowed')
+    expect(lines.map(l => `${l} -> ${verdict(l)}`)).toEqual(lines.map(l => `${l} -> Pin the repo`))
+    expect(S(`ls; cd ${R} && git status`)).toBeUndefined()
+  })
+  test('unpinnedGitGh says whether a line needs the fleet to pin it', () => {
+    expect(unpinnedGitGh('git status')).toBe(true)
+    expect(unpinnedGitGh('git status', R)).toBe(false)
+    expect(unpinnedGitGh(`git -C ${R} status`)).toBe(false)
+    expect(unpinnedGitGh(`cd ${R} && git status`)).toBe(false)
+    expect(unpinnedGitGh('ls')).toBe(false)
+  })
+}
 
 // ---- Worktrees beside the repo, registered (MC-167) ----
 

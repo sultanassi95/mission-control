@@ -6,7 +6,61 @@ changes should never reach you silently.
 
 ## Unreleased (pre-publish)
 
-- 2026-10-22 (latest): open a file a session wrote on the Mac from the phone
+- 2026-12-04 (latest): the fleet pins a Controller's bare git and gh calls itself
+  (MC-188). A call with no `cd` or `-C` was refused as unpinned, because the
+  engine drops a leading `cd` to the directory the shell is already in and
+  its CwdChanged event never fired. The fleet now follows each fleet agent's
+  shell from the commands it runs, beginning at the console's directory, or
+  at the parent's for a back-room agent: a literal `cd` moves it, and any
+  head the guard does not know (a `cd` it cannot read, pushd, eval, a
+  function, an alias, a zsh modifier such as noglob) or a command that
+  failed loses it. It pins a bare git or gh call only by rewriting it as
+  `cd <that directory> && <call>`, so the rewrite's `cd` makes the directory
+  true, and every existing rule judges the rewritten text, with the audit
+  line `guard <sign> <role> Bash pinned to <dir>`. A rewrite the guard
+  refuses is denied with that refusal; a call the fleet cannot pin (its
+  shell lost, or a directory the rewrite cannot spell) is refused with `Pin
+  the repo`, as before. Any program outside the guard's known list (make,
+  node, python, docker, a script) or a reload of the fleet loses the shell,
+  and the refusal then names the way back: `cd <absolute repo path>` on its
+  own line, then the call. A `cd <dir> &&` also pins every later git or gh
+  call on its line while only known programs (git, gh, npm, ls and the like)
+  run between them, each linked by `&&`; a `cd` counts only when it opens
+  its own command (not after `!`, nohup or env) and does not follow `||`.
+
+- 2026-12-04: any number of Controllers on one front or project (MC-174).
+  `/console staff <front> --name <label>` staffs another Controller under
+  `<FRONT>[-<PROJECT>]-<LABEL>` (letters, digits, - and _, 1 to 24
+  characters, starting with a letter or digit); a front console's label
+  that reads as one of its projects' signs is refused, and a sign another
+  front or project has used is never taken; with no `--name`, the plain
+  call sign is taken when free and otherwise the lowest free numbered one,
+  `-2`, `-3`. The sign is chosen in
+  the same state write that reserves it, so two overlapping staff calls
+  never take one sign, and a sign a staffed Controller holds is refused. The
+  agent name carries the label or number too, so the fleet tells two
+  starting Controllers apart. Call, retune, stand-down, dismiss, questions,
+  to-dos, colours, the guard and the back-room budget already work per call
+  sign. A stand-down asks for a handoff headed with the call sign, and the
+  staffing order names the other Controllers on the same scope. An advisory
+  told while several Controllers hold a front reaches each; advisories held
+  for a front go to the first Controller staffed on it.
+
+- 2026-12-04: one Mission Control App per named session (MC-187).
+  `/console app <name>` starts the app for that session under the name, so
+  several sessions of one Claude profile each run their own; `/console app`
+  with no name uses the profile's name, as before. A name is unique on the
+  Mac: a second server under a held name is refused, naming the holder's
+  process and profile. The page's switcher lists sessions by name with the
+  profile beneath, routes through `/p/<name>/` and remembers the last one per
+  browser; a browser that remembered a profile opens the session of that name
+  once. The app stops only on `/console app stop` or when its session ends,
+  and comes back by itself after the server dies, a plugin reload or a crash.
+  The standing per-profile setting is gone: the app runs only in a session
+  where `/console app` was typed. Restart every running app after this
+  update: an older server holding the front door answers without names.
+
+- 2026-10-22: open a file a session wrote on the Mac from the phone
   (MC-172), one shared file at a time. Nothing is reachable by default: the
   founder or Flight runs `/share <path>` (the new `share` skill) to share one
   file and get its tailnet link, `/share --list` and `/share --revoke <path>`.

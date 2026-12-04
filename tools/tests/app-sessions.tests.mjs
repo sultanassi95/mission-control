@@ -1,0 +1,169 @@
+// Tests for one app server per named session: several servers under one profile, each registered
+// under its own name, a taken name refused unless the same session comes back for it, and the
+// front door routing /p/<name>/ to each. Every request goes through the front door, as the page's do.
+// Run: node --test tools/tests/app-sessions.tests.mjs
+// MCAPP_SERVER=<path to a server.mjs> runs the same requests against another copy of the server.
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createServer } from 'node:net'
+import { createInterface } from 'node:readline'
+import { after, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+const SERVER = process.env.MCAPP_SERVER ?? fileURLToPath(new URL('../app/server.mjs', import.meta.url))
+const TOKEN = 'sessionstokensessionstokensessions01'
+const KEY = 'sessionskeysessionskeysessionskey0001'
+const FRONT = 42000 + Math.floor(Math.random() * 9000)
+const ORIGIN = `http://127.0.0.1:${FRONT}`
+const scratch = mkdtempSync(join(tmpdir(), 'mc-sessions-'))
+const HOME = join(scratch, 'home')
+const servers = []
+
+// Starts one server and resolves with the line it printed once every wanted type was seen (the
+// ready line, or the refusal), plus its pid. A refusal nobody wanted rejects with its reason.
+function start(profile, session, sessionId, wanted) {
+  const env = { ...process.env, MCAPP_PORT: String(FRONT), MCAPP_HOME: HOME, MCAPP_PROFILE: profile, MCAPP_STATE_FILE: join(scratch, 'state', 'app-state.json'), MCAPP_SESSION_ID: sessionId }
+  delete env.MCAPP_SESSION
+  if (session !== undefined) env.MCAPP_SESSION = session
+  const child = spawn(process.execPath, [SERVER], { env, stdio: ['pipe', 'pipe', 'inherit'] })
+  child.session = session ?? profile
+  servers.push(child)
+  child.stdin.end(JSON.stringify({ token: TOKEN, key: KEY }))
+  const seen = new Map()
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${child.session} server did not start: saw ${[...seen.keys()]}`)), 15_000)
+    createInterface({ input: child.stdout }).on('line', l => {
+      let msg
+      try {
+        msg = JSON.parse(l)
+      } catch {
+        return
+      }
+      seen.set(msg.type, msg)
+      if (msg.type === 'refused' && !wanted.includes('refused')) {
+        clearTimeout(timer)
+        reject(new Error(`${child.session} refused: ${msg.reason}`))
+      }
+      if (wanted.every(w => seen.has(w))) {
+        clearTimeout(timer)
+        resolve({ ...seen.get(wanted[0]), pid: child.pid })
+      }
+    })
+    child.on('close', code => reject(new Error(`${child.session} server exited ${code}`)))
+  })
+}
+
+const waitExit = child => (child.exitCode !== null || child.signalCode !== null ? Promise.resolve() : new Promise(resolve => child.once('exit', resolve)))
+// A wait that fails the test instead of hanging it.
+const within = (ms, what, promise) => Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error(`${what} within ${ms} ms`)), ms).unref())])
+// A live process that is not an app server: its pid is real, and nothing answers on any port for it.
+const bystander = () => {
+  const child = spawn('sleep', ['300'], { stdio: 'ignore' })
+  servers.push(child)
+  return child
+}
+const isAlive = pid => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+// A loopback port nothing listens on.
+const closedPort = () =>
+  new Promise(resolve => {
+    const s = createServer().listen(0, '127.0.0.1', () => {
+      const { port } = s.address()
+      s.close(() => resolve(port))
+    })
+  })
+const get = path => fetch(`${ORIGIN}${path}`, { headers: { 'x-mcapp-token': TOKEN } })
+
+after(() => {
+  for (const s of servers) s.kill('SIGTERM')
+  rmSync(scratch, { recursive: true, force: true })
+})
+
+test('two sessions of one profile both start, and the front door lists both by name', async () => {
+  const a = await start('work', 'alpha', 'sid-1', ['ready', 'front'])
+  const b = await start('work', 'beta', 'sid-2', ['ready'])
+  assert.equal(a.name, 'alpha')
+  assert.equal(b.name, 'beta')
+  assert.ok(existsSync(join(HOME, 'flights', 'alpha.json')) && existsSync(join(HOME, 'flights', 'beta.json')))
+  const rows = await (await get('/flights.json')).json()
+  assert.deepEqual(rows.map(r => [r.name, r.profile, r.self]).sort(), [
+    ['alpha', 'work', true],
+    ['beta', 'work', false],
+  ])
+})
+
+test('a third server under a taken name from another session is refused naming the holder', async () => {
+  const c = await start('personal', 'alpha', 'sid-3', ['refused'])
+  assert.match(c.reason, /^session alpha already has an app server \(pid \d+, profile work\); \/console app stop in that session first$/)
+})
+
+test('the same session coming back under its name replaces the holder', async () => {
+  const first = servers.find(s => s.session === 'beta')
+  const again = await start('work', 'beta', 'sid-2', ['ready'])
+  assert.equal(again.name, 'beta')
+  await within(6000, 'the old beta server to exit', waitExit(first))
+  // Its SIGTERM handler exits 0, so the old server leaves with code 0, not as killed by the signal.
+  assert.deepEqual([first.exitCode, first.signalCode], [0, null])
+  assert.equal(JSON.parse(readFileSync(join(HOME, 'flights', 'beta.json'), 'utf8')).pid, again.pid)
+})
+
+test('/p/<name>/state.json reaches each session through the front door', async () => {
+  for (const name of ['alpha', 'beta']) assert.equal((await get(`/p/${name}/state.json`)).status, 200, name)
+  const none = await get('/p/nobody/state.json')
+  assert.equal(none.status, 404)
+  assert.equal(await none.text(), 'no nobody session is running')
+})
+
+test('an entry for the same session whose pid answers on no port is dropped, and that process is left alone', async () => {
+  const other = bystander()
+  writeFileSync(join(HOME, 'flights', 'delta.json'), JSON.stringify({ name: 'delta', profile: 'work', session: 'sid-5', port: await closedPort(), pid: other.pid, at: new Date().toISOString() }))
+  const d = await start('work', 'delta', 'sid-5', ['ready'])
+  assert.equal(d.name, 'delta')
+  assert.ok(isAlive(other.pid), 'the process named in the stale entry was signalled')
+  assert.equal(JSON.parse(readFileSync(join(HOME, 'flights', 'delta.json'), 'utf8')).pid, d.pid)
+})
+
+test('a live entry without a name, left by an older server, is not listed and stays until its pid dies', async () => {
+  const old = bystander()
+  const file = join(HOME, 'flights', 'legacy.json')
+  writeFileSync(file, JSON.stringify({ profile: 'work', port: 4790, pid: old.pid, at: new Date().toISOString() }))
+  const res = await get('/flights.json')
+  assert.equal(res.status, 200)
+  const rows = await res.json()
+  assert.ok(rows.every(r => typeof r.name === 'string'), 'a row without a name was listed')
+  assert.ok(existsSync(file))
+  old.kill('SIGTERM')
+  await within(6000, 'the old process to exit', waitExit(old))
+  assert.equal((await get('/flights.json')).status, 200)
+  assert.ok(!existsSync(file))
+})
+
+test('an entry whose name is not its file name is not listed', async () => {
+  const live = bystander()
+  writeFileSync(join(HOME, 'flights', 'echo.json'), JSON.stringify({ name: 'alpha', profile: 'work', port: 4791, pid: live.pid, at: new Date().toISOString() }))
+  const rows = await (await get('/flights.json')).json()
+  assert.deepEqual(rows.filter(r => r.name === 'alpha').length, 1)
+})
+
+test('a live entry without a name under the profile\'s name holds it: a new server of that profile is refused', async () => {
+  const old = bystander()
+  writeFileSync(join(HOME, 'flights', 'work.json'), JSON.stringify({ profile: 'work', port: 4792, pid: old.pid, at: new Date().toISOString() }))
+  const w = await start('work', undefined, 'sid-6', ['refused'])
+  assert.equal(w.reason, `session work already has an app server (pid ${old.pid}, profile work); /console app stop in that session first`)
+  assert.equal(JSON.parse(readFileSync(join(HOME, 'flights', 'work.json'), 'utf8')).pid, old.pid)
+})
+
+test('no MCAPP_SESSION means the profile name, as before', async () => {
+  const d = await start('castra', undefined, 'sid-4', ['ready'])
+  assert.equal(d.name, 'castra')
+  assert.equal(d.profile, 'castra')
+})

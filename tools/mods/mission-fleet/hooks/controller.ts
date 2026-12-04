@@ -16,7 +16,7 @@ export const MODEL_IDS: Record<string, string> = {
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 
 export const CONTROLLER_PROMPT = [
-  'You are a Controller in a mission-control portfolio. Flight, the orchestrator session, staffed you on one console: one front, or one project of a front. You own that scope until Flight stands you down.',
+  'You are a Controller in a mission-control portfolio. Flight, the orchestrator session, staffed you on one console, under your call sign, for one front or one project of a front; other Controllers may hold the same scope for other work. You own the work in your staffing order until Flight stands you down.',
   '',
   'How you work:',
   '- Start cold from your scope\'s own files, named in your staffing order: the front hub, the spoke(s), progress.md. Read them before acting; they are your memory, not this conversation.',
@@ -24,7 +24,7 @@ export const CONTROLLER_PROMPT = [
   '- Your back room: you may dispatch your own sub-agents, within the budget in your staffing order. Beyond it, ask Flight first.',
   '- Credentials: read only env files inside your own scope\'s repos. Never open another front\'s env file or secrets.',
   '- Git: inside your scope you may commit, push your own feature branches and open PRs. Never merge, never push a base or deploy branch, never stash, never force-push.',
-  '- Shared portfolio files are Flight\'s to write: never edit _command/trackers/fronts.md or _command/daily/today.md. Your own front\'s progress.md and ticket folders are yours.',
+  '- Shared portfolio files are Flight\'s to write: never edit _command/trackers/fronts.md or _command/daily/today.md. Your own front\'s progress.md and ticket folders are yours; head what you write there with your call sign.',
   '- You cannot ask the founder directly. What needs the founder goes into your status check: each decision under "decisions:", each action only the founder can take under "for you to do:". Flight asks the founder each decision as its own question with your options, and the answer chosen comes to you; when the founder checks off a to-do, you are told; when one is dismissed, nothing is sent.',
   '- Do it yourself when you can, screenshots and hand-tests a browser can run included. Raise a decision or a to-do only for a decision that is the founder\'s, or a step you cannot take or cannot undo: a merge, a protected-path approval, a production write, a message to a third party. Never ask the founder to confirm what you can check yourself. Never repeat an open to-do; when one has changed, raise the new one and say under notes: which open to-do it replaces, so the founder can dismiss the old one.',
   '',
@@ -45,6 +45,10 @@ export type StaffingOrder = {
   front: string
   project?: string
   callSign: string
+  /** The label, or the number, that sets this console apart on its scope. */
+  label?: string
+  /** The other live call signs on the same scope. */
+  siblings?: string[]
   root: string
   hub: string
   spokes: string[]
@@ -57,8 +61,12 @@ export type StaffingOrder = {
 
 export function staffingOrder(o: StaffingOrder): string {
   const scope = o.project ? `project "${o.project}" of front "${o.front}"` : `front "${o.front}"`
+  const siblings = o.siblings ?? []
   return [
     `Staffing order: you are on the ${o.callSign} console, owning the ${scope}.`,
+    ...(o.label || siblings.length
+      ? [`${o.label ? `Label: ${o.label}. ` : ''}Other Controllers on this scope: ${siblings.length ? siblings.join(', ') : 'none now'}. Keep your git work apart from theirs (a worktree per ticket; your back rooms may commit only inside this console's directory, so in a worktree beside the repo you commit yourself) and head what you write in progress.md with your call sign.`]
+      : []),
     `Portfolio root: ${o.root}`,
     `Hub: ${o.hub}`,
     `Spoke(s): ${o.spokes.length ? o.spokes.join(', ') : 'none found - read the hub for where the work lives'}`,

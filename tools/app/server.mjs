@@ -3,9 +3,9 @@
 // streams the fleet state to the browser, and hands the browser's actions to
 // the mod as one JSON line each on stdout. Node standard library only.
 //
-// One server runs per Claude profile (work, personal, or any other). Each registers in
-// ~/.mission-control/flights and also tries to hold the shared front-door port;
-// whichever holds it serves the app and routes /p/<profile>/* to that profile's
+// One server runs per named session (MCAPP_SESSION, else the profile's name), any number per
+// profile. Each registers in ~/.mission-control/flights and also tries to hold the shared
+// front-door port; whichever holds it serves the app and routes /p/<name>/* to that session's
 // server, so the front door survives any one session closing.
 //
 // Security: every data request (/op, /events, /state.json, /flights.json, /p/*) needs either the
@@ -53,14 +53,19 @@ if (typeof secrets.token !== 'string' || secrets.token.length < 32 || BRIDGE_KEY
 
 // The profile is the Claude config this session runs under: CLAUDE_PROFILE when the shell set it,
 // else the config dir's name (~/.claude-personal -> personal), else the default config, work.
-const PROFILE = (process.env.MCAPP_PROFILE || process.env.CLAUDE_PROFILE || basename(process.env.CLAUDE_CONFIG_DIR ?? '').replace(/^\.?claude-?/, '') || 'work').toLowerCase().replace(/[^a-z0-9-]/g, '') || 'work'
+const sanitise = s => String(s ?? '').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 40)
+const PROFILE = sanitise(process.env.MCAPP_PROFILE || process.env.CLAUDE_PROFILE || basename(process.env.CLAUDE_CONFIG_DIR ?? '').replace(/^\.?claude-?/, '') || 'work') || 'work'
+// The session's name keys the registry, the routes and the state file; the profile stays a label.
+const SESSION = sanitise(process.env.MCAPP_SESSION) || PROFILE
+const NAME = /^[a-z0-9-]{1,40}$/
+const SESSION_ID = String(process.env.MCAPP_SESSION_ID ?? '')
 const HOME = process.env.MCAPP_HOME || join(homedir(), '.mission-control')
 const FLIGHTS = join(HOME, 'flights')
 mkdirSync(FLIGHTS, { recursive: true, mode: 0o700 })
 chmodSync(HOME, 0o700)
 chmodSync(FLIGHTS, 0o700)
 
-// One token for every profile's server, so the Mac's link survives the front door changing hands.
+// One token for every session's server, so the Mac's link survives the front door changing hands.
 // The first server writes it; the rest read it. Deleting the file revokes it at the next start.
 const TOKEN = (() => {
   const file = join(HOME, 'app-token')
@@ -83,8 +88,8 @@ const TOKEN = (() => {
   return read()
 })()
 
-// Each profile keeps its own fallback state file; one shared path let two profiles overwrite each other.
-const STATE_FILE = process.env.MCAPP_STATE_FILE ? join(dirname(process.env.MCAPP_STATE_FILE), `app-state-${PROFILE}.json`) : ''
+// Each session keeps its own fallback state file; one shared path let two sessions overwrite each other.
+const STATE_FILE = process.env.MCAPP_STATE_FILE ? join(dirname(process.env.MCAPP_STATE_FILE), `app-state-${SESSION}.json`) : ''
 // Uploads sit inside the portfolio beside the state file, where the session can Read them without a new permission.
 const UPLOADS = process.env.MCAPP_STATE_FILE ? join(dirname(process.env.MCAPP_STATE_FILE), 'uploads') : join(HOME, 'uploads')
 // The portfolio this server's state lives in (its state file sits two folders down, in _command's own
@@ -115,23 +120,57 @@ function flights() {
     try {
       const e = JSON.parse(readFileSync(join(FLIGHTS, f), 'utf8'))
       if (typeof e.profile !== 'string' || !Number.isInteger(e.port) || !Number.isInteger(e.pid)) continue
-      // A dead server's entry is removed as soon as it is seen, before its pid can be reused.
-      if (alive(e.pid)) out.push(e)
-      else dropStale(e)
+      e.file = join(FLIGHTS, f)
+      // A dead server's entry is removed as soon as it is seen, before its pid can be reused; a live
+      // one is listed only under a valid name that is its file's (an older server's has none).
+      if (!alive(e.pid)) dropStale(e)
+      else if (typeof e.name === 'string' && NAME.test(e.name) && e.name === basename(f, '.json')) out.push(e)
     } catch {
       /* a file mid-write or malformed is skipped this round */
     }
   }
-  return out.sort((a, b) => a.profile.localeCompare(b.profile))
+  return out.sort((a, b) => a.name.localeCompare(b.name))
 }
 
-// One Flight per profile: two would fight over the same login's state.
-const holder = flights().find(e => e.profile === PROFILE && e.pid !== process.pid)
+// One server per name on this Mac. The same session asking again (a restart after a crash or a
+// reload) replaces its old server; any other session is refused, and so is a live older server
+// registered under this name without one.
+const nameless = (() => {
+  try {
+    const e = JSON.parse(readFileSync(join(FLIGHTS, `${SESSION}.json`), 'utf8'))
+    return typeof e.name !== 'string' && Number.isInteger(e.pid) && e.pid !== process.pid && alive(e.pid) ? e : undefined
+  } catch {
+    return undefined
+  }
+})()
+let holder = nameless ?? flights().find(e => e.name === SESSION && e.pid !== process.pid)
+if (holder && !nameless && holder.session && holder.session === SESSION_ID) {
+  // Only a pid that answers as an app server on its port is signalled; any other is a stale entry
+  // whose pid may since belong to another process, so the entry goes and the process is left alone.
+  let answered = false
+  try {
+    answered = (await fetch(`http://127.0.0.1:${holder.port}/state.json`, { headers: { 'x-mcapp-token': TOKEN }, signal: AbortSignal.timeout(1500) })).ok
+  } catch {
+    /* no answer */
+  }
+  if (answered) {
+    try {
+      process.kill(holder.pid, 'SIGTERM')
+    } catch {
+      /* already gone */
+    }
+    for (let waited = 0; waited < 5000 && alive(holder.pid); waited += 100) await new Promise(r => setTimeout(r, 100))
+    if (!alive(holder.pid)) holder = undefined
+  } else {
+    dropStale(holder)
+    holder = undefined
+  }
+}
 if (holder) {
-  process.stdout.write(`${JSON.stringify({ type: 'refused', reason: `the ${PROFILE} profile already has an app server (pid ${holder.pid}); /console app stop in that session first` })}\n`)
+  process.stdout.write(`${JSON.stringify({ type: 'refused', reason: `session ${SESSION} already has an app server (pid ${holder.pid}, profile ${holder.profile}); /console app stop in that session first` })}\n`)
   process.exit(3)
 }
-const REGISTRY_FILE = join(FLIGHTS, `${PROFILE}.json`)
+const REGISTRY_FILE = join(FLIGHTS, `${SESSION}.json`)
 function unregister() {
   try {
     if (JSON.parse(readFileSync(REGISTRY_FILE, 'utf8')).pid === process.pid) unlinkSync(REGISTRY_FILE)
@@ -322,18 +361,18 @@ function handler(port) {
       return send(res, 200, JSON.stringify(await flightsSummary()), { 'Content-Type': 'application/json' })
     }
 
-    // /p/<profile>/<path>: this server's own profile is answered here, any other is forwarded to its server.
+    // /p/<name>/<path>: this server's own session is answered here, any other is forwarded to its server.
     let path = url.pathname
     const routed = /^\/p\/([a-z0-9-]+)(\/.*)$/.exec(path)
     if (routed) {
-      const [, profile, rest] = routed
-      // A file is on this Mac whichever profile asks for it, so any server answers it itself.
-      if (profile !== PROFILE && rest !== '/file' && rest !== '/file-ticket' && rest !== '/files.json') {
-        // Only the three data routes cross to another profile, and only by GET or POST.
+      const [, name, rest] = routed
+      // A file is on this Mac whichever session asks for it, so any server answers it itself.
+      if (name !== SESSION && rest !== '/file' && rest !== '/file-ticket' && rest !== '/files.json') {
+        // Only the three data routes cross to another session, and only by GET or POST.
         if (!FORWARDED.has(rest) && !FILE_ROUTE.test(rest)) return send(res, 404, 'not found')
         if (req.method !== 'GET' && req.method !== 'POST') return send(res, 405, 'method not allowed')
-        const target = flights().find(e => e.profile === profile)
-        if (!target) return send(res, 404, `no ${profile} Flight is running`)
+        const target = flights().find(e => e.name === name)
+        if (!target) return send(res, 404, `no ${name} session is running`)
         return forward(req, res, target.port, rest, target)
       }
       path = rest
@@ -467,14 +506,14 @@ async function receiveUpload(req, res) {
   return send(res, 201, JSON.stringify({ id: `${id}.${ext}`, path: file }), { 'Content-Type': 'application/json' })
 }
 
-// Forwards an already-authorised request to another profile's server on loopback, carrying the
+// Forwards an already-authorised request to another session's server on loopback, carrying the
 // shared token and that server's own origin; the response (an event stream included) is piped back.
 function forward(req, res, port, path, entry) {
   const headers = { host: `127.0.0.1:${port}`, 'x-mcapp-token': TOKEN, accept: req.headers.accept ?? '*/*' }
   if (req.method === 'POST') {
     headers.origin = `http://127.0.0.1:${port}`
     if (req.headers['content-type']) headers['content-type'] = req.headers['content-type']
-    // A text file's extension travels as a header; without it the other profile's server refuses the file.
+    // A text file's extension travels as a header; without it the other session's server refuses the file.
     if (req.headers['x-mcapp-ext']) headers['x-mcapp-ext'] = req.headers['x-mcapp-ext']
   }
   const upstream = httpRequest({ host: '127.0.0.1', port, method: req.method, path, headers }, up => {
@@ -508,29 +547,28 @@ function forward(req, res, port, path, entry) {
 // A registered port that refuses connections belongs to a server that died without cleaning up
 // (a crash or SIGKILL); its entry goes, so its pid or port being reused later cannot inherit it.
 function dropStale(entry) {
-  const file = join(FLIGHTS, `${entry.profile}.json`)
   try {
-    const now = JSON.parse(readFileSync(file, 'utf8'))
-    if (now.pid === entry.pid && now.port === entry.port) unlinkSync(file)
+    const now = JSON.parse(readFileSync(entry.file, 'utf8'))
+    if (now.pid === entry.pid && now.port === entry.port) unlinkSync(entry.file)
   } catch {
     /* already gone or replaced */
   }
 }
 
-// Every live profile with what the switcher shows: what waits on the founder (the Controllers' open
+// Every live session with what the switcher shows: what waits on the founder (the Controllers' open
 // questions, which Flight asks, and their open to-dos) and whether Flight is working. The count is
 // named gates for the client, which reads it as "N waiting"; the page's waiting() counts the same.
 async function flightsSummary() {
   const summarise = s => ({ busy: Boolean(s?.fleet?.flight?.busy), gates: (s?.fleet?.questions ?? []).length + (s?.fleet?.todos ?? []).length })
   return Promise.all(
     flights().map(async e => {
-      if (e.profile === PROFILE) return { profile: e.profile, self: true, ...summarise(state) }
+      if (e.name === SESSION) return { name: e.name, profile: e.profile, self: true, ...summarise(state) }
       try {
         const r = await fetch(`http://127.0.0.1:${e.port}/state.json`, { headers: { 'x-mcapp-token': TOKEN }, signal: AbortSignal.timeout(1500) })
-        return { profile: e.profile, self: false, ...summarise(r.ok ? await r.json() : null), ...(r.ok ? {} : { unreachable: true }) }
+        return { name: e.name, profile: e.profile, self: false, ...summarise(r.ok ? await r.json() : null), ...(r.ok ? {} : { unreachable: true }) }
       } catch (err) {
         if (err?.cause?.code === 'ECONNREFUSED') dropStale(e)
-        return { profile: e.profile, self: false, busy: false, gates: 0, unreachable: true }
+        return { name: e.name, profile: e.profile, self: false, busy: false, gates: 0, unreachable: true }
       }
     }),
   )
@@ -549,15 +587,15 @@ function serve(port, onReady, onError) {
   server.listen(port, '127.0.0.1', () => onReady(server))
 }
 
-// This profile's own server: the first free port above the front door's.
+// This session's own server: the first free port above the front door's.
 function listen(port, tries = 20) {
   serve(
     port,
     () => {
       const tmp = `${REGISTRY_FILE}.${process.pid}`
-      writeFileSync(tmp, JSON.stringify({ profile: PROFILE, port, pid: process.pid, at: new Date().toISOString() }), { mode: 0o600 })
+      writeFileSync(tmp, JSON.stringify({ name: SESSION, profile: PROFILE, session: SESSION_ID, port, pid: process.pid, at: new Date().toISOString() }), { mode: 0o600 })
       renameSync(tmp, REGISTRY_FILE)
-      emit({ type: 'ready', port, profile: PROFILE, token: TOKEN, tokenFile: join(HOME, 'app-token'), stateFile: STATE_FILE })
+      emit({ type: 'ready', port, name: SESSION, profile: PROFILE, token: TOKEN, tokenFile: join(HOME, 'app-token'), stateFile: STATE_FILE })
       holdFrontDoor()
     },
     err => {
@@ -570,7 +608,7 @@ function listen(port, tries = 20) {
   )
 }
 
-// Whoever holds the front door serves every profile; the others keep trying, so when its session
+// Whoever holds the front door serves every session; the others keep trying, so when its session
 // ends one of them takes over within a few seconds.
 function holdFrontDoor() {
   serve(
