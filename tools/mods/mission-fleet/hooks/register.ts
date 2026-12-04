@@ -10,7 +10,7 @@ const MODEL_LIST = Object.keys(MODEL_IDS).join(', ')
 import { workflowCheck } from './workflow'
 import { fleetSelfApproval, isRelayedVerb, protectedFromSpoke, leadingCd, registersWorktree, RELAY_TTL, shellAfter, splitRelayCode, spendRelayCode, toolRefusal, unpinnedGitGh } from './guards'
 import type { CloneScope, RelayCodes } from './guards'
-import { advisoryText, answerWord, askPrompt, asSlots, callSignOf, decisionText, dependentsOf, freeSign, isAsked, isNothing, liveSeat, matchAnswers, migratePoll, namedIds, newTodos, nextAsks, optionsOf, outcomeText, parseReport, parseStatus, placeSlots, plainReason, pollId, prSignature, prsIn, todoKey } from './loops'
+import { advisoryText, answerWord, askPrompt, asSlots, callSignOf, choiceOf, decisionText, dependentsOf, freeSign, isAsked, isNothing, liveSeat, matchAnswers, migratePoll, newTodos, nextAsks, optionsOf, outcomeText, parseReport, parseStatus, placeSlots, plainReason, POLL_ID, pollId, prSignature, prsIn, sameItem } from './loops'
 import type { StoredPollItem } from './loops'
 import type { Role as GuardRole } from './guards'
 
@@ -125,6 +125,7 @@ const USAGE = [
   '  /console poll                       (lists the Controllers\' open questions, which Flight asks you, and their to-dos)',
   '  /console done <id>                  (checks off a to-do a Controller left for you, and tells that Controller)',
   '  /console dismiss-gate <id>          (closes a question or to-do that no longer matters, and tells its Controller to drop it)',
+  '  /console tell <id>                  (sends a closed item\'s outcome to its Controller if it was not told; idempotent: already told answers so)',
   '  /console workflows [on|off]          (lets Controllers run sized, readable Workflow scripts within their budget; off by default)',
 ].join('\n')
 
@@ -598,11 +599,13 @@ export const register: Register = on => {
 
 async function runConsole($: EngineInterface, args: string, fromPerson: boolean): Promise<string> {
   // An answer is free text, so it is taken whole, before flag parsing could read words of it as flags.
+  // An answer by id may also come from Flight's tool, passing on an answer given in chat.
   if (/^\s*answer\b/i.test(args)) {
-    if (!fromPerson) return "Flight's questions are the founder's to answer: type /console answer yourself, or use the app."
     const rest = args.replace(/^\s*answer\s*/i, '')
-    const byId = /^([A-Za-z]{2}\d+)\s+(\S[\s\S]*)$/.exec(rest.trim())
-    return (byId ? await answerById($, byId[1]!, byId[2]!) : undefined) ?? answerAsk($, rest)
+    const [, first = '', text = ''] = /^(\S*)\s*([\s\S]*)$/.exec(rest.trim()) ?? []
+    if (POLL_ID.test(first)) return answerById($, first.toUpperCase(), text, fromPerson)
+    if (!fromPerson) return "Flight's questions are the founder's to answer: type /console answer yourself, or use the app."
+    return answerAsk($, rest)
   }
   const free = freeText(args)
   const parsed: Parsed = free ? { verb: free.verb, rest: free.target ? [free.target] : [], flags: {} } : parseArgs(args)
@@ -636,8 +639,7 @@ async function runConsole($: EngineInterface, args: string, fromPerson: boolean)
     await log($, 'call', c.callSign, sent.isDelivered ? 'delivered' : `refused: ${sent.reason}`)
     if (!sent.isDelivered) return `Call to ${c.callSign} not delivered: ${sent.reason}`
     await addLoop($, { from: 'FLIGHT', to: c.callSign, kind: 'call', text })
-    const closed = await closeNamed($, c.callSign, text)
-    return `Called ${c.callSign}.${closed.length ? ` ${closed.join(', ')} recorded as answered by this call.` : ''} Its answer arrives as a status check.`
+    return `Called ${c.callSign}. Its answer arrives as a status check.`
   }
 
   if (verb === 'retune') {
@@ -686,6 +688,8 @@ async function runConsole($: EngineInterface, args: string, fromPerson: boolean)
     }
     if (lines.length === 0) lines.push('Nothing is waiting on the founder.')
     else lines.push('', 'Flight asks each question as its own, in the app and here; check off a to-do with /console done <id>.')
+    const untold = all.filter(p => isClosed(p) && !p.outcomeToldAt && p.kind !== 'advisory' && Date.now() - Date.parse(p.decidedAt ?? p.at) <= REPEAT_WINDOW)
+    if (untold.length) lines.push('', ...untold.map(p => `closed, ${p.from} not yet told: ${p.id} ${p.title.slice(0, 100)}`), '/console tell <id> sends it.')
     if (replaced.length) lines.push('', 'Recently replaced by a newer report:', ...replaced.map(p => `  ${p.id}  ${p.from}: ${p.title.slice(0, 100)}`))
     return lines.join('\n')
   }
@@ -1088,23 +1092,17 @@ async function hold($: EngineInterface, front: string, text: string) {
 
 /** Items a console asks: they are answered with decide, and a newer report from that console may replace them. */
 const ASKED = (p: Pick<PollItem, 'kind'>) => p.kind === 'question' || p.kind === 'gate'
-/** Two items ask the same thing: the same kind and title, ignoring case and spacing. A re-listed question may reword its options. */
-const askKey = (t: string) => t.toLowerCase().replace(/\s+/g, ' ').trim()
-const sameAsk = (a: Pick<PollItem, 'kind' | 'title'>, b: Pick<PollItem, 'kind' | 'title'>) => a.kind === b.kind && askKey(a.title) === askKey(b.title)
-/** The states that close an item for good; superseded is the Controller's own withdrawal, with nothing to tell. */
-const CLOSED = new Set<PollItem['state']>(['answered', 'go', 'no-go', 'dismissed', 'done'])
+/** Closed for good: every state with an outcome to tell. Superseded is the Controller's own withdrawal, with nothing to tell. */
+const isClosed = (p: PollItem) => outcomeText(p) !== undefined
 const REPEAT_WINDOW = 14 * 24 * 3_600_000
 
 /**
- * The item a report's line lists again after it was closed: one of the same Controller's,
- * closed in the last 14 days, asking the same thing (sameAsk, or todoKey for a to-do) or named by its id.
+ * The item a report's line lists again after it was closed: the same thing (sameItem), raised by the
+ * same Controller, not only its call sign, closed in the last 14 days. An advisory is never one; an id named in the line counts for nothing.
  */
-function repeatOf(list: readonly PollItem[], i: Pick<PollItem, 'kind' | 'title' | 'from'>, now: number): PollItem | undefined {
-  const named = new Set(namedIds(i.title))
-  const todo = i.kind === 'todo'
+function repeatOf(list: readonly PollItem[], i: Pick<PollItem, 'kind' | 'title' | 'agentId'>, now: number): PollItem | undefined {
   return [...list].reverse().find(p =>
-    p.from === i.from && CLOSED.has(p.state) && now - Date.parse(p.decidedAt ?? p.at) <= REPEAT_WINDOW && (p.kind === 'todo') === todo &&
-    (named.has(p.id) || (todo ? todoKey(p.title) === todoKey(i.title) : sameAsk(p, i))))
+    p.agentId === i.agentId && p.kind !== 'advisory' && isClosed(p) && now - Date.parse(p.decidedAt ?? p.at) <= REPEAT_WINDOW && sameItem(p, i))
 }
 
 /**
@@ -1163,7 +1161,7 @@ async function recordReport($: EngineInterface, agentId: string, answer: string)
     // A question Flight is asking right now keeps its words: the founder's answer to it wins.
     const kept = list.map(p => {
       if (!mine(p) || !ASKED(p) || onScreen.has(p.id.toLowerCase())) return p
-      const again = items.find(i => sameAsk(i, p))
+      const again = items.find(i => sameItem(i, p))
       if (again) {
         const options = again.options && JSON.stringify(again.options) !== JSON.stringify(p.options ?? []) ? { options: again.options } : {}
         const urgent = again.urgent && !p.urgent ? { urgent: true as const } : {}
@@ -1176,9 +1174,9 @@ async function recordReport($: EngineInterface, agentId: string, answer: string)
     const todos = items.filter(i => i.kind === 'todo')
     const isNew = newTodos(kept.filter(p => mine(p) && p.kind === 'todo').map(p => p.title), todos.map(i => i.title))
     repeats = []
-    // One already closed opens nothing: its Controller is told how it closed instead.
+    // One already closed opens nothing: its Controller is told how it closed instead, through Flight.
     fresh = items
-      .filter(i => (i.kind === 'todo' ? isNew[todos.indexOf(i)] : !kept.some(p => mine(p) && sameAsk(p, i))))
+      .filter(i => (i.kind === 'todo' ? isNew[todos.indexOf(i)] : !kept.some(p => mine(p) && sameItem(p, i))))
       .filter(i => {
         const old = repeatOf(kept, i, now)
         if (old) repeats.push({ title: i.title, old })
@@ -1188,11 +1186,15 @@ async function recordReport($: EngineInterface, agentId: string, answer: string)
     return [...kept, ...fresh].slice(-200)
   })
   for (const p of replaced) await log($, 'replaced', p.id, `${c.callSign}: no longer asked`)
-  for (const r of repeats) await log($, 'repeat', r.old.id, `${c.callSign}: ${r.title.slice(0, 100)}`)
-  for (const old of new Map(repeats.filter(r => !r.old.outcomeToldAt).map(r => [r.old.id, r.old])).values()) {
-    const told = await tellOutcome($, old, agentId)
-    if (told.told) await addLoop($, { from: 'FOUNDER', to: c.callSign, kind: 'decision', text: (outcomeText(old) ?? '').split('\n')[0] ?? '' })
-    await log($, 'told', old.id, told.told ? `${c.callSign} told: ${old.state}` : `${c.callSign} NOT told: ${told.raw}`)
+  // This hook has returned, so a send from here is refused under auto mode (MC-118): the outcome rides a tell relayed to Flight.
+  const relayed = new Set<string>()
+  for (const r of repeats) {
+    const tell = !r.old.outcomeToldAt && !relayed.has(r.old.id)
+    if (tell) {
+      relayed.add(r.old.id)
+      await relayToFlight($, `tell ${r.old.id}`)
+    }
+    await log($, 'repeat', r.old.id, `${c.callSign}: ${r.title.slice(0, 100)}${tell ? '; relayed tell' : ''}`)
   }
   for (const i of fresh) await log($, i.kind === 'todo' ? 'todo' : 'asked', i.id, `${c.callSign} ${i.kind}: ${i.title.slice(0, 120)}`)
   const asked = fresh.filter(i => i.kind !== 'todo')
@@ -1274,9 +1276,6 @@ async function migrate($: EngineInterface): Promise<void> {
   const open = (l: readonly PollItem[]) => l.filter(p => p.state === 'open').length
   await log($, 'poll', 'migrate', `open ${open(before)} -> ${open(after)}; reopened ${reopened.length ? reopened.join(', ') : 'none'}; items ${before.length} -> ${after.length}`)
 }
-
-/** A header the fleet would have written: two capitals and a number, as pollId makes them. */
-const POLL_ID = /^[A-Z]{2}\d+$/
 
 /**
  * The founder's answers to Flight's question, matched to the Controllers' open items and delivered
@@ -1387,58 +1386,66 @@ async function dismissGate($: EngineInterface, id: string, tell = true): Promise
   const item = await itemById($, id)
   if (!item) return `No poll item ${id}. /console poll lists the open ones.`
   if (item.state !== 'open') return `${item.id} is already closed: ${item.state}.`
-  await update($, poll, list => list.map(p => (p.id === item.id && p.at === item.at ? { ...p, state: 'dismissed' as const, decidedAt: new Date().toISOString() } : p)))
-  await addLoop($, { from: 'FOUNDER', to: item.from, kind: 'decision', text: `dismissed ${item.id}: no longer needed` })
+  await update($, poll, list => list.map(p => (p.id === item.id && p.at === item.at && p.state === 'open' ? { ...p, state: 'dismissed' as const, decidedAt: new Date().toISOString() } : p)))
   await log($, 'dismissed', item.id, 'closed with no answer')
   if (!tell) return `${item.id} dismissed.`
   const told = await tellOutcome($, { ...item, state: 'dismissed' })
-  await log($, 'told', item.id, told.told ? `${item.from} told to drop it` : `${item.from} NOT told: ${told.raw}`)
   return told.told ? `${item.id} dismissed; ${item.from} was told to drop it.` : `${item.id} dismissed, but ${item.from} was not told: ${told.why}`
 }
 
+const STOOD_DOWN = 'stood down'
+const ALREADY_TOLD = 'already told'
+
 /**
- * Sends how a closed item ended (outcomeText) to `agentId`, else to the Controller that raised it while
- * its console is staffed, and marks it told. Callers send only an item not yet told.
+ * Sends how a closed item ended (outcomeText) to the Controller that raised it, only while its console is
+ * staffed, at most once: the send is claimed in the poll write (outcomeToldAt) and the claim is
+ * cleared when the send fails. Each send, and each Controller not reached, is audited as told.
  */
-async function tellOutcome($: EngineInterface, item: PollItem, agentId?: string): Promise<{ told: boolean; why: string; raw: string }> {
+async function tellOutcome($: EngineInterface, item: PollItem): Promise<{ told: boolean; why: string; raw: string }> {
   const text = outcomeText(item)
   if (!text) return { told: false, why: `${item.id} is ${item.state}, so there is nothing to tell.`, raw: `state ${item.state}` }
-  const to = agentId ?? liveSeat(item, await read($, consoles))?.agentId
-  if (!to) return { told: false, why: `${item.from} is no longer staffed.`, raw: 'not staffed' }
-  const sent = await sendTo($, to, text)
-  if (!sent.isDelivered) return { told: false, why: plainReason(sent.reason), raw: sent.reason }
-  await markTold($, item)
-  return { told: true, why: '', raw: '' }
-}
-
-function markTold($: EngineInterface, item: PollItem) {
+  const seat = liveSeat(item, await read($, consoles))
   const at = new Date().toISOString()
-  return update($, poll, list => list.map(p => (p.id === item.id && p.at === item.at ? { ...p, outcomeToldAt: at } : p)))
+  let claimed = false
+  if (seat) {
+    await update($, poll, list => {
+      claimed = false
+      return list.map(p => {
+        if (p.id !== item.id || p.at !== item.at || p.outcomeToldAt) return p
+        claimed = true
+        return { ...p, outcomeToldAt: at }
+      })
+    })
+  }
+  const sent = seat && claimed ? await sendTo($, seat.agentId, text) : undefined
+  if (sent?.isDelivered) {
+    await addLoop($, { from: 'FOUNDER', to: item.from, kind: 'decision', text: text.split('\n')[0] ?? '' })
+    await log($, 'told', item.id, `${item.from}: ${item.state}`)
+    return { told: true, why: '', raw: '' }
+  }
+  if (sent) await update($, poll, list => list.map(p => (p.id === item.id && p.at === item.at && p.outcomeToldAt === at ? omitTold(p) : p)))
+  // A lost claim is no failure: the call that holds it is telling the Controller now.
+  if (seat && !sent) return { told: false, why: `${item.from} was already told.`, raw: ALREADY_TOLD }
+  const raw = sent ? sent.reason : STOOD_DOWN
+  await log($, 'told', item.id, `NOT told: ${raw}`)
+  return { told: false, why: sent ? plainReason(raw) : `${item.from} is no longer staffed.`, raw }
 }
 
-/** /console tell <id>: sends a closed item's outcome to its Controller, once; the app relays it after a Dismiss. */
+/** The item without outcomeToldAt; state is JSON, so the field is removed, never set to undefined. */
+function omitTold(p: PollItem): PollItem {
+  const { outcomeToldAt, ...rest } = p
+  return rest
+}
+
+/** /console tell <id>: sends a closed item's outcome to its Controller, once; the app relays it after a Dismiss or a Done. */
 async function tellClosed($: EngineInterface, id: string): Promise<string> {
   const item = await itemById($, id)
   if (!item) return `No poll item ${id}. /console poll lists them.`
   if (item.outcomeToldAt) return `${item.id}: ${item.from} was already told.`
   const told = await tellOutcome($, item)
-  if (!told.told && !outcomeText(item)) return told.why
-  await log($, 'told', item.id, told.told ? `${item.from} told: ${item.state}` : `${item.from} NOT told: ${told.raw}`)
-  return told.told ? `${item.id}: ${item.from} was told.` : `${item.id}: ${item.from} was not told: ${told.why}`
-}
-
-/** The open questions of a Controller's that a call to it names by id: answered with the call's words, which it was just sent. */
-async function closeNamed($: EngineInterface, callSign: string, text: string): Promise<string[]> {
-  const named = new Set(namedIds(text))
-  if (named.size === 0) return []
-  const at = new Date().toISOString()
-  let closed: string[] = []
-  await update($, poll, list => {
-    closed = list.filter(p => isAsked(p) && p.from === callSign && named.has(p.id)).map(p => p.id)
-    return closed.length ? list.map(p => (isAsked(p) && p.from === callSign && named.has(p.id) ? { ...p, state: 'answered' as const, choice: 0, note: text, decidedAt: at, outcomeToldAt: at } : p)) : list
-  })
-  for (const id of closed) await log($, 'answered', id, 'by call')
-  return closed
+  if (told.told) return `${item.id}: ${item.from} was told.`
+  if (!outcomeText(item)) return told.why
+  return told.raw === ALREADY_TOLD ? `${item.id}: ${told.why}` : `${item.id}: ${item.from} was not told: ${told.why}`
 }
 
 /** A send to a Controller that may throw, as one outcome: delivered, or the reason it was not. */
@@ -1460,26 +1467,19 @@ async function sendTo($: EngineInterface, agentId: string, text: string): Promis
  * staffed; an advisory's go goes to the Controllers of the fronts it names, held for a front with
  * none. The item is recorded as answered whatever the delivery; what became of it is returned for Flight.
  */
-async function deliver($: EngineInterface, item: PollItem, choice: number, note: string): Promise<string> {
+async function deliver($: EngineInterface, item: PollItem, choice: number, note: string, by?: string): Promise<string> {
   const words = choice === 0
   const state: PollItem['state'] = item.kind === 'question' || words ? 'answered' : choice === 2 ? 'no-go' : 'go'
-  const decided: PollItem = { ...item, state, choice }
+  const decided: PollItem = { ...item, state, choice, ...(note ? { note } : {}) }
   const word = answerWord(decided)
   await update($, poll, list => list.map(p => (p.id === item.id && p.at === item.at ? { ...p, state, choice, decidedAt: new Date().toISOString(), ...(note ? { note } : {}) } : p)))
   const told: string[] = []
   let failed: string | undefined
   if (item.kind === 'gate' || item.kind === 'question' || (item.kind === 'advisory' && words)) {
-    const text = decisionText(item, choice, note)
-    const seat = liveSeat(item, await read($, consoles))
-    if (!seat) failed = `${item.from} is no longer staffed, so nothing was sent; tell its next Controller with /console call ${item.from} if it still matters.`
-    else {
-      const sent = await sendTo($, seat.agentId, text)
-      if (sent.isDelivered) {
-        told.push(item.from)
-        await markTold($, item)
-      } else failed = `it did not reach ${item.from}: ${plainReason(sent.reason)} Send it with /console call ${item.from} <the answer>.`
-    }
-    await addLoop($, { from: 'FOUNDER', to: item.from, kind: 'decision', text: text.split('\n')[0] ?? '' })
+    const sent = await tellOutcome($, decided)
+    if (sent.told) told.push(item.from)
+    else if (sent.raw === STOOD_DOWN) failed = `${item.from} is no longer staffed, so nothing was sent; tell its next Controller with /console call ${item.from} if it still matters.`
+    else failed = `it did not reach ${item.from}: ${sent.why} Send it with /console call ${item.from} <the answer>.`
   }
   if (item.kind === 'advisory' && state === 'go') {
     const fleet = await read($, consoles)
@@ -1495,7 +1495,7 @@ async function deliver($: EngineInterface, item: PollItem, choice: number, note:
       if (!reached) await hold($, front, text)
     }
   }
-  await log($, state, item.id, failed ? `NOT delivered to ${item.from}: ${failed}` : told.length ? `told ${told.join(', ')}` : 'recorded; held for unstaffed fronts')
+  await log($, state, item.id, `${by ? `by ${by}; ` : ''}${failed ? `NOT delivered to ${item.from}: ${failed}` : told.length ? `told ${told.join(', ')}` : 'recorded; held for unstaffed fronts'}`)
   const said = state === 'answered' ? `answered ${word}` : `${word} recorded`
   const quiet = item.kind === 'advisory' && words ? '; no dependent front was told, since the answer gave no Tell them' : ''
   if (failed) return `${item.id} (${item.from}): ${said}, but ${failed}${quiet}`
@@ -1503,24 +1503,19 @@ async function deliver($: EngineInterface, item: PollItem, choice: number, note:
 }
 
 /**
- * Checks off a to-do a Controller left, and tells that Controller it is done. One the app already
- * checked off whose Controller has not been told is told now.
+ * Checks off an open to-do a Controller left and tells that Controller it is done. With tell false
+ * (the app's Done) only the state is written; the notice goes through Flight as tell.
  */
-async function checkOff($: EngineInterface, id: string): Promise<string> {
+async function checkOff($: EngineInterface, id: string, tell = true): Promise<string> {
   const item = await itemById($, id)
   if (!item) return `No poll item ${id}. /console poll lists them.`
   if (item.kind !== 'todo') return `${item.id} is not a to-do: Flight asks it as a question.`
-  if (item.state !== 'open' && (item.state !== 'done' || item.outcomeToldAt)) return `${item.id} is already closed: ${item.state}.`
-  if (item.state === 'open') await update($, poll, list => list.map(p => (p.id === item.id && p.at === item.at ? { ...p, state: 'done' as const, decidedAt: new Date().toISOString() } : p)))
-  const done: PollItem = { ...item, state: 'done' }
-  const told = await tellOutcome($, done)
-  if (told.told) {
-    await addLoop($, { from: 'FOUNDER', to: item.from, kind: 'decision', text: outcomeText(done) ?? '' })
-    await log($, 'done', item.id, `${item.from} told: ${item.title.slice(0, 100)}`)
-    return `${item.id} done; ${item.from} was told.`
-  }
-  await log($, 'done', item.id, `${item.from} NOT told: ${told.raw}`)
-  return `${item.id} done, but ${item.from} was not told: ${told.why}`
+  if (item.state !== 'open') return `${item.id} is already closed: ${item.state}.`
+  await update($, poll, list => list.map(p => (p.id === item.id && p.at === item.at && p.state === 'open' ? { ...p, state: 'done' as const, decidedAt: new Date().toISOString() } : p)))
+  await log($, 'done', item.id, `${item.from}: ${item.title.slice(0, 100)}`)
+  if (!tell) return `${item.id} done.`
+  const told = await tellOutcome($, { ...item, state: 'done' })
+  return told.told ? `${item.id} done; ${item.from} was told.` : `${item.id} done, but ${item.from} was not told: ${told.why}`
 }
 
 /** The question as the terminal shows it while the app holds the answer. */
@@ -1560,24 +1555,24 @@ async function answerAsk($: EngineInterface, raw: string): Promise<string> {
 /**
  * /console answer <id> <n|text>: answers that open question where it waits. On Flight's screen it is
  * that question's answer; otherwise it is delivered here, an option number or label, else words.
- * Undefined when no item has the id, so the words answer the question on screen.
+ * Typed at the Mac, sent from the app, or run by Flight's tool to pass on an answer given in chat.
  */
-async function answerById($: EngineInterface, id: string, text: string): Promise<string | undefined> {
+async function answerById($: EngineInterface, id: string, text: string, fromPerson: boolean): Promise<string> {
+  const word = text.trim()
+  if (!word) return `Give an answer after ${id}: /console answer ${id} <n|text>.`
   const item = await itemById($, id)
-  if (!item) return undefined
+  if (!item) return `No poll item ${id}. /console poll lists the open ones.`
   if (item.kind === 'todo') return `${item.id} is a to-do: check it off with /console done ${item.id}.`
+  if (item.kind === 'advisory') return `${item.id} is an advisory, answer it with go or no-go when Flight asks it.`
   if (item.state !== 'open') return `${item.id} is already closed: ${item.state}.`
   if (onScreen.has(item.id.toLowerCase())) {
     const ask = flightAsk
     const q = ask?.questions.find(x => (x.header ?? '').toLowerCase() === item.id.toLowerCase())
-    if (!ask || !q?.question || !app?.port) return `${item.id} is being asked at the terminal now; answer it there.`
-    return postAnswers($, app, ask.id, { [q.question]: typedAnswer(q, text.trim()) })
+    if (!fromPerson || !ask || !q?.question || !app?.port) return `${item.id} is being asked at the terminal now; answer it there.`
+    return postAnswers($, app, ask.id, { [q.question]: typedAnswer(q, word) })
   }
-  const options = optionsOf(item)
-  const word = text.trim()
-  const n = /^\d{1,2}$/.test(word) ? Number(word) : 0
-  const choice = n >= 1 && n <= options.length ? n : options.findIndex(o => o.label.toLowerCase() === word.toLowerCase()) + 1
-  return deliver($, item, choice, choice ? '' : word)
+  const choice = choiceOf(item, word)
+  return deliver($, item, choice, choice ? '' : word, fromPerson ? 'founder' : 'Flight')
 }
 
 async function startApp($: EngineInterface, name?: string, sid?: string): Promise<string> {
@@ -1871,21 +1866,15 @@ async function relayToFlight($: EngineInterface, text: string): Promise<string> 
 
 /**
  * A console op from the app. Dismiss and Done write the item's state at once, so its card goes on the
- * next push; only the message to its Controller is relayed (tell after a Dismiss, done for a Done).
+ * next push; only the message to its Controller is relayed, as tell.
  */
 async function appConsole($: EngineInterface, args: string): Promise<string> {
   const [verb = '', id = ''] = args.trim().split(/\s+/)
-  const item = verb === 'dismiss-gate' || verb === 'done' ? await itemById($, id) : undefined
-  if (verb === 'dismiss-gate') {
-    const said = await dismissGate($, id, false)
-    return item?.state === 'open' ? `${said} ${await relayToFlight($, `tell ${item.id}`)}` : said
-  }
-  if (verb === 'done' && item?.kind === 'todo' && (item.state === 'open' || (item.state === 'done' && !item.outcomeToldAt))) {
-    if (item.state === 'open') {
-      await update($, poll, list => list.map(p => (p.id === item.id && p.at === item.at && p.state === 'open' ? { ...p, state: 'done' as const, decidedAt: new Date().toISOString() } : p)))
-      await log($, 'done', item.id, 'checked off from the app; its Controller is told through Flight')
-    }
-    return relayToFlight($, args)
+  if (verb === 'dismiss-gate' || verb === 'done') {
+    const item = await itemById($, id)
+    const said = verb === 'done' ? await checkOff($, id, false) : await dismissGate($, id, false)
+    const closed = item?.state === 'open' && (verb === 'dismiss-gate' || item.kind === 'todo')
+    return closed ? `${said} ${await relayToFlight($, `tell ${item.id}`)}` : said
   }
   return isRelayedVerb(args) ? relayToFlight($, args) : runConsole($, args, true)
 }

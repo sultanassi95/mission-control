@@ -32,7 +32,7 @@ test('the controller prompt has a Controller do what it can and ask only for wha
 })
 
 test('the controller prompt says an answered, checked-off or dismissed item is closed and never listed again (MC-192)', () => {
-  expect(CONTROLLER_PROMPT).toContain('A decision or to-do that was answered, checked off or dismissed is closed: never list it again; raise a new one only when the answer leaves a real choice open, and say which answer it follows.')
+  expect(CONTROLLER_PROMPT).toContain('A decision or to-do that was answered, checked off or dismissed is closed: never list it again; raise a new one only when the answer leaves a real choice open, and say under notes: which answer it follows.')
   // The status-check template keeps one line per field.
   const lines = CONTROLLER_PROMPT.split('\n')
   const at = lines.indexOf('Add these only when they have content:')

@@ -94,9 +94,18 @@ export function newTodos(open: readonly string[], incoming: readonly string[]): 
   })
 }
 
-/** The poll ids a line names, in the shape pollId makes them: two capitals and a number. */
-export function namedIds(text: string): string[] {
-  return [...new Set(text.match(/\b[A-Z]{2}\d+\b/g) ?? [])]
+/** A poll id in the shape pollId makes it, two letters and a number, read in any case; ids are stored upper case. */
+export const POLL_ID = /^[A-Z]{2}\d+$/i
+
+const askKey = (t: string) => t.toLowerCase().replace(/\s+/g, ' ').trim()
+
+/**
+ * Two items are the same thing: two to-dos by todoKey, any other two by kind and title, ignoring case
+ * and spacing. A re-listed question may reword its options.
+ */
+export function sameItem(a: Pick<PollItem, 'kind' | 'title'>, b: Pick<PollItem, 'kind' | 'title'>): boolean {
+  if (a.kind !== b.kind) return false
+  return a.kind === 'todo' ? todoKey(a.title) === todoKey(b.title) : askKey(a.title) === askKey(b.title)
 }
 
 /** Fronts whose dependency map names this scope, from (front, map text) pairs. */
@@ -213,19 +222,23 @@ export type AskedQuestion = { question?: string; header?: string }
  */
 export function matchAnswers(items: readonly PollItem[], questions: readonly AskedQuestion[], answers: Record<string, string>): { item: PollItem; choice: number; note: string }[] {
   const out: { item: PollItem; choice: number; note: string }[] = []
-  const key = (t: string) => t.toLowerCase().replace(/\s+/g, ' ').trim()
   for (const q of questions) {
     const answer = (answers[q.question ?? ''] ?? '').trim()
     if (!answer) continue
-    const item = items.find(p => isAsked(p) && p.id.toLowerCase() === key(q.header ?? '')) ?? items.find(p => isAsked(p) && key(p.title) === key(q.question ?? ''))
+    const item = items.find(p => isAsked(p) && p.id.toLowerCase() === askKey(q.header ?? '')) ?? items.find(p => isAsked(p) && askKey(p.title) === askKey(q.question ?? ''))
     if (!item || out.some(o => o.item.id === item.id)) continue
-    const labels = optionsOf(item).map(o => key(o.label))
-    const byLabel = labels.indexOf(key(answer)) + 1
-    const byNumber = /^\d{1,2}$/.test(answer) && Number(answer) >= 1 && Number(answer) <= labels.length ? Number(answer) : 0
-    const choice = byLabel || byNumber
+    const choice = choiceOf(item, answer)
     out.push({ item, choice, note: choice ? '' : answer })
   }
   return out
+}
+
+/** The option a typed answer names: its label first, ignoring case and spacing, then its number; 0 for an answer in words. */
+export function choiceOf(item: Partial<Pick<PollItem, 'kind' | 'options' | 'targets'>>, answer: string): number {
+  const options = optionsOf(item)
+  const byLabel = options.findIndex(o => askKey(o.label) === askKey(answer)) + 1
+  const n = /^\d{1,2}$/.test(answer.trim()) ? Number(answer.trim()) : 0
+  return byLabel || (n >= 1 && n <= options.length ? n : 0)
 }
 
 /** How many colours the app gives call signs: the tokens --slot-1 to --slot-8. */

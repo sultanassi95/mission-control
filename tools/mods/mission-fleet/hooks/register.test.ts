@@ -1330,6 +1330,8 @@ test('dismiss-gate closes an open question and tells its Controller to drop it, 
   const after = polls.at(-1)?.find(p => p.id === 'MI7')
   expect(after?.state).toBe('dismissed')
   expect(after?.outcomeToldAt).toBeDefined()
+  // The loop records what the Controller was sent.
+  expect((await person($, 'loops')).text).toContain('FOUNDER -> MISSION-CONTROL  decision: The founder dismissed MI7: Which branch should MC-136 build on?. Drop it; do not raise it again.')
   expect((await person($, 'dismiss-gate MI7')).text).toContain('MI7 is already closed: dismissed')
   expect((await person($, 'tell MI7')).text).toBe('MI7: MISSION-CONTROL was already told.')
   expect(sent).toHaveLength(1)
@@ -1822,14 +1824,16 @@ test('the app\'s Dismiss and Done close a to-do at once; the message to the Cont
     expect(polls.at(-1)?.find(p => p.id === 'MI9')?.outcomeToldAt).toBeDefined()
     expect((await person($, 'tell MI9')).text).toBe('MI9: MISSION-CONTROL was already told.')
     expect(sent).toHaveLength(1)
-    // Done: put to Flight with a one-time code; Flight's call of the console tool tells the Controller.
-    const code = codeFor('done MI10')
+    // Done takes the same shape: closed and logged once in place, then tell put to Flight with a one-time code.
+    expect(codeFor('done MI10')).toBeUndefined()
+    const code = codeFor('tell MI10')
     expect(code).toBeDefined()
-    const ran = await $.tool.call({ tool: 'mcp__mission-fleet__console', args: `done MI10 --code ${code}` } as Parameters<Engine['tool']['call']>[0])
-    expect(JSON.stringify(ran)).toContain('MI10 done; MISSION-CONTROL was told.')
+    const ran = await $.tool.call({ tool: 'mcp__mission-fleet__console', args: `tell MI10 --code ${code}` } as Parameters<Engine['tool']['call']>[0])
+    expect(JSON.stringify(ran)).toContain('MI10: MISSION-CONTROL was told.')
     expect(sent).toHaveLength(2)
     expect(sent[1]?.text).toBe('The founder checked off your to-do MI10: Hand-test the release')
-    expect(audit.join('\n')).toContain('\tdone\tMI10\tMISSION-CONTROL told: Hand-test the release')
+    expect(audit.filter(l => l.includes('\tdone\tMI10\t'))).toHaveLength(1)
+    expect(audit.join('\n')).toContain('\ttold\tMI10\tMISSION-CONTROL: done')
     expect((await person($, 'done MI10')).text).toContain('MI10 is already closed: done')
     expect(sent).toHaveLength(2)
   } finally {
@@ -1841,7 +1845,7 @@ test('the app\'s Dismiss and Done close a to-do at once; the message to the Cont
 
 // ---- One item per thing, closed once (MC-192) ----
 
-test('a report that re-lists an answered question and a dismissed to-do opens nothing, logs each as a repeat and tells the outcome once', async ($, on) => {
+test('a report that re-lists an answered question and a dismissed to-do opens nothing, logs each as a repeat and relays one tell per item to Flight', async ($, on) => {
   portfolio(on)
   turnCore(on)
   const clock = mock.clock(on, { now: Date.parse(ASKED_AT) })
@@ -1859,43 +1863,81 @@ test('a report that re-lists an answered question and a dismissed to-do opens no
     sent.push({ to: JSON.stringify(e.to), text: e.text })
     return { isDelivered: true }
   })
-  const report = ['state: waiting', 'blocked on you: below', 'next: wait', 'decisions:', '- which branch should MC-136   build on? | 1) The epic branch: lands with MC-124\'s PR | 2) Its own branch off main: a separate PR after MC-124', 'for you to do:', '- **Close** PR #31: https://github.com/o/r/pull/31.'].join('\n')
+  const report = ['state: waiting', 'blocked on you: below', 'next: wait', 'decisions:', '- which branch should MC-136   build on? | 1) The epic branch: lands with MC-124\'s PR | 2) Its own branch off main: a separate PR after MC-124', '- Which branch should MC-136 build on? | 1) Epic: e | 2) Main: m', 'for you to do:', '- **Close** PR #31: https://github.com/o/r/pull/31.'].join('\n')
   await reportEnds($, clock, 'a1', report)
   expect((polls.at(-1) ?? []).map(p => `${p.id} ${p.state}`)).toEqual(['MI7 answered', 'MI9 dismissed'])
   const repeats = audit.filter(l => l.includes('\trepeat\t'))
-  expect(repeats).toHaveLength(2)
-  expect(repeats[0]).toContain('\trepeat\tMI7\tMISSION-CONTROL: which branch should MC-136 build on?')
-  expect(repeats[1]).toContain('\trepeat\tMI9\tMISSION-CONTROL: **Close** PR #31')
+  expect(repeats).toHaveLength(3)
+  expect(repeats[0]).toContain('\trepeat\tMI7\tMISSION-CONTROL: which branch should MC-136 build on?; relayed tell')
+  expect(repeats[1]).not.toContain('relayed tell')
+  expect(repeats[2]).toContain('\trepeat\tMI9\tMISSION-CONTROL: **Close** PR #31')
+  expect(repeats[2]).toContain('; relayed tell')
   expect(audit.some(l => l.includes('\tasked\t') || l.includes('\ttodo\t'))).toBe(false)
-  expect(prompts).toEqual([])
+  // Nothing is sent from the report's own hook: each outcome is relayed to Flight once, as tell <id>.
+  expect(sent).toEqual([])
+  expect(prompts.filter(t => t.includes('args exactly: tell MI7 --code'))).toHaveLength(1)
+  expect(prompts.filter(t => t.includes('args exactly: tell MI9 --code'))).toHaveLength(1)
+  expect(prompts).toHaveLength(2)
+  // Until Flight runs them, the poll says who has not been told.
+  const listed = (await person($, 'poll')).text ?? ''
+  expect(listed).toContain('closed, MISSION-CONTROL not yet told: MI7 Which branch should MC-136 build on?')
+  expect(listed).toContain('closed, MISSION-CONTROL not yet told: MI9 Close PR #31 https://github.com/o/r/pull/31')
+  for (const id of ['MI7', 'MI9']) {
+    const code = /--code ([0-9a-f]{32})/.exec(prompts.find(t => t.includes(`args exactly: tell ${id} --code`)) ?? '')?.[1]
+    const ran = await $.tool.call({ tool: 'mcp__mission-fleet__console', args: `tell ${id} --code ${code}` } as Parameters<Engine['tool']['call']>[0])
+    expect(JSON.stringify(ran)).toContain(`${id}: MISSION-CONTROL was told.`)
+  }
   expect(sent.map(s => s.text.split('\n')[0])).toEqual([
     'The founder answered MI7: 2) Its own branch off main - a separate PR after MC-124.',
     'The founder dismissed MI9: Close PR #31 https://github.com/o/r/pull/31. Drop it; do not raise it again.',
   ])
   expect(sent.every(s => s.to.includes('a1'))).toBe(true)
   expect((polls.at(-1) ?? []).every(p => p.outcomeToldAt)).toBe(true)
-  // The same report again: still nothing opened, logged again, told nothing more.
+  expect((await person($, 'poll')).text).not.toContain('not yet told')
+  // The same report again: still nothing opened, logged again, nothing relayed or sent.
   await reportEnds($, clock, 'a1', `${report}\n`)
-  expect(audit.filter(l => l.includes('\trepeat\t'))).toHaveLength(4)
-  expect(sent).toHaveLength(2)
-  // Reworded, but naming the old id: the same item.
-  await reportEnds($, clock, 'a1', 'state: waiting\nnext: wait\ndecisions:\n- MI7: which base for MC-136, once more? | 1) Epic: the epic branch | 2) Main: its own branch')
-  expect((polls.at(-1) ?? []).map(p => p.id)).toEqual(['MI7', 'MI9'])
-  expect(audit.filter(l => l.includes('\trepeat\tMI7\t'))).toHaveLength(3)
+  expect(audit.filter(l => l.includes('\trepeat\t'))).toHaveLength(6)
+  expect(prompts).toHaveLength(2)
   expect(sent).toHaveLength(2)
 })
 
-test('a decision closed more than 14 days ago, or by another Controller, is new when listed', async ($, on) => {
+test('a follow-up that names the old id is a new item', async ($, on) => {
+  portfolio(on)
+  turnCore(on)
+  const clock = mock.clock(on, { now: Date.parse(ASKED_AT) })
+  const audit = auditLines(on)
+  const polls = pollWrites(on)
+  const recent = new Date(Date.now() - DAY).toISOString()
+  seed(on, { poll: [{ ...Q7, state: 'answered', choice: 2, decidedAt: recent, outcomeToldAt: recent }], consoles: [MC] })
+  const sent: string[] = []
+  on('session.send', (_$, e) => {
+    sent.push(e.text)
+    return { isDelivered: true }
+  })
+  await reportEnds($, clock, 'a1', 'state: waiting\nnext: wait\ndecisions:\n- After MI7: squash or merge? | 1) Squash: s | 2) Merge: m')
+  expect((polls.at(-1) ?? []).filter(p => p.state === 'open').map(p => p.title)).toEqual(['After MI7: squash or merge?'])
+  expect(audit.some(l => l.includes('\trepeat\t'))).toBe(false)
+  expect(sent).toEqual([])
+})
+
+test('a decision closed more than 14 days ago, by another Controller, or by an earlier console under the same call sign, is new when listed', async ($, on) => {
   portfolio(on)
   turnCore(on)
   const clock = mock.clock(on, { now: Date.parse(ASKED_AT) })
   const polls = pollWrites(on)
   const old = new Date(Date.now() - 15 * DAY).toISOString()
   const recent = new Date(Date.now() - DAY).toISOString()
-  seed(on, { poll: [{ ...Q7, at: old, state: 'answered', choice: 1, decidedAt: old }, { ...Q8, from: 'ACME', agentId: 'k1', state: 'answered', choice: 1, decidedAt: recent }], consoles: [MC] })
+  seed(on, {
+    poll: [
+      { ...Q7, at: old, state: 'answered', choice: 1, decidedAt: old },
+      { ...Q8, from: 'ACME', agentId: 'k1', state: 'answered', choice: 1, decidedAt: recent },
+      { ...Q8, id: 'MI6', title: 'Ship it today?', agentId: 'a0', state: 'answered', choice: 1, decidedAt: recent, outcomeToldAt: recent },
+    ],
+    consoles: [MC],
+  })
   on('session.send', () => ({ isDelivered: true }))
-  await reportEnds($, clock, 'a1', 'state: waiting\nnext: wait\ndecisions:\n- Which branch should MC-136 build on? | 1) A: a | 2) B: b\n- Keep the old Poll for a week? | 1) Keep it: k | 2) Drop it: d')
-  expect((polls.at(-1) ?? []).filter(p => p.state === 'open').map(p => `${p.from}: ${p.title}`)).toEqual(['MISSION-CONTROL: Which branch should MC-136 build on?', 'MISSION-CONTROL: Keep the old Poll for a week?'])
+  await reportEnds($, clock, 'a1', 'state: waiting\nnext: wait\ndecisions:\n- Which branch should MC-136 build on? | 1) A: a | 2) B: b\n- Keep the old Poll for a week? | 1) Keep it: k | 2) Drop it: d\n- Ship it today? | 1) Yes: y | 2) No: n')
+  expect((polls.at(-1) ?? []).filter(p => p.state === 'open').map(p => `${p.from}: ${p.title}`)).toEqual(['MISSION-CONTROL: Which branch should MC-136 build on?', 'MISSION-CONTROL: Keep the old Poll for a week?', 'MISSION-CONTROL: Ship it today?'])
 })
 
 test('/console answer <id> answers that open question where it waits, by option number or in words', async ($, on) => {
@@ -1915,13 +1957,54 @@ test('/console answer <id> answers that open question where it waits, by option 
   const after = polls.at(-1) ?? []
   expect(after.find(p => p.id === 'MI8')).toMatchObject({ state: 'answered', choice: 2 })
   expect(after.find(p => p.id === 'MI7')).toMatchObject({ state: 'answered', choice: 0, note: 'wait for MC-124 to merge' })
-  expect(audit.join('\n')).toContain('\tanswered\tMI8\ttold MISSION-CONTROL')
-  // Closed, a to-do, or through Flight's tool: refused, nothing sent.
+  expect(audit.join('\n')).toContain('\tanswered\tMI8\tby founder; told MISSION-CONTROL')
+  // Closed, or a to-do: refused, nothing sent.
   expect((await person($, 'answer MI8 1')).text).toContain('MI8 is already closed: answered')
   expect((await person($, 'answer MI9 1')).text).toContain('MI9 is a to-do')
-  const viaTool = await $.tool.call({ tool: 'mcp__mission-fleet__console', args: 'answer MI7 1' } as Parameters<Engine['tool']['call']>[0])
-  expect(JSON.stringify(viaTool)).toContain('founder')
   expect(sent).toHaveLength(2)
+})
+
+test('/console answer refuses an unknown id, an id with no answer and an advisory, and never answers the question on screen with them', async ($, on) => {
+  portfolio(on)
+  const polls = pollWrites(on)
+  const ADV: PollItem = { ...OPEN, id: 'MI4', kind: 'advisory', title: 'contract change: /v1 ids', targets: ['acme'] }
+  seed(on, { poll: [Q7, ADV], consoles: [MC] })
+  let sends = 0
+  on('session.send', () => {
+    sends++
+    return { isDelivered: true }
+  })
+  expect((await person($, 'answer ZZ9 yes')).text).toBe('No poll item ZZ9. /console poll lists the open ones.')
+  expect((await person($, 'answer MI7')).text).toBe('Give an answer after MI7: /console answer MI7 <n|text>.')
+  expect((await person($, 'answer MI4 1')).text).toBe('MI4 is an advisory, answer it with go or no-go when Flight asks it.')
+  expect(sends).toBe(0)
+  expect(polls).toEqual([])
+})
+
+test('Flight\'s tool answers a question by id with an answer given in chat, and the audit says it was Flight', async ($, on) => {
+  portfolio(on)
+  const audit = auditLines(on)
+  seed(on, { poll: [Q7], consoles: [MC] })
+  const sent: string[] = []
+  on('session.send', (_$, e) => {
+    sent.push(e.text)
+    return { isDelivered: true }
+  })
+  const tool = (args: string) => $.tool.call({ tool: 'mcp__mission-fleet__console', args } as Parameters<Engine['tool']['call']>[0])
+  expect(JSON.stringify(await tool('answer 2'))).toContain('founder')
+  expect(JSON.stringify(await tool('answer MI7 2'))).toContain('MI7 (MISSION-CONTROL): answered 2) Its own branch off main, told MISSION-CONTROL.')
+  expect(sent).toHaveLength(1)
+  expect(audit.join('\n')).toContain('\tanswered\tMI7\tby Flight; told MISSION-CONTROL')
+})
+
+test('an option typed with odd spacing is the same choice by id at the Mac and through Flight\'s question', async ($, on) => {
+  portfolio(on)
+  const Q6: PollItem = { ...Q8, id: 'MI6', title: 'Keep the old board for a week?' }
+  seed(on, { poll: [Q8, Q6], consoles: [MC] })
+  dialog(on, { [Q6.title]: 'drop  it' })
+  on('session.send', () => ({ isDelivered: true }))
+  expect((await person($, 'answer MI8 drop  it')).text).toBe('MI8 (MISSION-CONTROL): answered 2) Drop it, told MISSION-CONTROL.')
+  expect(JSON.stringify(await ask($, [{ header: 'MI6', question: Q6.title, options: [{ label: 'Keep it' }, { label: 'Drop it' }] }]))).toContain('MI6 (MISSION-CONTROL): answered 2) Drop it, told MISSION-CONTROL.')
 })
 
 test('/console answer <id> for the question on screen at the terminal is left to that dialog', async ($, on) => {
@@ -1944,27 +2027,54 @@ test('/console answer <id> for the question on screen at the terminal is left to
   expect(sent[0]).toContain('The founder answered MI7: 1) The epic branch')
 })
 
-test('a call that names an open question of that Controller closes it as answered with the message', async ($, on) => {
+test('a call never closes an item, even one it names by id', async ($, on) => {
   portfolio(on)
   const audit = auditLines(on)
   const polls = pollWrites(on)
-  seed(on, { poll: [Q7, Q8, { ...OPEN, id: 'AC3', from: 'ACME', agentId: 'k1' }], consoles: [MC, { ...MC, callSign: 'ACME', front: 'acme', name: 'console-acme', agentId: 'k1' }] })
+  seed(on, { poll: [Q7], consoles: [MC] })
   const sent: string[] = []
   on('session.send', (_$, e) => {
     sent.push(e.text)
     return { isDelivered: true }
   })
-  expect((await person($, 'call MISSION-CONTROL MI7: build it on the epic branch; AC3 is not yours')).text).toContain('Called MISSION-CONTROL.')
-  expect(sent).toEqual(['MI7: build it on the epic branch; AC3 is not yours'])
-  const after = polls.at(-1) ?? []
-  expect(after.find(p => p.id === 'MI7')).toMatchObject({ state: 'answered', choice: 0, note: 'MI7: build it on the epic branch; AC3 is not yours' })
-  expect(after.find(p => p.id === 'MI8')?.state).toBe('open')
-  expect(after.find(p => p.id === 'AC3')?.state).toBe('open')
-  expect(audit.join('\n')).toContain('\tanswered\tMI7\tby call')
-  // A call that names no open item closes nothing.
-  const writes = polls.length
-  await person($, 'call MISSION-CONTROL carry on')
-  expect(polls.length).toBe(writes)
+  const ran = await $.tool.call({ tool: 'mcp__mission-fleet__console', args: 'call MISSION-CONTROL status on MI7?' } as Parameters<Engine['tool']['call']>[0])
+  expect(JSON.stringify(ran)).toContain('Called MISSION-CONTROL. Its answer arrives as a status check.')
+  expect((await person($, 'call MISSION-CONTROL MI7: build it on the epic branch')).text).toBe('Called MISSION-CONTROL. Its answer arrives as a status check.')
+  expect(sent).toEqual(['status on MI7?', 'MI7: build it on the epic branch'])
+  expect(polls).toEqual([])
+  expect(audit.some(l => l.includes('\tanswered\t'))).toBe(false)
+})
+
+test('an outcome is never sent to a stood-down Controller', async ($, on) => {
+  portfolio(on)
+  const audit = auditLines(on)
+  seed(on, { poll: [{ ...Q8, agentId: 'a0', state: 'answered', choice: 1, decidedAt: ASKED_AT }], consoles: [MC, { ...MC, agentId: 'a0', status: 'stood-down' }] })
+  const sent: string[] = []
+  on('session.send', (_$, e) => {
+    sent.push(e.text)
+    return { isDelivered: true }
+  })
+  expect((await person($, 'tell MI8')).text).toBe('MI8: MISSION-CONTROL was not told: MISSION-CONTROL is no longer staffed.')
+  expect(sent).toEqual([])
+  expect(audit.join('\n')).toContain('\ttold\tMI8\tNOT told: stood down')
+})
+
+test('two tells of one closed item at once send its outcome once', async ($, on) => {
+  portfolio(on)
+  const audit = auditLines(on)
+  seed(on, { poll: [{ ...Q7, state: 'dismissed', decidedAt: ASKED_AT }], consoles: [MC] })
+  const sent: string[] = []
+  on('session.send', async (_$, e) => {
+    sent.push(e.text)
+    await pause(20)
+    return { isDelivered: true }
+  })
+  const both = await Promise.all([person($, 'tell MI7'), person($, 'tell MI7')])
+  expect(sent).toHaveLength(1)
+  expect(both.map(r => r.text).sort()).toEqual(['MI7: MISSION-CONTROL was already told.', 'MI7: MISSION-CONTROL was told.'])
+  const toldLines = audit.filter(l => l.includes('\ttold\tMI7\t'))
+  expect(toldLines).toHaveLength(1)
+  expect(toldLines[0]).toContain('\ttold\tMI7\tMISSION-CONTROL: dismissed')
 })
 
 // ---- Controller workflows, read by the parser and capped by the guard (MC-166) ----

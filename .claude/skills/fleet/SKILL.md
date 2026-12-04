@@ -48,12 +48,13 @@ flowchart LR
 |---|---|
 | `/console staff <front> [--project <p>] [--name <label>] [--model haiku\|sonnet\|opus\|fable] [--effort low\|medium\|high\|xhigh\|max] [--budget <n>] [--cwd <dir>]` | starts a Controller as the `mission-fleet:controller` agent type, in its scope's repo directory (or `--cwd`), with a staffing order naming the hub, spokes, progress log and back-room budget; `--budget` is a whole number from 0 to 20, default 4. Any number of Controllers can hold one front or project: `--name swd-05` gives `<FRONT>[-<PROJECT>]-SWD-05` (letters, digits, - and _, 1 to 24 characters, starting with a letter or digit), and with no `--name` the plain sign is taken when free, else the lowest free `-2`, `-3`. A sign a staffed Controller holds is refused, and so is a front console's `--name` that reads as one of its projects' signs, or a sign another front or project has ever held (the numbering skips such signs too). When others hold the same scope, the staffing order names them. Advisories held for a front go to the first Controller staffed on it; a Tell them answered while several are staffed reaches each |
 | `/console list` | the fleet: state, the model its last request ran on, type, scope |
-| `/console call <sign> <message>` | a message to one Controller, taken whole: words that start with two dashes and new lines reach it as written; its answer comes back as a status check. A message that names an open question of that Controller by its id (`TA24`) closes it as answered with the message, once sent (audit `answered <id> by call`) |
+| `/console call <sign> <message>` | a message to one Controller, taken whole: words that start with two dashes and new lines reach it as written; its answer comes back as a status check. A call never closes a question or to-do, even one it names by id: `/console answer <id>` does |
 | `/console retune <sign> <model\|-> [<effort>]` | changes model and effort from the Controller's next request |
-| `/console poll` · `/console loops [<sign>]` | what waits on the founder, each open question with its numbered options and each to-do (read-only; Flight asks the questions); recent traffic. One item per thing: a report that lists again a question or to-do the founder answered, checked off or dismissed in the last 14 days (the same words, or its id named) opens nothing, logs `repeat <id>`, and its Controller is sent how it closed, once |
+| `/console poll` · `/console loops [<sign>]` | what waits on the founder, each open question with its numbered options and each to-do (read-only; Flight asks the questions); recent traffic. One item per thing: a report that lists again a question or to-do the founder answered, checked off or dismissed in the last 14 days (the same words from the same agent; an old id named in a new line does not count) opens nothing and logs `repeat <id>`; when its Controller was never told how it closed, the fleet relays `tell <id>` to Flight once per report (`; relayed tell` on the line). The poll lists each item closed but not yet told as `closed, <SIGN> not yet told: <id> <title>` |
 | `/console done <id>` | **the founder's alone**: checks off a to-do and tells the Controller that left it |
 | `/console dismiss-gate <id>` | **the founder's alone**: closes a question or to-do that no longer matters and tells its Controller to drop it; the app's Dismiss closes the card at once and sends that message through Flight as `tell <id>` |
-| `/console answer <n\|text>[ \| <n\|text>]` · `/console answer <id> <n\|text>` | **the founder's alone**: answers a question Flight sent to the app, from the Mac (an option number or free text, ` \| ` between several questions); a Controller's question is answered this way too. With an id, answers that open question wherever it waits: on Flight's screen it is that question's answer, otherwise it is recorded and sent to its Controller at once (an option number or label, else words) |
+| `/console tell <id>` | **the founder's alone** (or relayed with a one-time code): sends a closed item's outcome to the agent that raised it while its console is staffed, once (audit `told <id> <SIGN>: <state>`, or `told <id> NOT told: <reason>`); idempotent: an item already told answers so |
+| `/console answer <n\|text>[ \| <n\|text>]` · `/console answer <id> <n\|text>` | **the founder's alone**: answers a question Flight sent to the app, from the Mac (an option number or free text, ` \| ` between several questions); a Controller's question is answered this way too. With an id, answers that open question wherever it waits: on Flight's screen it is that question's answer, otherwise it is recorded and sent to its Controller at once (an option label, then its number, else words). The id form is the only way to close an item by id; Flight's own tool may run it to pass on an answer the founder gave in chat, and the audit says which (`answered <id> by founder` or `by Flight`). An unknown id, an id with no answer, and an advisory's id are refused |
 | `/console stand-down <sign>` | asks the Controller for a dated handoff to the front's progress log, headed with its call sign so two Controllers on one front never write the same one, and lists it stood down as soon as the request is delivered; the Controller writes the handoff, reports it and ends |
 | `/console dismiss <sign>` | the end, nothing written (tests, or no work done) |
 | `/console app [<name>\|stop]` | **the founder's alone**: starts this session's Front Room on 127.0.0.1 under `<name>` (no name: the profile's name), one app per named session; it comes back by itself after the server dies, a plugin reload or a crash, and stops only on `/console app stop` or when the session ends |
@@ -138,8 +139,8 @@ block, a `notes:` line and a `for you to do:` block:
   Done checks it off and tells the Controller that left it (`/console done
   <id>` at the Mac); Dismiss closes it and tells the Controller to drop it
   (`/console dismiss-gate <id>`). From the app both close the card at once;
-  only the message to the Controller goes through Flight (`done <id>`, or
-  `tell <id>` after a Dismiss), and a Controller is told each outcome once.
+  only the message to the Controller goes through Flight, as `tell <id>`,
+  and a Controller is told each outcome once.
   It survives an app reload: the fleet sends it with every state push.
 - **Stored before this change.** At session start the fleet reads its stored
   items once: an answer that never reached its Controller, or waited for the
@@ -150,7 +151,7 @@ block, a `notes:` line and a `for you to do:` block:
 
 The Front Room never messages a Controller or starts one from its own loop,
 which auto mode refuses. A tap, or a `/console` command typed in the app, that
-would (`staff`, `call`, `dismiss`, `stand-down`, `done`, which tells the Controller, and `tell`, which sends a dismissed item's notice) reaches Flight as a prompt in
+would (`staff`, `call`, `dismiss`, `stand-down`, and `tell`, which sends a closed item's outcome after a Dismiss or a Done) reaches Flight as a prompt in
 the founder's name:
 
     From the Mission Control App, the founder sent: call FIELDKIT ship it after the release

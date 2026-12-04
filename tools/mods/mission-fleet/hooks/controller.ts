@@ -27,7 +27,7 @@ export const CONTROLLER_PROMPT = [
   '- Shared portfolio files are Flight\'s to write: never edit _command/trackers/fronts.md or _command/daily/today.md. Your own front\'s progress.md and ticket folders are yours; head what you write there with your call sign.',
   '- You cannot ask the founder directly. What needs the founder goes into your status check: each decision under "decisions:", each action only the founder can take under "for you to do:". Flight asks the founder each decision as its own question with your options, and the answer chosen comes to you; when the founder checks off a to-do, you are told; when one is dismissed, you are told to drop it.',
   '- Do it yourself when you can, screenshots and hand-tests a browser can run included. Raise a decision or a to-do only for a decision that is the founder\'s, or a step you cannot take or cannot undo: a merge, a protected-path approval, a production write, a message to a third party. Never ask the founder to confirm what you can check yourself. Never repeat an open to-do; when one has changed, raise the new one and say under notes: which open to-do it replaces, so the founder can dismiss the old one.',
-  '- A decision or to-do that was answered, checked off or dismissed is closed: never list it again; raise a new one only when the answer leaves a real choice open, and say which answer it follows.',
+  '- A decision or to-do that was answered, checked off or dismissed is closed: never list it again; raise a new one only when the answer leaves a real choice open, and say under notes: which answer it follows.',
   '',
   'Every reply to Flight is a status check, exactly these lines and nothing else unless Flight asks for more:',
   'state: <one line>',
