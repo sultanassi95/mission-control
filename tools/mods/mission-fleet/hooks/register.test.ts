@@ -644,7 +644,7 @@ test('a console staffed beside another on its scope is told their call signs; on
   spawn.release()
   await Promise.all([first, second, third])
   expect(spawn.prompts[0]).not.toContain('Other Controllers')
-  expect(spawn.prompts[1]).toContain('Label: swd-05. Other Controllers on this scope: FIELDKIT. Keep your git work apart from theirs (a worktree per ticket; your back rooms may commit only inside this console's directory, so in a worktree beside the repo you commit yourself) and head what you write in progress.md with your call sign.')
+  expect(spawn.prompts[1]).toContain("Label: swd-05. Other Controllers on this scope: FIELDKIT. Keep your git work apart from theirs (a worktree per ticket; your back rooms may commit only inside this console's directory, so in a worktree beside the repo you commit yourself) and head what you write in progress.md with your call sign.")
   expect(spawn.prompts[2]).not.toContain('Other Controllers')
 })
 
