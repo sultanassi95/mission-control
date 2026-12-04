@@ -8,8 +8,8 @@ import { commonDir, CONTROLLER_PROMPT, CONTROLLER_TYPE, DEFAULT_BUDGET, EFFORTS,
 const APP_PORT = 4777
 const MODEL_LIST = Object.keys(MODEL_IDS).join(', ')
 import { workflowCheck } from './workflow'
-import { fleetSelfApproval, isRelayedVerb, protectedFromSpoke, registersWorktree, RELAY_TTL, splitRelayCode, spendRelayCode, toolRefusal } from './guards'
-import type { RelayCodes } from './guards'
+import { fleetSelfApproval, isRelayedVerb, protectedFromSpoke, leadingCd, registersWorktree, RELAY_TTL, shellAfter, splitRelayCode, spendRelayCode, toolRefusal, unpinnedGitGh } from './guards'
+import type { CloneScope, RelayCodes } from './guards'
 import { advisoryText, answerWord, askPrompt, asSlots, callSignOf, decisionText, dependentsOf, freeSign, isAsked, isNothing, liveSeat, matchAnswers, migratePoll, newTodos, nextAsks, optionsOf, parseReport, parseStatus, placeSlots, plainReason, pollId, prSignature, prsIn } from './loops'
 import type { StoredPollItem } from './loops'
 import type { Role as GuardRole } from './guards'
@@ -74,8 +74,24 @@ let flightAsking: string | undefined
 // A question of Flight's routed to the app while it runs: the app answers it, or /console answer at the Mac.
 type AskQuestion = { question?: string; header?: string; options?: { label?: string; description?: string }[]; multiSelect?: boolean; type?: string; min?: number; max?: number; step?: number; unit?: string; placeholder?: string }
 let flightAsk: { id: string; questions: AskQuestion[] } | undefined
-// Where each fleet agent's shell is now, by agent id, as the engine's CwdChanged event last said.
-const shellDirs = new Map<string, string>()
+// Where each Controller's and back room's shell is now, by id: seeded where it starts, followed from the commands it
+// runs, and from the engine's CwdChanged event should it fire. With no dir the fleet lost track of it, after `lost`.
+const shellDirs = new Map<string, { dir?: string; lost?: string }>()
+function rememberShell(agentId: string, dir: string | undefined, lost?: string) {
+  shellDirs.delete(agentId)
+  shellDirs.set(agentId, { dir, lost })
+  while (shellDirs.size > 500) shellDirs.delete(shellDirs.keys().next().value as string)
+}
+/** Where a Controller's or back room's shell is; undefined when the fleet does not know (never guessed). */
+function trackedDir(agentId: string): string | undefined {
+  return shellDirs.get(agentId)?.dir
+}
+// The directory each call was pinned to, by tool use id, until its check reads it: the rewrite's cd, or the call's own leading cd.
+const pinnedCalls = new Map<string, string>()
+function pinCall(id: string, dir: string) {
+  pinnedCalls.set(id, dir)
+  while (pinnedCalls.size > 500) pinnedCalls.delete(pinnedCalls.keys().next().value as string)
+}
 // The headers (poll ids, lower case) of the question Flight is asking now, in the app or at the terminal.
 let onScreen = new Set<string>()
 // The result of the last action the app sent, so the page can say what actually happened.
@@ -245,14 +261,10 @@ export const register: Register = on => {
   // than behind ToolSearch. Placement is tool.describe's answer; the register call takes none.
   on('tool.describe', { tool: `mcp__mission-fleet__${TOOL}` }, async ($, e, next) => ({ ...(await next(e)), isDeferred: false }))
 
-  // Where a fleet agent's shell is, as the engine tracks it. The engine drops a leading
-  // `cd <that directory> &&` from the command tool.check reads, so the guard pins such a call there
-  // instead of refusing it as unpinned (MC-168). Only agents with a recorded move are pinned this way.
+  // Where a Controller's or back room's shell moved, should the engine report it (MC-168). It feeds the map the
+  // Bash rewrite reads; the check itself pins only a call the rewrite pinned.
   on('classic.CwdChanged', async ($, e, next) => {
-    if (e.agent_id && typeof e.new_cwd === 'string') {
-      shellDirs.set(e.agent_id, e.new_cwd)
-      while (shellDirs.size > 500) shellDirs.delete(shellDirs.keys().next().value as string)
-    }
+    if (e.agent_id && typeof e.new_cwd === 'string') rememberShell(e.agent_id, e.new_cwd)
     return next(e)
   }).catch(($, e, next) => next(e))
 
@@ -288,14 +300,10 @@ export const register: Register = on => {
       return next(e)
     }
     const c = role.console
-    // A console staffed before clones were allowed has no folder on record, so it clones nothing; one
-    // staffed while a clone landed only in its own front has no fronts on record, so it keeps that.
-    const clone = c.cloneHome ? { home: c.cloneHome, fronts: c.cloneFronts ?? [c.front] } : undefined
-    const start = shellDirs.get(e.agentId)
-    // Folders beside the repo are read only when the call names one (by the repo's name and a dash, in
-    // any spelling a cd or -C folds) or starts in one.
-    const beside = `${c.cwd.replace(/\/+$/, '').split('/').pop() ?? ''}-`
-    const worktrees = beside.length > 1 && (JSON.stringify(e.input ?? {}).includes(beside) || (start ?? '').includes(beside)) ? await worktreesBeside($, c) : []
+    // A call with no cd of its own starts only where the rewrite's cd put it.
+    const start = e.tool_use_id ? pinnedCalls.get(e.tool_use_id) : undefined
+    if (e.tool_use_id) pinnedCalls.delete(e.tool_use_id)
+    const { clone, worktrees } = await guardScope($, c, JSON.stringify(e.input ?? {}), start)
     const room = e.tool === 'Workflow' && role.kind === 'controller' && (await $.store.get(WORKFLOWS).catch(() => false)) === true ? workflowRoom(c, await $.agent.list()) : undefined
     // A workflow whose call has no id could not be told apart from another's, so its agents could not be guarded.
     const why = toolRefusal(role.kind, e.tool, e.input, c.protectedBranches, c.cwd, clone, start, worktrees, room) ??
@@ -305,14 +313,58 @@ export const register: Register = on => {
       admit(e.tool_use_id as string, { callSign: c.callSign, agentId: c.agentId, cap: workflowCheck(e.input, room).agents, started: 0, live: new Set(), at: Date.now() })
       await log($, 'workflow', c.callSign, `admitted: up to ${workflowCheck(e.input, room).agents} agents of ${room} room`)
     }
-    if (!why) {
-      // Audited when only the recorded shell directory pinned the call, so a live run shows where it came from.
-      if (start && toolRefusal(role.kind, e.tool, e.input, c.protectedBranches, c.cwd, clone, undefined, worktrees)) await log($, 'guard', role.console.callSign, `${role.kind} ${e.tool} pinned by the shell directory ${start}`)
-      return next(e)
-    }
+    // A call pinned through the rewrite was audited there, so it is not audited again.
+    if (!why) return next(e)
     await log($, 'guard', role.console.callSign, `${role.kind} ${e.tool} denied: ${why}`)
     return { decision: 'deny' as const, reason: why }
   }).catch(($, e, next) => (e.agentId ? { decision: 'deny' as const, reason: 'The fleet guard could not decide, so it refused.' } : next(e)))
+
+  // A Controller's or back room's bare git or gh call is sent with a cd to where the fleet followed its shell,
+  // so the cd makes that directory true and the guard judges it there (MC-188); a rewrite the guard refuses
+  // is denied, and so is a bare call whose shell the fleet lost, with the way back. One whose directory the rewrite
+  // cannot spell goes as written, and the check refuses it. Each call moves the shell.
+  on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
+    if (e.tool !== 'Bash' || !e.agentId) return next(e)
+    const role = await roleOf($, e.agentId)
+    if (!role) return next(e)
+    const c = role.console
+    const dir = trackedDir(e.agentId)
+    let sent = e
+    if (dir === undefined && unpinnedGitGh(e.command)) {
+      const why = `Pin the repo: the fleet lost your shell after ${shellDirs.get(e.agentId)?.lost ?? 'a command it does not follow'}; run \`cd <absolute repo path>\` on its own line (your console's is ${c.cwd}), then the call.`
+      await log($, 'guard', c.callSign, `${role.kind} Bash denied: ${why}`)
+      return { deny: why }
+    }
+    if (dir !== undefined && /^\/[A-Za-z0-9._\/+@-]*$/.test(dir) && unpinnedGitGh(e.command)) {
+      const command = `cd ${dir} && ${e.command}`
+      const { clone, worktrees } = await guardScope($, c, command, dir)
+      const why = toolRefusal(role.kind, 'Bash', { command }, c.protectedBranches, c.cwd, clone, undefined, worktrees)
+      if (why) {
+        await log($, 'guard', c.callSign, `${role.kind} Bash denied: ${why}`)
+        return { deny: why }
+      }
+      sent = { ...e, command }
+      if (e.tool_use_id) pinCall(e.tool_use_id, dir)
+      await log($, 'guard', c.callSign, `${role.kind} Bash pinned to ${dir}`)
+    } else if (e.tool_use_id) {
+      // The engine drops a leading cd to where the shell already is, so the check may see this call bare.
+      const own = leadingCd(e.command)
+      if (own !== undefined) pinCall(e.tool_use_id, own)
+    }
+    try {
+      const done = await next(sent)
+      // A refused call ran nothing; one that failed may have stopped anywhere on its line.
+      if (done.deny === undefined) {
+        const after = done.isError ? undefined : shellAfter(sent.command, dir)
+        const line = (e.command.split('\n')[0] ?? '').slice(0, 80)
+        rememberShell(e.agentId, after, after === undefined ? `\`${line}\`${done.isError ? ', which failed' : ''}` : undefined)
+      }
+      return done
+    } catch (err) {
+      rememberShell(e.agentId, undefined, 'a call that did not finish')
+      throw err
+    }
+  }).catch(($, e, next) => (next.called ? next(e) : { deny: 'the fleet guard could not judge this call; run it again' }))
 
   // The back-room budget, and Controllers staffed only through the console.
   on('agent.spawn', async ($, e, next) => {
@@ -340,6 +392,8 @@ export const register: Register = on => {
         // The engine does not list a workflow's agents, so the parent link recorded here is what makes each one this Controller's back room.
         if (started.agentId) {
           run.live.add(started.agentId)
+          // A workflow's back room starts where its Controller's shell is.
+          if (!shellDirs.has(started.agentId)) rememberShell(started.agentId, trackedDir(run.agentId))
           await update($, lineage, list => [...list.filter(l => l.agentId !== started.agentId), { agentId: started.agentId as string, parentId: run.agentId }].slice(-2000))
         } else if (started.deny === undefined) await log($, 'workflow', run.callSign, `agent ${e.workflow.agentIndex} started with no id to guard`)
         return started
@@ -386,6 +440,8 @@ export const register: Register = on => {
     try {
       const started = await next(e)
       const child = started.agentId
+      // A back room's shell starts where its parent's is.
+      if (child && !shellDirs.has(child)) rememberShell(child, trackedDir(e.parentAgentId))
       // Persist the parent link: the engine drops finished agents from its list, and a running back room must stay guarded.
       if (child) await update($, lineage, list => [...list.filter(l => l.agentId !== child), { agentId: child, parentId: e.parentAgentId as string }].slice(-2000))
       return started
@@ -758,6 +814,19 @@ async function worktreesBeside($: EngineInterface, c: Console): Promise<string[]
   return out
 }
 
+/**
+ * What the guard judges a console's call against: the clone scope on its record and the worktrees beside its
+ * repo, read only when the call's text or its start names one (by the repo's name and a dash).
+ */
+async function guardScope($: EngineInterface, c: Console, text: string, start: string | undefined): Promise<{ clone?: CloneScope; worktrees: string[] }> {
+  // A console staffed before clones were allowed has no folder on record, so it clones nothing; one
+  // staffed while a clone landed only in its own front has no fronts on record, so it keeps that.
+  const clone = c.cloneHome ? { home: c.cloneHome, fronts: c.cloneFronts ?? [c.front] } : undefined
+  const beside = `${c.cwd.replace(/\/+$/, '').split('/').pop() ?? ''}-`
+  const worktrees = beside.length > 1 && (text.includes(beside) || (start ?? '').includes(beside)) ? await worktreesBeside($, c) : []
+  return { clone, worktrees }
+}
+
 const ACTIVE_STATUS = new Set(['pending', 'running', 'waiting'])
 
 /**
@@ -971,6 +1040,8 @@ async function staff($: EngineInterface, front: string | undefined, flags: Recor
   await update($, consoles, list =>
     list.map(c => (c.callSign === callSign && c.status === 'staffing' ? { ...c, agentId, model: spawned.model, status: 'staffed' as const } : c)),
   )
+  // Its shell starts in the console's directory.
+  rememberShell(agentId, cwd)
   await log($, 'staff', callSign, `agent ${agentId} on ${spawned.model} in ${cwd}`)
   // What waited while no console held this call sign: its front's held advisories.
   const handed = await deliverHeld($, { callSign, front, agentId })

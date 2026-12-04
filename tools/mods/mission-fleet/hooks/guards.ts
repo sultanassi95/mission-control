@@ -863,17 +863,32 @@ function foldPath(p: string): string {
  * alias, eval, a zsh modifier such as noglob or repeat) might move it, so the start pins nothing after it.
  */
 const STAYS = new Set(['git', 'gh', 'echo', 'printf', 'true', 'false', 'test', '[', 'ls', 'cat', 'grep', 'rg', 'head', 'tail', 'wc', 'sort', 'uniq', 'cut', 'tr', 'jq', 'diff', 'stat', 'file', 'find', 'mkdir', 'touch', 'cp', 'mv', 'rm', 'sleep', 'date', 'npm', 'pnpm', 'yarn', 'npx', 'bun', 'tsc'])
+/** True for a head that is one of those programs, spelled literally. */
+const staysPut = (h: Word) => !h.dynamic && !h.glob && !h.text.includes('/') && STAYS.has(baseName(h.text))
+/** Separators after which the next command runs in the same shell once the one before has run. */
+const THEN = new Set(['&&', ';', '\n'])
 
-/** The `cd <dir> &&` run directly before a command: only that pins it (anything else may not have run, or ran in a subshell). */
+/**
+ * The `cd <dir> &&` run directly before a command: only that pins it (anything else may not have run, or ran in a subshell).
+ * Each cd is the first word of its command (after `!`, nohup or env it does not move the shell or its failure is lost),
+ * and what runs before the first is linked to it by `&&`, `;` or a newline (after `||` it may be skipped).
+ */
 function cdChain(commands: Simple[], index: number): Word[] {
   const chain: Word[] = []
-  for (let k = index - 1; k >= 0; k--) {
+  let k = index - 1
+  for (; k >= 0; k--) {
     const prev = commands[k] as Simple
     const { head: h, rest: r } = headOf(prev)
-    if (prev.sep !== '&&' || !h || h.text !== 'cd' || r.length !== 1) break
+    if (prev.sep !== '&&' || !h || h !== prev.words[0] || h.text !== 'cd' || r.length !== 1) break
     chain.unshift(r[0] as Word)
   }
-  return chain
+  return k >= 0 && !THEN.has((commands[k] as Simple).sep) ? [] : chain
+}
+
+/** Where a literal `cd <to>` from `dir` lands; undefined for a dynamic, glob or option argument, or a relative one from nowhere known. */
+function cdTo(dir: string | undefined, to: Word): string | undefined {
+  if (to.dynamic || to.glob || to.text.startsWith('-')) return undefined
+  return to.text.startsWith('/') ? foldPath(to.text) : dir === undefined ? undefined : foldPath(`${dir}/${to.text}`)
 }
 
 /** True when a cd in a git call's pin chain names a relative path CDPATH can resolve elsewhere (one not led by `.` or `..`). */
@@ -885,7 +900,8 @@ function pinFollowsCdpath(commands: Simple[], index: number): boolean {
 
 /**
  * The repo directory a git or gh call is pinned to: `git -C <dir>`, else the
- * last literal `cd` before it on the line; undefined when nothing pins it.
+ * last literal `cd` before it on the line (directly, or linked to it by `&&` through
+ * STAYS commands only); undefined when nothing pins it.
  * A fleet agent's shell starts wherever Flight's does, so an unpinned git call
  * can land in the wrong repo.
  */
@@ -900,24 +916,75 @@ export function pinnedDir(commands: Simple[], index: number, start?: string): st
     const dir = c >= 0 ? rest[c + 1] : undefined
     if (dir) return dir.dynamic || dir.glob || !dir.text.startsWith('/') ? undefined : foldPath(dir.text)
   }
-  const chain = cdChain(commands, index)
+  let chain = cdChain(commands, index)
+  // A `cd <dir> &&` earlier on the line still pins it when every command between stays in the shell's directory
+  // and every link is `&&`: after `;` or a newline the call runs even when the cd failed.
+  for (let k = index - 1; chain.length === 0 && k >= 0; k--) {
+    const prev = commands[k] as Simple
+    const { head: h, rest: r } = headOf(prev)
+    if (prev.sep !== '&&') break
+    if (h?.text === 'cd' && r.length === 1) {
+      chain = cdChain(commands, k + 1)
+      break
+    }
+    if (!h || !staysPut(h)) break
+  }
   // No cd before it: it runs where the shell starts, when the engine says where that is (an absolute
   // path) and nothing earlier on the line can have moved the shell.
   if (chain.length === 0) {
     const moves = commands.slice(0, index).some(s => {
       const h = headOf(s).head
-      return h !== undefined && (h.dynamic || h.glob || h.text.includes('/') || !STAYS.has(baseName(h.text)))
+      return h !== undefined && !staysPut(h)
     })
     return start && start.startsWith('/') && !moves ? foldPath(start) : undefined
   }
   let dir: string | undefined
   for (const to of chain) {
-    if (to.dynamic || to.glob || to.text.startsWith('-')) return undefined
-    if (to.text.startsWith('/')) dir = foldPath(to.text)
-    else if (dir) dir = foldPath(`${dir}/${to.text}`)
-    else return undefined
+    dir = cdTo(dir, to)
+    if (dir === undefined) return undefined
   }
   return dir
+}
+
+/**
+ * Where the shell is once the line has run to completion, from `before`: each literal `cd` run in the
+ * shell itself moves it, a relative one resolved against where it is. Undefined when that is unknown:
+ * no absolute `before` and no absolute cd, a cd it cannot read (dynamic, glob, option, after `||`, in a
+ * pipe or in the background), any head that is neither a literal cd nor a STAYS program (pushd, eval,
+ * a function, an alias, a zsh modifier such as noglob), a subshell or a compound command, or a line the
+ * tokenizer cannot read.
+ */
+export function shellAfter(command: string, before: string | undefined): string | undefined {
+  const { commands, opaque } = tokenize(command)
+  if (opaque || commands.some(s => s.sep === '(' || s.sep === ')' || SHELL_KEYWORDS.has(s.words[0]?.text ?? ''))) return undefined
+  let dir = before?.startsWith('/') ? foldPath(before) : undefined
+  for (let k = 0; k < commands.length; k++) {
+    const s = commands[k] as Simple
+    const { head, rest } = headOf(s)
+    if (!head || staysPut(head)) continue
+    if (head.dynamic || head.glob || head.text !== 'cd') return undefined
+    const to = rest[0]
+    const joined = k === 0 || THEN.has((commands[k - 1] as Simple).sep)
+    if (!to || rest.length !== 1 || !joined || ['|', '|&', '&'].includes(s.sep)) return undefined
+    dir = cdTo(dir, to)
+    if (dir === undefined) return undefined
+  }
+  return dir
+}
+
+/** The absolute directory a line's own leading `cd <dir> &&` moves the shell to; undefined for any other line. */
+export function leadingCd(command: string): string | undefined {
+  const { commands, opaque } = tokenize(command)
+  const first = commands[0]
+  if (opaque || !first || commands.length < 2 || first.sep !== '&&' || first.words.length !== 2 || first.words[0]?.text !== 'cd') return undefined
+  const to = first.words[1] as Word
+  return to.text.startsWith('/') ? cdTo(undefined, to) : undefined
+}
+
+/** True when some git or gh call on the line is pinned by nothing, with `start` as where the shell starts. */
+export function unpinnedGitGh(command: string, start?: string): boolean {
+  const { commands } = tokenize(command)
+  return commands.some((s, k) => ['git', 'gh'].includes(baseName(headOf(s).head?.text ?? '')) && pinnedDir(commands, k, start) === undefined)
 }
 
 /** The words that pin a git call: its `-C` value, else the `cd` chain run directly before it. */

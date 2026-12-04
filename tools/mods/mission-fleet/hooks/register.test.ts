@@ -1,7 +1,8 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine, TestBody } from 'claude-code/testing'
 
-import type { Console, PendingAdvisory, PollItem } from '../types'
+import type { Console, Lineage, PendingAdvisory, PollItem } from '../types'
+import { toolRefusal } from './guards'
 import { parseArgs } from './register'
 
 // The kit stamps origin and presentation on a command run, as a session does.
@@ -244,7 +245,7 @@ const OPEN: PollItem = { id: 'MI2', at: '2026-10-16T00:50:00.000Z', from: 'MISSI
 
 // The fleet as a live session holds it, answered beneath the plugin until the plugin writes its own.
 // deno-lint-ignore no-explicit-any
-const seed = (on: any, values: { poll?: PollItem[]; consoles?: Console[]; pending?: PendingAdvisory[] }) => {
+const seed = (on: any, values: { poll?: PollItem[]; consoles?: Console[]; pending?: PendingAdvisory[]; lineage?: Lineage[] }) => {
   on('state.get', async (_$: unknown, e: { plugin: string; key: string }, next: (e: unknown) => Promise<{ value?: { version: number } }>) => {
     const got = await next(e)
     const held = e.plugin === 'mission-fleet' ? values[e.key as keyof typeof values] : undefined
@@ -364,7 +365,7 @@ test('a console\'s own front stays on its record when the portfolio\'s folder ca
   expect(reserved?.cloneFronts).toEqual(['shelf'])
 })
 // A Bash call in a Controller's own loop, decided by the tool.check chain as a session decides it.
-const bashBy = ($: Engine, command: string, agentId = 'f1') => $.tool.check({ tool: 'Bash', input: { command }, agentId } as Parameters<Engine['tool']['check']>[0])
+const bashBy = ($: Engine, command: string, agentId = 'f1', id?: string) => $.tool.check({ tool: 'Bash', input: { command }, agentId, tool_use_id: id } as Parameters<Engine['tool']['check']>[0])
 
 test('the tool.check hook judges a staffed Controller\'s clone by the folder and fronts on its record', async ($, on) => {
   portfolio(on)
@@ -1463,24 +1464,242 @@ test('a Controller\'s call the engine stripped of its cd to the shell\'s own dir
   on('agent.list', () => ({ value: [] }))
   on('tool.check', () => ({ decision: 'allow' as const }))
   on('classic.CwdChanged', () => ({}))
-  // Before any move is known, an unpinned call is refused, as before.
-  const before = await bashBy($, 'gh pr list --limit 1')
-  expect(before.decision).toBe('deny')
-  expect(before.reason).toContain('Pin the repo')
+  const received = bashTool(on)
+  // Staffing leaves the shell in the console's directory, and the rewrite's cd makes it so (MC-188).
   await moved($, 'f1', '/p/fronts/fieldkit')
-  expect((await bashBy($, 'gh pr list --limit 1')).decision).toBe('allow')
-  expect((await bashBy($, 'git status')).decision).toBe('allow')
-  expect(audit.join('\n')).toContain('\tguard\tFIELDKIT\tcontroller Bash pinned by the shell directory /p/fronts/fieldkit')
-  // A cd on the line moves the shell again, so its start pins nothing.
-  expect((await bashBy($, 'cd /tmp; git status')).reason).toContain('Pin the repo')
+  await bashCall($, 'gh pr list --limit 1', 'f1', 't1')
+  expect((await bashBy($, 'gh pr list --limit 1', 'f1', 't1')).decision).toBe('allow')
+  await moved($, 'f1', '/p/fronts/fieldkit/web')
+  await bashCall($, 'git status', 'f1', 't2')
+  expect(received.at(-1)).toBe('cd /p/fronts/fieldkit/web && git status')
+  expect((await bashBy($, 'git status', 'f1', 't2')).decision).toBe('allow')
+  expect(audit.join('\n')).toContain('\tguard\tFIELDKIT\tcontroller Bash pinned to /p/fronts/fieldkit/web')
+  // A bare call the fleet did not pin is refused, whatever the shell's directory.
+  expect((await bashBy($, 'git status', 'f1', 't9')).reason).toContain('Pin the repo')
+  // A cd on the line moves the shell again, so the rewrite pins nothing after it.
+  expect((await bashCall($, 'cd /tmp; git status', 'f1', 't3')).deny).toContain('Pin the repo')
   // Another agent's move is not this one's.
   await moved($, 'other', '/p/fronts/shelf')
-  expect((await bashBy($, 'gh pr list --limit 1')).decision).toBe('allow')
+  await bashCall($, 'gh pr list --limit 1', 'f1', 't4')
+  expect(received.at(-1)).toBe('cd /p/fronts/fieldkit/web && gh pr list --limit 1')
   // A shell outside the console is refused by where it is.
   await moved($, 'f1', '/p/_command/portfolio/fieldkit')
-  const outside = await bashBy($, 'gh pr list --limit 1')
-  expect(outside.decision).toBe('deny')
-  expect(outside.reason).toContain('/p/_command/portfolio/fieldkit is outside your console\'s directory (/p/fronts/fieldkit)')
+  const outside = await bashCall($, 'gh pr list --limit 1', 'f1', 't5')
+  expect(outside.deny).toContain('/p/_command/portfolio/fieldkit is outside your console\'s directory (/p/fronts/fieldkit)')
+})
+
+// ---- The fleet pins a bare call to the shell's directory (MC-188) ----
+
+// A Bash call in the loop of the given id, as the engine raises it, under the given tool use id.
+const bashCall = ($: Engine, command: string, agentId = 'f1', id?: string) => $.tool.call({ tool: 'Bash', command, agentId, tool_use_id: id } as Parameters<Engine['tool']['call']>[0])
+// The Bash tool beneath the plugin: records each command it is sent, and answers an error for one in `failing`.
+// deno-lint-ignore no-explicit-any
+const bashTool = (on: any, failing: string[] = []) => {
+  const received: string[] = []
+  on('tool.call', (_$: unknown, e: { command?: string }) => {
+    received.push(e.command ?? '')
+    return failing.includes(e.command ?? '') ? { result: 'make: *** [all] Error 2', isError: true } : { result: '' }
+  })
+  return received
+}
+// The shell where staffing leaves it, the console's directory, reported as a move there.
+// deno-lint-ignore no-explicit-any
+const shellAt = (on: any, $: Engine, agentId: string, dir: string) => {
+  on('classic.CwdChanged', () => ({}))
+  return moved($, agentId, dir)
+}
+// A project console whose repo has a registered worktree beside it, api-ven218.
+const API_WT: Console = { ...FK, callSign: 'FIELDKIT-API', project: 'api', name: 'console-fieldkit-api', agentId: 'p1', cwd: '/p/fronts/fieldkit/api' }
+// deno-lint-ignore no-explicit-any
+const worktreeFront = (on: any) => {
+  const files: Record<string, string> = { ...FILES, '/p/fronts/fieldkit/api-ven218/.git': 'gitdir: /p/fronts/fieldkit/api/.git/worktrees/api-ven218\n' }
+  on('session.root', () => ({ value: '/p' }))
+  on('fs.read', (_$: unknown, e: { path: string }) => (files[e.path] !== undefined ? { value: files[e.path] } : { deny: `ENOENT ${e.path}` }))
+  on('fs.list', (_$: unknown, e: { path: string }) => (e.path === '/p/fronts/fieldkit' ? { value: [{ name: 'api', kind: 'dir', size: 0 }, { name: 'api-ven218', kind: 'dir', size: 0 }] } : { deny: `ENOENT ${e.path}` }))
+}
+
+test('a Controller\'s bare git call is rewritten with a cd to its repo and allowed, with one audit line', async ($, on) => {
+  portfolio(on)
+  const audit = auditLines(on)
+  seed(on, { consoles: [FK] })
+  on('agent.list', () => ({ value: [] }))
+  on('tool.check', () => ({ decision: 'allow' as const }))
+  const received = bashTool(on)
+  await shellAt(on, $, 'f1', '/p/fronts/fieldkit')
+  await bashCall($, 'git push origin feat/x', 'f1', 't1')
+  expect(received.at(-1)).toBe('cd /p/fronts/fieldkit && git push origin feat/x')
+  // The check, fed the bare line the engine strips the rewrite back to, under the same call.
+  expect((await bashBy($, 'git push origin feat/x', 'f1', 't1')).decision).toBe('allow')
+  expect(audit.join('\n')).toContain('\tguard\tFIELDKIT\tcontroller Bash pinned to /p/fronts/fieldkit')
+  expect(audit.filter(l => l.includes('pinned'))).toHaveLength(1)
+  // A call already pinned, and a line with no git or gh, are sent as written.
+  await bashCall($, 'git -C /p/fronts/fieldkit/web status', 'f1', 't2')
+  expect(received.at(-1)).toBe('git -C /p/fronts/fieldkit/web status')
+  await bashCall($, 'npm test', 'f1', 't3')
+  expect(received.at(-1)).toBe('npm test')
+})
+
+test('a rewrite the guard refuses is denied with that refusal, and never reaches the check bare', async ($, on) => {
+  portfolio(on)
+  const audit = auditLines(on)
+  seed(on, { consoles: [FK] })
+  on('agent.list', () => ({ value: [] }))
+  on('tool.check', () => ({ decision: 'allow' as const }))
+  const received = bashTool(on)
+  await shellAt(on, $, 'f1', '/p/fronts/fieldkit')
+  // The push after || runs even when the cd failed, so the rewrite cannot pin it.
+  const r = await bashCall($, 'git fetch || git push origin feat/x', 'f1', 't1')
+  expect(r.deny).toContain('Pin the repo')
+  expect(received).toEqual([])
+  expect(audit.join('\n')).toContain('\tguard\tFIELDKIT\tcontroller Bash denied: ')
+  expect((await bashBy($, 'git fetch || git push origin feat/x', 'f1', 't1')).reason).toContain('Pin the repo')
+})
+
+test('a console directory the rewrite cannot spell is never rewritten, and its bare call is refused', async ($, on) => {
+  portfolio(on)
+  seed(on, { consoles: [{ ...FK, cwd: '/p/fronts/field kit' }] })
+  on('agent.list', () => ({ value: [] }))
+  on('tool.check', () => ({ decision: 'allow' as const }))
+  const received = bashTool(on)
+  await shellAt(on, $, 'f1', '/p/fronts/field kit')
+  await bashCall($, 'git push origin feat/x', 'f1', 't1')
+  expect(received.at(-1)).toBe('git push origin feat/x')
+  expect((await bashBy($, 'git push origin feat/x', 'f1', 't1')).reason).toContain('Pin the repo')
+})
+
+test('after a cd into a registered worktree the next bare call pins there; after cd $X it is refused', async ($, on) => {
+  worktreeFront(on)
+  seed(on, { consoles: [API_WT] })
+  on('agent.list', () => ({ value: [] }))
+  on('tool.check', () => ({ decision: 'allow' as const }))
+  const received = bashTool(on)
+  await bashCall($, 'cd /p/fronts/fieldkit/api-ven218 && ls', 'p1', 't1')
+  await bashCall($, 'git status', 'p1', 't2')
+  expect(received.at(-1)).toBe('cd /p/fronts/fieldkit/api-ven218 && git status')
+  expect((await bashBy($, 'git status', 'p1', 't2')).decision).toBe('allow')
+  await bashCall($, 'cd $X && ls', 'p1', 't3')
+  expect((await bashCall($, 'git status', 'p1', 't4')).deny).toContain('Pin the repo: the fleet lost your shell after `cd $X && ls`')
+  expect(received.at(-1)).toBe('cd $X && ls')
+  expect((await bashBy($, 'git status', 'p1', 't4')).reason).toContain('Pin the repo')
+})
+
+test('the rewrite reads the worktrees a call names, as the check does', async ($, on) => {
+  worktreeFront(on)
+  seed(on, { consoles: [API_WT] })
+  on('agent.list', () => ({ value: [] }))
+  on('tool.check', () => ({ decision: 'allow' as const }))
+  const received = bashTool(on)
+  await shellAt(on, $, 'p1', '/p/fronts/fieldkit/api')
+  await bashCall($, 'git -C /p/fronts/fieldkit/api-ven218 status && git status', 'p1', 't1')
+  expect(received.at(-1)).toBe('cd /p/fronts/fieldkit/api && git -C /p/fronts/fieldkit/api-ven218 status && git status')
+  expect((await bashBy($, 'git -C /p/fronts/fieldkit/api-ven218 status && git status', 'p1', 't1')).decision).toBe('allow')
+})
+
+test('a base-branch push, a force push and a stash are refused on the rewritten text', async ($, on) => {
+  portfolio(on)
+  seed(on, { consoles: [FK] })
+  on('agent.list', () => ({ value: [] }))
+  on('tool.check', () => ({ decision: 'allow' as const }))
+  const received = bashTool(on)
+  await shellAt(on, $, 'f1', '/p/fronts/fieldkit')
+  expect(toolRefusal('controller', 'Bash', { command: 'cd /p/fronts/fieldkit && git push origin main' }, FK.protectedBranches, FK.cwd)).toContain('main is a base or deploy branch')
+  expect((await bashCall($, 'git push origin main', 'f1', 't1')).deny).toContain('main is a base or deploy branch')
+  expect((await bashCall($, 'git push --force origin feat/x', 'f1', 't2')).deny).toContain('force pushes are not allowed')
+  expect((await bashCall($, 'git stash', 'f1', 't3')).deny).toContain('never stashes')
+  expect(received).toEqual([])
+  const r = await bashBy($, 'git push origin main', 'f1', 't1')
+  expect(r.decision).toBe('deny')
+  expect(r.reason).toContain('Pin the repo')
+})
+
+test('a failed command loses the shell', async ($, on) => {
+  portfolio(on)
+  seed(on, { consoles: [FK] })
+  on('agent.list', () => ({ value: [] }))
+  on('tool.check', () => ({ decision: 'allow' as const }))
+  const received = bashTool(on, ['cd sub && make'])
+  await shellAt(on, $, 'f1', '/p/fronts/fieldkit')
+  await bashCall($, 'cd sub && make', 'f1', 't1')
+  expect((await bashCall($, 'git status', 'f1', 't2')).deny).toContain('Pin the repo: the fleet lost your shell after `cd sub && make`, which failed;')
+  expect(received.at(-1)).toBe('cd sub && make')
+  expect((await bashBy($, 'git status', 'f1', 't2')).reason).toContain('Pin the repo')
+})
+
+test('a head the guard does not know loses the shell, so the next bare call is refused', async ($, on) => {
+  portfolio(on)
+  seed(on, { consoles: [FK] })
+  on('agent.list', () => ({ value: [] }))
+  on('tool.check', () => ({ decision: 'allow' as const }))
+  const received = bashTool(on)
+  await shellAt(on, $, 'f1', '/p/fronts/fieldkit')
+  await bashCall($, 'noglob cd /p/fronts/globex && ls', 'f1', 't1')
+  expect((await bashCall($, 'git push origin feat/x', 'f1', 't2')).deny).toContain('Pin the repo: the fleet lost your shell after `noglob cd /p/fronts/globex && ls`;')
+  expect(received.at(-1)).toBe('noglob cd /p/fronts/globex && ls')
+  expect((await bashBy($, 'git push origin feat/x', 'f1', 't2')).reason).toContain('Pin the repo')
+})
+
+test('a lost shell is named in the refusal with the way back: a cd on its own line, or a cd before the call', async ($, on) => {
+  portfolio(on)
+  const audit = auditLines(on)
+  seed(on, { consoles: [FK] })
+  on('agent.list', () => ({ value: [] }))
+  on('tool.check', () => ({ decision: 'allow' as const }))
+  const received = bashTool(on)
+  await shellAt(on, $, 'f1', '/p/fronts/fieldkit')
+  await bashCall($, 'make -v', 'f1', 't1')
+  const r = await bashCall($, 'gh pr list --limit 1', 'f1', 't2')
+  expect(r.deny).toContain('Pin the repo: the fleet lost your shell after `make -v`; run `cd <absolute repo path>` on its own line')
+  expect(received).toEqual(['make -v'])
+  expect(audit.join('\n')).toContain('\tguard\tFIELDKIT\tcontroller Bash denied: Pin the repo: the fleet lost your shell after `make -v`')
+  // A cd before the call pins it even when the engine strips that cd from what the check reads.
+  await bashCall($, 'cd /p/fronts/fieldkit && gh pr list --limit 1', 'f1', 't3')
+  expect(received.at(-1)).toBe('cd /p/fronts/fieldkit && gh pr list --limit 1')
+  expect((await bashBy($, 'gh pr list --limit 1', 'f1', 't3')).decision).toBe('allow')
+  await bashCall($, 'make -v', 'f1', 't4')
+  await bashCall($, 'cd /p/fronts/fieldkit', 'f1', 't5')
+  await bashCall($, 'gh pr list --limit 1', 'f1', 't6')
+  expect(received.at(-1)).toBe('cd /p/fronts/fieldkit && gh pr list --limit 1')
+  expect((await bashBy($, 'gh pr list --limit 1', 'f1', 't6')).decision).toBe('allow')
+})
+
+test('a Controller\'s own leading cd pins its call at the check, whether or not the engine strips it', async ($, on) => {
+  portfolio(on)
+  seed(on, { consoles: [FK] })
+  on('agent.list', () => ({ value: [] }))
+  on('tool.check', () => ({ decision: 'allow' as const }))
+  const received = bashTool(on)
+  await bashCall($, 'cd /p/fronts/fieldkit && git status', 'f1', 't1')
+  expect(received.at(-1)).toBe('cd /p/fronts/fieldkit && git status')
+  expect((await bashBy($, 'git status', 'f1', 't1')).decision).toBe('allow')
+  expect((await bashBy($, 'git status', 'f1', 't2')).reason).toContain('Pin the repo')
+})
+
+test('a back-room agent starts in its parent\'s directory and keeps the back-room rules', async ($, on) => {
+  portfolio(on)
+  seed(on, { consoles: [FK] })
+  on('agent.list', () => ({ value: [] }))
+  on('tool.check', () => ({ decision: 'allow' as const }))
+  on('agent.spawn', () => ({ model: 'sonnet', agentId: 'b1' }))
+  const received = bashTool(on)
+  await bashCall($, 'cd /p/fronts/fieldkit/web && ls', 'f1', 't1')
+  expect((await $.agent.spawn({ prompt: 'x', parentAgentId: 'f1' } as Parameters<Engine['agent']['spawn']>[0])).agentId).toBe('b1')
+  await bashCall($, 'git status', 'b1', 't2')
+  expect(received.at(-1)).toBe('cd /p/fronts/fieldkit/web && git status')
+  expect((await bashBy($, 'git status', 'b1', 't2')).decision).toBe('allow')
+  expect((await bashCall($, 'git push origin feat/x', 'b1', 't3')).deny).toContain('never runs git push')
+})
+
+test('an agent the fleet does not place is never rewritten', async ($, on) => {
+  portfolio(on)
+  const audit = auditLines(on)
+  // Its recorded parent is no console's, so the hook must not place it.
+  seed(on, { consoles: [FK], lineage: [{ agentId: 'stranger', parentId: 'nobody' }] })
+  on('agent.list', () => ({ value: [] }))
+  const received = bashTool(on)
+  const r = await bashCall($, 'git status', 'stranger', 't1')
+  expect(r.deny).toBeUndefined()
+  expect(received).toEqual(['git status'])
+  expect(audit.filter(l => l.includes('pinned'))).toEqual([])
 })
 
 // ---- Worktrees beside the repo, registered (MC-167) ----
@@ -1677,4 +1896,27 @@ test('an admitted workflow starts only the agents it was admitted for, each guar
   expect((await workflowAgent($, 'tu-never-seen', 'wf_y', 1)).deny).toContain('did not see start')
   // A workflow agent of a run the guard never admitted, under a fleet agent, is refused.
   expect((await workflowAgent($, 'tu-unknown', 'wf_9', 1, 'f1')).deny).toContain('runs only as the guard admitted it')
+})
+
+test('a workflow back room starts where its Controller\'s shell is, and an agent whose shell the fleet never saw is refused, never sent to the console\'s directory', async ($, on) => {
+  worktreeFront(on)
+  storeOf(on, { controllerWorkflows: true })
+  seed(on, { consoles: [API_WT], lineage: [{ agentId: 'p1-unseen', parentId: 'p1' }] })
+  on('agent.list', () => ({ value: [] }))
+  on('tool.check', () => ({ decision: 'allow' as const }))
+  let n = 0
+  on('agent.spawn', () => ({ model: 'sonnet', agentId: `wt-w${++n}` }))
+  const received = bashTool(on)
+  await bashCall($, 'cd /p/fronts/fieldkit/api/src', 'p1', 'x1')
+  expect((await workflowBy($, WF_SCRIPT, 'tu-wt', 'p1')).decision).toBe('allow')
+  expect((await workflowAgent($, 'tu-wt', 'wf_wt', 1, 'p1')).agentId).toBe('wt-w1')
+  await bashCall($, 'git status', 'wt-w1', 'x2')
+  expect(received.at(-1)).toBe('cd /p/fronts/fieldkit/api/src && git status')
+  // In a worktree beside the repo, the back room is judged there (a back room runs git only inside the console's directory).
+  await bashCall($, 'cd /p/fronts/fieldkit/api-ven218', 'p1', 'x3')
+  expect((await workflowAgent($, 'tu-wt', 'wf_wt', 2, 'p1')).agentId).toBe('wt-w2')
+  expect((await bashCall($, 'git status', 'wt-w2', 'x4')).deny).toContain('/p/fronts/fieldkit/api-ven218 is outside your console\'s directory')
+  const unseen = await bashCall($, 'git status', 'p1-unseen', 'x5')
+  expect(unseen.deny).toContain('Pin the repo: the fleet lost your shell')
+  expect(received).not.toContain('cd /p/fronts/fieldkit/api && git status')
 })

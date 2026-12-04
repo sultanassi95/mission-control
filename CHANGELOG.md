@@ -38,6 +38,28 @@ changes should never reach you silently.
   told while several Controllers hold a front reaches each; advisories held
   for a front go to the first Controller staffed on it.
 
+- 2026-12-04: the fleet pins a Controller's bare git and gh calls itself
+  (MC-188). A call with no `cd` or `-C` was refused as unpinned, because the
+  engine drops a leading `cd` to the directory the shell is already in and
+  its CwdChanged event never fired. The fleet now follows each fleet agent's
+  shell from the commands it runs, beginning at the console's directory, or
+  at the parent's for a back-room agent: a literal `cd` moves it, and any
+  head the guard does not know (a `cd` it cannot read, pushd, eval, a
+  function, an alias, a zsh modifier such as noglob) or a command that
+  failed loses it. It pins a bare git or gh call only by rewriting it as
+  `cd <that directory> && <call>`, so the rewrite's `cd` makes the directory
+  true, and every existing rule judges the rewritten text, with the audit
+  line `guard <sign> <role> Bash pinned to <dir>`. A rewrite the guard
+  refuses is denied with that refusal; a call the fleet cannot pin (its
+  shell lost, or a directory the rewrite cannot spell) is refused with `Pin
+  the repo`, as before. Any program outside the guard's known list (make,
+  node, python, docker, a script) or a reload of the fleet loses the shell,
+  and the refusal then names the way back: `cd <absolute repo path>` on its
+  own line, then the call. A `cd <dir> &&` also pins every later git or gh
+  call on its line while only known programs (git, gh, npm, ls and the like)
+  run between them, each linked by `&&`; a `cd` counts only when it opens
+  its own command (not after `!`, nohup or env) and does not follow `||`.
+
 - 2026-10-22: open a file a session wrote on the Mac from the phone
   (MC-172), one shared file at a time. Nothing is reachable by default: the
   founder or Flight runs `/share <path>` (the new `share` skill) to share one
