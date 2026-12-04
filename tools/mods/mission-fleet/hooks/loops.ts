@@ -94,6 +94,11 @@ export function newTodos(open: readonly string[], incoming: readonly string[]): 
   })
 }
 
+/** The poll ids a line names, in the shape pollId makes them: two capitals and a number. */
+export function namedIds(text: string): string[] {
+  return [...new Set(text.match(/\b[A-Z]{2}\d+\b/g) ?? [])]
+}
+
 /** Fronts whose dependency map names this scope, from (front, map text) pairs. */
 export function dependentsOf(scope: string, maps: { front: string; text: string }[], own: string): string[] {
   const needle = new RegExp(`\\b${scope.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i')
@@ -442,4 +447,13 @@ export function decisionText(item: PollItem, choice: number, note: string): stri
     `It answers your report of ${item.at.slice(0, 16)}:`,
     item.detail,
   ].join('\n')
+}
+
+/** What the Controller that raised a closed item is told of how it closed; undefined while open or superseded. */
+export function outcomeText(item: PollItem): string | undefined {
+  if (item.state === 'dismissed') return `The founder dismissed ${item.id}: ${item.title}. Drop it; do not raise it again.`
+  if (item.state === 'done') return `The founder checked off your to-do ${item.id}: ${item.title}`
+  if (item.state === 'answered') return decisionText(item, item.choice ?? 0, item.note ?? '')
+  if (item.state === 'go' || item.state === 'no-go') return decisionText(item, item.choice ?? (item.state === 'no-go' ? 2 : 1), item.note ?? '')
+  return undefined
 }

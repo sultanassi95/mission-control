@@ -67,6 +67,8 @@ export type PollItem = {
   urgent?: true
   decidedAt?: string
   note?: string
+  /** When the Controller that raised it was sent how it was closed; it is sent at most once. */
+  outcomeToldAt?: string
   /** For an advisory: the fronts whose map names the changed scope. */
   targets?: string[]
 }
