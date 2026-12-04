@@ -6,7 +6,39 @@ changes should never reach you silently.
 
 ## Unreleased (pre-publish)
 
-- 2026-12-04 (latest): the fleet pins a Controller's bare git and gh calls itself
+- 2026-12-04 (latest): a Controller's question or to-do is one item, closed
+  once (MC-192). A report that listed again a decision or to-do the founder
+  had answered, checked off or dismissed was matched only against open
+  items, so it opened a new item with a new id, a new alert and a new ask;
+  a dismissal was never told to the Controller, whose brief made it list
+  every decision it still believed open. A report's line that asks the same
+  thing (the same words for a question, the same to-do key for a to-do),
+  from the same agent within 14 days of the close, now opens nothing; an old
+  id named in a new line does not count, so a follow-up is a new item, and
+  an advisory is never matched. The audit logs `repeat <id> <sign>: <line>`.
+  A Controller is sent the recorded outcome (the answer, the check-off, or
+  "The founder dismissed <id>: <title>. Drop it; do not raise it again.")
+  once per item: every send goes through one path that claims
+  `outcomeToldAt` in the poll write before sending, clears it when the send
+  fails, sends only to the agent that raised the item while its console is
+  staffed, and audits `told <id> <sign>: <state>` or `told <id> NOT told:
+  <reason>`. A repeat whose Controller was never told relays `tell <id>` to
+  Flight once per report, since a report is recorded after its hook has
+  returned, and `/console poll` lists each item closed but not yet told. A
+  typed `/console dismiss-gate` or `/console done` tells the Controller at
+  once. From the app, Dismiss and Done write the item closed in place, so
+  the card goes on the next push, and only the message rides through Flight
+  as the new relayed `tell <id>`, which answers "already told" for an item
+  told. `/console answer <id> <n|text>` answers that open question wherever
+  it waits and is the only way to close an item by id; Flight's own tool may
+  run it to pass on an answer given in chat, and the audit says `by founder`
+  or `by Flight`. An unknown id, an id with no answer, and an advisory's id
+  are refused. A call never closes an item. A typed answer is read the same
+  way on every path: an option's label first, ignoring case and spacing,
+  then its number. The brief says a closed item is never listed again and a
+  new one says under `notes:` which answer it follows. A superseded item,
+  which its own Controller withdrew, still opens again when listed.
+- 2026-12-04: the fleet pins a Controller's bare git and gh calls itself
   (MC-188). A call with no `cd` or `-C` was refused as unpinned, because the
   engine drops a leading `cd` to the directory the shell is already in and
   its CwdChanged event never fired. The fleet now follows each fleet agent's

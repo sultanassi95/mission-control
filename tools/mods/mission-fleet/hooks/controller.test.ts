@@ -27,7 +27,16 @@ test('the controller prompt has a Controller do what it can and ask only for wha
   // A changed to-do opens beside the old one, so the brief names the old one for the founder to dismiss.
   expect(CONTROLLER_PROMPT).toContain('say under notes: which open to-do it replaces')
   expect(CONTROLLER_PROMPT).not.toContain('a merge to a deploying base')
-  expect(CONTROLLER_PROMPT).toContain('dismissed, nothing is sent')
+  expect(CONTROLLER_PROMPT).toContain('when one is dismissed, you are told to drop it')
+  expect(CONTROLLER_PROMPT).not.toContain('nothing is sent')
+})
+
+test('the controller prompt says an answered, checked-off or dismissed item is closed and never listed again (MC-192)', () => {
+  expect(CONTROLLER_PROMPT).toContain('A decision or to-do that was answered, checked off or dismissed is closed: never list it again; raise a new one only when the answer leaves a real choice open, and say under notes: which answer it follows.')
+  // The status-check template keeps one line per field.
+  const lines = CONTROLLER_PROMPT.split('\n')
+  const at = lines.indexOf('Add these only when they have content:')
+  expect(lines.slice(at + 1, at + 5).map(l => l.split(':')[0])).toEqual(['decisions', 'notes', 'for you to do', 'contract'])
 })
 
 const ORDER = {

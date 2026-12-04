@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import type { PollItem } from '../types'
-import { advisoryText, answerWord, ASK_AGAIN, ASK_BATCH, askPrompt, asSlots, decisionText, dependentsOf, freeSign, GO_NOGO, isAsked, isNothing, liveSeat, matchAnswers, MAX_DECISIONS, MAX_OPTIONS, MAX_TODOS, migratePoll, newTodos, nextAsks, optionsOf, parseDecision, parseReport, parseStatus, placeSlots, plainReason, pollId, prSignature, prsIn, SLOT_COUNT } from './loops'
+import { advisoryText, answerWord, ASK_AGAIN, ASK_BATCH, askPrompt, asSlots, choiceOf, decisionText, dependentsOf, freeSign, GO_NOGO, isAsked, isNothing, liveSeat, matchAnswers, MAX_DECISIONS, MAX_OPTIONS, MAX_TODOS, migratePoll, newTodos, nextAsks, optionsOf, outcomeText, parseDecision, parseReport, parseStatus, placeSlots, plainReason, POLL_ID, pollId, prSignature, prsIn, sameItem, SLOT_COUNT } from './loops'
 import type { StoredPollItem } from './loops'
 
 // The refusal MI1's GO met on 2026-10-16, in part: written for the model, not for the founder.
@@ -337,4 +337,41 @@ test('a to-do with the same words and links as an open one is not new, however i
 test('a to-do repeated inside one report opens once; with nothing open, the first of each opens', () => {
   expect(newTodos([], ['Hand-test the release', 'Hand-test the release.', 'Close PR #31'])).toEqual([true, false, true])
   expect(newTodos([], [])).toEqual([])
+})
+
+test('two items are the same thing: to-dos by their words and links, others by kind and title, never across kinds', () => {
+  const q = item({ kind: 'question', title: 'Which base for MC-136?' })
+  expect(sameItem(q, { kind: 'question', title: '  which BASE for  MC-136? ' })).toBe(true)
+  expect(sameItem(q, { kind: 'gate', title: 'Which base for MC-136?' })).toBe(false)
+  expect(sameItem(q, { kind: 'question', title: 'After MI7: which base for MC-136?' })).toBe(false)
+  const t = item({ kind: 'todo', title: '**Close** PR #31: https://github.com/o/r/pull/31.' })
+  expect(sameItem(t, { kind: 'todo', title: 'Close PR #31 https://github.com/o/r/pull/31' })).toBe(true)
+  expect(sameItem(t, { kind: 'todo', title: 'Close PR #32 https://github.com/o/r/pull/32' })).toBe(false)
+  expect(sameItem(t, { kind: 'question', title: 'Close PR #31 https://github.com/o/r/pull/31' })).toBe(false)
+})
+
+test('a closed item\'s outcome is what its Controller is told; an open or superseded one has none', () => {
+  const q = item({ id: 'MI7', kind: 'question', title: 'Squash or merge?', options: [{ label: 'Squash', does: 's' }, { label: 'Merge', does: 'm' }] })
+  expect(outcomeText({ ...q, state: 'answered', choice: 2 })?.split('\n')[0]).toBe('The founder answered MI7: 2) Merge - m.')
+  expect(outcomeText({ ...q, state: 'answered', choice: 0, note: 'wait' })?.split('\n')[0]).toBe('The founder answered MI7 in their own words: wait')
+  expect(outcomeText({ ...item({}), state: 'no-go' })?.split('\n')[0]).toBe('NO-GO from the founder on MI1.')
+  expect(outcomeText({ ...q, state: 'dismissed' })).toBe('The founder dismissed MI7: Squash or merge?. Drop it; do not raise it again.')
+  expect(outcomeText({ ...q, kind: 'todo', state: 'done' })).toBe('The founder checked off your to-do MI7: Squash or merge?')
+  expect(outcomeText({ ...q, state: 'open' })).toBeUndefined()
+  expect(outcomeText({ ...q, state: 'superseded' })).toBeUndefined()
+})
+
+test('a typed answer is an option by its label first, ignoring case and spacing, then by its number, else 0 for words', () => {
+  const q = item({ kind: 'question', options: [{ label: 'Keep it' }, { label: 'Drop it' }] })
+  expect(choiceOf(q, 'drop  it')).toBe(2)
+  expect(choiceOf(q, ' 1 ')).toBe(1)
+  expect(choiceOf(q, '3')).toBe(0)
+  expect(choiceOf(q, 'neither')).toBe(0)
+  expect(choiceOf(item({ kind: 'question', options: [{ label: '2' }, { label: 'Other' }] }), '2')).toBe(1)
+  expect(choiceOf(item({ kind: 'gate' }), 'no-go')).toBe(2)
+})
+
+test('a poll id is two letters and a number, read in any case', () => {
+  for (const id of ['MI7', 'mi7', 'Ta24']) expect(POLL_ID.test(id)).toBe(true)
+  for (const id of ['M7', 'MIS7', 'MI', '7', 'MI7x']) expect(POLL_ID.test(id)).toBe(false)
 })
