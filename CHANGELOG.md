@@ -20,6 +20,24 @@ changes should never reach you silently.
   where `/console app` was typed. Restart every running app after this
   update: an older server holding the front door answers without names.
 
+- 2026-12-04: any number of Controllers on one front or project (MC-174).
+  `/console staff <front> --name <label>` staffs another Controller under
+  `<FRONT>[-<PROJECT>]-<LABEL>` (letters, digits, - and _, 1 to 24
+  characters, starting with a letter or digit); a front console's label
+  that reads as one of its projects' signs is refused, and a sign another
+  front or project has used is never taken; with no `--name`, the plain
+  call sign is taken when free and otherwise the lowest free numbered one,
+  `-2`, `-3`. The sign is chosen in
+  the same state write that reserves it, so two overlapping staff calls
+  never take one sign, and a sign a staffed Controller holds is refused. The
+  agent name carries the label or number too, so the fleet tells two
+  starting Controllers apart. Call, retune, stand-down, dismiss, questions,
+  to-dos, colours, the guard and the back-room budget already work per call
+  sign. A stand-down asks for a handoff headed with the call sign, and the
+  staffing order names the other Controllers on the same scope. An advisory
+  told while several Controllers hold a front reaches each; advisories held
+  for a front go to the first Controller staffed on it.
+
 - 2026-10-22: open a file a session wrote on the Mac from the phone
   (MC-172), one shared file at a time. Nothing is reachable by default: the
   founder or Flight runs `/share <path>` (the new `share` skill) to share one

@@ -50,6 +50,17 @@ export function pollId(callSign: string, n: number): string {
   return `${callSign.replace(/[^A-Z]/g, '').slice(0, 2) || 'XX'}${n}`
 }
 
+/** A scope's call sign, with a label or number after it when given: FIELDKIT-API, FIELDKIT-SWD-05. */
+export const callSignOf = (scope: string, label?: string) => (label ? `${scope}-${label}` : scope).toUpperCase().replace(/[^A-Z0-9]+/g, '-')
+
+/** The call sign a new console on a scope takes: the label's as given, else the plain one when not taken, else the lowest free -N from 2. */
+export function freeSign(scope: string, label: string | undefined, taken: Set<string>): string {
+  if (label !== undefined) return callSignOf(scope, label)
+  let suffix: string | undefined
+  for (let n = 2; taken.has(callSignOf(scope, suffix)); n++) suffix = String(n)
+  return callSignOf(scope, suffix)
+}
+
 const URL_IN_TEXT = /https?:\/\/[^\s)>\]]+/g
 
 /**

@@ -10,7 +10,7 @@ const MODEL_LIST = Object.keys(MODEL_IDS).join(', ')
 import { workflowCheck } from './workflow'
 import { fleetSelfApproval, isRelayedVerb, protectedFromSpoke, registersWorktree, RELAY_TTL, splitRelayCode, spendRelayCode, toolRefusal } from './guards'
 import type { RelayCodes } from './guards'
-import { advisoryText, answerWord, askPrompt, asSlots, decisionText, dependentsOf, isAsked, isNothing, liveSeat, matchAnswers, migratePoll, newTodos, nextAsks, optionsOf, parseReport, parseStatus, placeSlots, plainReason, pollId, prSignature, prsIn } from './loops'
+import { advisoryText, answerWord, askPrompt, asSlots, callSignOf, decisionText, dependentsOf, freeSign, isAsked, isNothing, liveSeat, matchAnswers, migratePoll, newTodos, nextAsks, optionsOf, parseReport, parseStatus, placeSlots, plainReason, pollId, prSignature, prsIn } from './loops'
 import type { StoredPollItem } from './loops'
 import type { Role as GuardRole } from './guards'
 
@@ -97,7 +97,7 @@ const FRONT = /^[a-z0-9][a-z0-9_-]{0,63}$/i
 
 const USAGE = [
   'Usage:',
-  '  /console staff <front> [--project <p>] [--model haiku|sonnet|opus|fable] [--effort low|medium|high|xhigh|max] [--budget <n>] [--cwd <dir>]',
+  '  /console staff <front> [--project <p>] [--name <label>] [--model haiku|sonnet|opus|fable] [--effort low|medium|high|xhigh|max] [--budget <n>] [--cwd <dir>]',
   '  /console retune <call-sign> <model|-> [<effort>]',
   '  /console list',
   '  /console call <call-sign> <message>',
@@ -115,8 +115,7 @@ const USAGE = [
 // (tools/app/public/badge.js) and badges the message in each Controller's colour.
 const MARKER_RULE = 'When a message to the founder is about one or more Controllers, open it with their call signs in bold, spelled as /console list shows them, on a line of their own and joined by a middle dot: **<CALL-SIGN>**, or **<CALL-SIGN> · <CALL-SIGN>** for several. The app badges the message with each one in its colour. Write no marker when you speak for yourself.'
 
-const callSignOf = (scope: string) => scope.toUpperCase().replace(/[^A-Z0-9]+/g, '-')
-const nameOf = (scope: string) => `console-${scope.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`
+const LABEL = /^[A-Za-z0-9][A-Za-z0-9_-]{0,23}$/
 const NOT_SPOKES = new Set(['_front.md', 'progress.md', 'deviations.md', '_map.md', 'scripts.md', 'DESIGN.md'])
 
 export type Parsed = { verb: string; rest: string[]; flags: Record<string, string>; error?: string }
@@ -663,7 +662,7 @@ async function runConsole($: EngineInterface, args: string, fromPerson: boolean)
     if (!c) return `No staffed console ${rest[0] ?? ''}.`
     const text = verb === 'dismiss'
       ? 'Dismissed by Flight: stop now. Write nothing to any file, make no git calls, and reply with one line: dismissed.'
-      : `Stand down. Append a dated handoff (state, open work, next) to the "${c.front}" front's progress.md, report it in your four lines, and end.`
+      : `Stand down. Append a dated handoff headed ${c.callSign} (state, open work, next) to the "${c.front}" front's progress.md, report it in your four lines, and end.`
     const sent = await $.session.send({ to: { agentId: c.agentId }, text })
     if (!sent.isDelivered) {
       await log($, verb, c.callSign, `refused: ${sent.reason}`)
@@ -894,6 +893,8 @@ async function staff($: EngineInterface, front: string | undefined, flags: Recor
   if (flags.effort && !(EFFORTS as readonly string[]).includes(flags.effort)) return `--effort must be one of ${EFFORTS.join(', ')}.`
   const budget = flags.budget === undefined ? DEFAULT_BUDGET : /^\d{1,2}$/.test(flags.budget) ? Number(flags.budget) : NaN
   if (!(budget >= 0 && budget <= 20)) return '--budget must be a whole number from 0 to 20.'
+  const label = flags.name
+  if (label !== undefined && !LABEL.test(label)) return '--name must be letters, digits, - and _, 1 to 24 characters, starting with a letter or digit.'
 
   const root = await findRoot($)
   if (!root) return 'No portfolio found: no _command/trackers/fronts.md above this session\'s directory.'
@@ -906,6 +907,7 @@ async function staff($: EngineInterface, front: string | undefined, flags: Recor
   }
   const spokes = await spokesOf($, frontDir, project)
   if (project && spokes.length === 0) return `No project "${project}" on front "${front}": no spoke with a path found.`
+  if (label !== undefined && !project && (await spokesOf($, frontDir, label)).length > 0) return `--name ${label} reads as project ${label}'s call sign; pick another label.`
   const repoDir = commonDir(spokes.map(x => x.path))
   const cwd = flags.cwd ?? (repoDir ? `${root}/${repoDir}` : root)
   // A clone of any repository lands one level under the folder of any front the portfolio has now.
@@ -913,14 +915,23 @@ async function staff($: EngineInterface, front: string | undefined, flags: Recor
   const cloneFronts = [...new Set([...(await frontsOf($, root)), front])].sort()
 
   const scope = project ? `${front}-${project}` : front
-  const callSign = callSignOf(scope)
-  const name = nameOf(scope)
+  let callSign = callSignOf(scope, label)
+  let name = ''
+  let siblings: string[] = []
 
-  // Reserve the call sign inside the state write, so two overlapping staff calls cannot both spawn.
+  // Choose and reserve the call sign inside the state write, so two overlapping staff calls cannot take one sign.
+  // A sign is taken while a live console holds it, and for good once a console of another scope has had it.
   let holder: Console | undefined
+  let foreign = false
   await update($, consoles, list => {
-    holder = list.find(c => c.callSign === callSign && (c.status === 'staffed' || c.status === 'staffing'))
-    if (holder) return list
+    const live = list.filter(c => c.status === 'staffed' || c.status === 'staffing')
+    const elsewhere = new Set(list.filter(c => c.front !== front || c.project !== project).map(c => c.callSign))
+    callSign = freeSign(scope, label, new Set([...live.map(c => c.callSign), ...elsewhere]))
+    foreign = elsewhere.has(callSign)
+    holder = live.find(c => c.callSign === callSign)
+    if (foreign || holder) return list
+    name = `console-${callSign.toLowerCase()}`
+    siblings = live.filter(c => c.front === front && c.project === project).map(c => c.callSign)
     const reserved: Console = {
       callSign, front, ...(project ? { project } : {}), name, agentId: '', cwd, budget,
       protectedBranches: [...new Set(spokes.flatMap(x => protectedFromSpoke(x.base)))], cloneHome, cloneFronts,
@@ -928,7 +939,9 @@ async function staff($: EngineInterface, front: string | undefined, flags: Recor
     }
     return [...list.filter(c => c.callSign !== callSign), reserved]
   })
+  if (foreign) return `${callSign} already names a console of another front or project; pick another label.`
   if (holder) return `${callSign} is already ${holder.status} (agent ${holder.agentId || 'starting'}). Use /console call ${callSign} <message>.`
+  const mark = label ?? (callSign === callSignOf(scope) ? undefined : callSign.slice(callSignOf(scope).length + 1))
   // Its colour in the app: the one it had before, unless a console staffed earlier holds it.
   await keepSlots($).catch((err: unknown) => log($, 'slots', callSign, `not kept: ${String(err).slice(0, 120)}`))
 
@@ -936,7 +949,7 @@ async function staff($: EngineInterface, front: string | undefined, flags: Recor
   let spawned: Awaited<ReturnType<EngineInterface['agent']['spawn']>>
   try {
     spawned = await $.agent.spawn({
-      prompt: staffingOrder({ front, ...(project ? { project } : {}), callSign, root, hub, spokes: spokes.map(x => x.file), cwd, budget, progress: `${frontDir}/progress.md`, clone: { home: cloneHome, fronts: cloneFronts } }),
+      prompt: staffingOrder({ front, ...(project ? { project } : {}), callSign, ...(mark ? { label: mark } : {}), siblings, root, hub, spokes: spokes.map(x => x.file), cwd, budget, progress: `${frontDir}/progress.md`, clone: { home: cloneHome, fronts: cloneFronts } }),
       description: `${callSign} console`,
       subagentType: `mission-fleet:${CONTROLLER_TYPE}`,
       name,
@@ -1301,12 +1314,14 @@ async function deliver($: EngineInterface, item: PollItem, choice: number, note:
     const fleet = await read($, consoles)
     const text = `Advisory from Flight: ${item.from} reports a ${item.title}. Check what your front consumes from it before your next change.`
     for (const front of item.targets ?? []) {
-      const target = fleet.find(c => c.front === front && c.status === 'staffed')
-      const sent = target ? await sendTo($, target.agentId, text) : undefined
-      if (target && sent?.isDelivered) {
+      let reached = false
+      for (const target of fleet.filter(c => c.front === front && c.status === 'staffed')) {
+        if (!(await sendTo($, target.agentId, text)).isDelivered) continue
+        reached = true
         told.push(target.callSign)
         await addLoop($, { from: 'FLIGHT', to: target.callSign, kind: 'advisory', text })
-      } else await hold($, front, text)
+      }
+      if (!reached) await hold($, front, text)
     }
   }
   await log($, state, item.id, failed ? `NOT delivered to ${item.from}: ${failed}` : told.length ? `told ${told.join(', ')}` : 'recorded; held for unstaffed fronts')

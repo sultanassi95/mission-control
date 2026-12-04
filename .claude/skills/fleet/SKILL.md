@@ -46,7 +46,7 @@ flowchart LR
 
 | Command | What it does |
 |---|---|
-| `/console staff <front> [--project <p>] [--model haiku\|sonnet\|opus\|fable] [--effort low\|medium\|high\|xhigh\|max] [--budget <n>] [--cwd <dir>]` | starts a Controller as the `mission-fleet:controller` agent type, in its scope's repo directory (or `--cwd`), with a staffing order naming the hub, spokes, progress log and back-room budget; `--budget` is a whole number from 0 to 20, default 4 |
+| `/console staff <front> [--project <p>] [--name <label>] [--model haiku\|sonnet\|opus\|fable] [--effort low\|medium\|high\|xhigh\|max] [--budget <n>] [--cwd <dir>]` | starts a Controller as the `mission-fleet:controller` agent type, in its scope's repo directory (or `--cwd`), with a staffing order naming the hub, spokes, progress log and back-room budget; `--budget` is a whole number from 0 to 20, default 4. Any number of Controllers can hold one front or project: `--name swd-05` gives `<FRONT>[-<PROJECT>]-SWD-05` (letters, digits, - and _, 1 to 24 characters, starting with a letter or digit), and with no `--name` the plain sign is taken when free, else the lowest free `-2`, `-3`. A sign a staffed Controller holds is refused, and so is a front console's `--name` that reads as one of its projects' signs. When others hold the same scope, the staffing order names them. Advisories held for a front go to the first Controller staffed on it; a Tell them answered while several are staffed reaches each |
 | `/console list` | the fleet: state, the model its last request ran on, type, scope |
 | `/console call <sign> <message>` | a message to one Controller, taken whole: words that start with two dashes and new lines reach it as written; its answer comes back as a status check |
 | `/console retune <sign> <model\|-> [<effort>]` | changes model and effort from the Controller's next request |
@@ -54,7 +54,7 @@ flowchart LR
 | `/console done <id>` | **the founder's alone**: checks off a to-do and tells the Controller that left it |
 | `/console dismiss-gate <id>` | **the founder's alone**: closes a question or to-do that no longer matters; nothing is sent to the Controller |
 | `/console answer <n\|text>[ \| <n\|text>]` | **the founder's alone**: answers a question Flight sent to the app, from the Mac (an option number or free text, ` \| ` between several questions); a Controller's question is answered this way too |
-| `/console stand-down <sign>` | asks the Controller for a dated handoff to the front's progress log and lists it stood down as soon as the request is delivered; the Controller writes the handoff, reports it and ends |
+| `/console stand-down <sign>` | asks the Controller for a dated handoff to the front's progress log, headed with its call sign so two Controllers on one front never write the same one, and lists it stood down as soon as the request is delivered; the Controller writes the handoff, reports it and ends |
 | `/console dismiss <sign>` | the end, nothing written (tests, or no work done) |
 | `/console app [<name>\|stop]` | **the founder's alone**: starts this session's Front Room on 127.0.0.1 under `<name>` (no name: the profile's name), one app per named session; it comes back by itself after the server dies, a plugin reload or a crash, and stops only on `/console app stop` or when the session ends |
 
@@ -62,7 +62,7 @@ flowchart LR
 
 1. **Size it first** (Prime Directive 5): one line, `<n> Controllers x <model> x <effort>, back-room budget <b> each`, and the founder's go. The budget granted at staff time is the Controller's envelope for its back room; a spawn beyond it is refused by the mod and audited, and the Controller reports it as a blocker so the founder can grant more (restaff with a larger `--budget`).
 2. **Cheapest model that holds the bar**, retuned on evidence: a Controller doing mechanical work runs on haiku; retune up when its reports show it struggling, down when the hard part is done.
-3. **One console per scope.** A multi-project front gets one console per project that has work, or one front console that runs in the directory its projects share.
+3. **A console per line of work.** A multi-project front gets a console per project that has work, or a front console that runs in the directory its projects share. Two pieces of work in one scope (two epics on one front) each get their own console, named with `--name` after the work; the back-room budget stays per Controller, and keeping their git work apart (a worktree per ticket) stays each Controller's job.
 4. **Stand down when the work ends.** A console left staffed costs nothing while idle but its context grows; the progress log is its memory, so a new console starts cold without loss.
 5. **Auto mode needs no switch.** The auto mode classifier gives no verdict on a call a plugin raises, so the fleet approves its own: a Controller spawn under a console name it is staffing, and a message to a staffed Controller. Settings rules and the other hooks still decide first; only the ask the mode cannot settle becomes an allow. Each approval leaves an `approve` line with the call sign in the fleet's audit log. A call to a fleet seat that the fleet does not approve, because it was raised outside the fleet's own loop or a rule beneath denied it, leaves an `approve-miss` line with the reason and is decided as usual.
 

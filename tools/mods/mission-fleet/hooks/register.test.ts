@@ -508,6 +508,175 @@ test('a call sign whose remembered colour a console staffed earlier holds is giv
   expect(slotWrites(sets).at(-1)).toEqual({ FIELDKIT: 2, SHELF: 0 })
 })
 
+// ---- Many Controllers on one front or project (MC-174) ----
+
+const FK2: Console = { ...FK, callSign: 'FIELDKIT-2', name: 'console-fieldkit-2', agentId: 'f2' }
+
+// Each spawn a staffing raises, by agent name and staffing order, held until release(), so overlapping staff calls really overlap.
+// deno-lint-ignore no-explicit-any
+const heldSpawns = (on: any) => {
+  const names: string[] = []
+  const prompts: string[] = []
+  let release: () => void = () => undefined
+  const released = new Promise<void>(resolve => (release = resolve))
+  on('agent.spawn', async (_$: unknown, e: { name?: string; prompt?: string }) => {
+    names.push(e.name ?? '')
+    prompts.push(e.prompt ?? '')
+    await released
+    return { deny: 'stop here' }
+  })
+  return { names, prompts, release }
+}
+const staffedSign = (text = '') => /Could not staff (\S+): stop here/.exec(text)?.[1] ?? text
+
+test('three staff calls on one front hold three call signs at once: the plain one, the --name one and the next numbered one', async ($, on) => {
+  portfolio(on)
+  on('agent.list', () => ({ value: [] }))
+  const spawn = heldSpawns(on)
+  const first = run($, 'staff fieldkit')
+  await until(() => spawn.names.length === 1)
+  const second = run($, 'staff fieldkit --name swd-05')
+  await until(() => spawn.names.length === 2)
+  const third = run($, 'staff fieldkit')
+  await until(() => spawn.names.length === 3)
+  const listed = (await run($, 'list')).text
+  spawn.release()
+  expect([(await first).text, (await second).text, (await third).text].map(staffedSign)).toEqual(['FIELDKIT', 'FIELDKIT-SWD-05', 'FIELDKIT-2'])
+  // The guard knows a starting Controller by its agent name, so each one's is its own.
+  expect(spawn.names).toEqual(['console-fieldkit', 'console-fieldkit-swd-05', 'console-fieldkit-2'])
+  expect(listed).toMatch(/^FIELDKIT +staffing .*\nFIELDKIT-SWD-05 +staffing .*\nFIELDKIT-2 +staffing /)
+})
+
+test('two overlapping unlabelled staff calls on one front take different call signs', async ($, on) => {
+  portfolio(on)
+  const spawn = heldSpawns(on)
+  const both = Promise.all([run($, 'staff fieldkit'), run($, 'staff fieldkit')])
+  await until(() => spawn.names.length === 2)
+  spawn.release()
+  expect((await both).map(r => staffedSign(r.text)).sort()).toEqual(['FIELDKIT', 'FIELDKIT-2'])
+  expect([...spawn.names].sort()).toEqual(['console-fieldkit', 'console-fieldkit-2'])
+})
+
+test('two overlapping staff calls with one --name give one staffing and one refusal', async ($, on) => {
+  portfolio(on)
+  const spawn = heldSpawns(on)
+  let settled = 0
+  const staffing = () => run($, 'staff fieldkit --name alpha').then(r => (settled++, r))
+  const both = Promise.all([staffing(), staffing()])
+  await until(() => settled === 1 && spawn.names.length === 1)
+  spawn.release()
+  const texts = (await both).map(r => r.text).sort()
+  expect(texts[0]).toContain('Could not staff FIELDKIT-ALPHA: stop here')
+  expect(texts[1]).toContain('FIELDKIT-ALPHA is already staffing')
+  expect(spawn.names).toEqual(['console-fieldkit-alpha'])
+})
+
+test('a --name whose call sign is held is refused, and a bad --name is refused before anything spawns', async ($, on) => {
+  portfolio(on)
+  seed(on, { consoles: [{ ...FK, callSign: 'FIELDKIT-ALPHA', name: 'console-fieldkit-alpha', agentId: 'fa' }] })
+  let spawns = 0
+  on('agent.spawn', () => { spawns++; return { deny: 'unexpected' } })
+  expect((await run($, 'staff fieldkit --name alpha')).text).toContain('FIELDKIT-ALPHA is already staffed (agent fa)')
+  expect((await run($, 'staff fieldkit --name Alpha')).text).toContain('FIELDKIT-ALPHA is already staffed (agent fa)')
+  for (const bad of ['a.b', 'a/b', 'x'.repeat(25), '-', '_', '-x']) {
+    expect((await run($, `staff fieldkit --name ${bad}`)).text).toContain('--name must be letters, digits, - and _, 1 to 24 characters, starting with a letter or digit.')
+  }
+  expect(spawns).toBe(0)
+})
+
+test('--name 2 is a label like any other, and the numbered signs then skip -2', async ($, on) => {
+  portfolio(on)
+  seed(on, { consoles: [FK, FK2] })
+  const names: string[] = []
+  on('agent.spawn', (_$, e) => { names.push(e.name ?? ''); return { deny: 'stop here' } })
+  expect((await run($, 'staff fieldkit --name 2')).text).toContain('FIELDKIT-2 is already staffed (agent f2)')
+  expect((await run($, 'staff fieldkit')).text).toContain('Could not staff FIELDKIT-3: stop here')
+  expect(names).toEqual(['console-fieldkit-3'])
+})
+
+test('a stood-down -2 is replaced by the next unlabelled staff, which takes -2 again and keeps its colour', async ($, on) => {
+  portfolio(on)
+  seed(on, { consoles: [FK, { ...FK2, status: 'stood-down' }] })
+  const seen = writes(on, 'consoles')
+  const sets = storeOf(on, { callSignSlots: { 'FIELDKIT-2': 3 } })
+  on('agent.spawn', () => ({ deny: 'stop here' }))
+  expect((await run($, 'staff fieldkit')).text).toContain('Could not staff FIELDKIT-2: stop here')
+  const reservation = (seen.get('consoles') as Console[][])[0] ?? []
+  expect(reservation.filter(c => c.callSign === 'FIELDKIT-2').map(c => c.status)).toEqual(['staffing'])
+  expect(slotWrites(sets).at(-1)).toEqual({ FIELDKIT: 0, 'FIELDKIT-2': 3 })
+})
+
+test('a project console takes a --name the same way', async ($, on) => {
+  portfolio(on)
+  let seen: { name?: string; cwd?: string } = {}
+  on('agent.spawn', (_$, e) => { seen = { name: e.name, cwd: e.cwd }; return { deny: 'stop here' } })
+  expect((await run($, 'staff fieldkit --project api --name x')).text).toContain('Could not staff FIELDKIT-API-X: stop here')
+  expect(seen).toEqual({ name: 'console-fieldkit-api-x', cwd: '/p/fronts/fieldkit/api' })
+})
+
+test('a --name that reads as a project\'s call sign is refused, and a sign another scope has used is never taken', async ($, on) => {
+  portfolio(on)
+  seed(on, {
+    consoles: [
+      { ...FK, callSign: 'FIELDKIT-API', project: 'api', name: 'console-fieldkit-api', agentId: 'fp' },
+      { ...FK, callSign: 'FIELDKIT-X', front: 'fieldkit-x', name: 'console-fieldkit-x', agentId: 'fx', status: 'stood-down' },
+      { ...FK, callSign: 'FIELDKIT-WEB', name: 'console-fieldkit-web', agentId: 'fw', status: 'stood-down' },
+    ],
+  })
+  const names: string[] = []
+  on('agent.spawn', (_$, e) => { names.push(e.name ?? ''); return { deny: 'stop here' } })
+  expect((await run($, 'staff fieldkit --name api')).text).toContain('--name api reads as project api\'s call sign; pick another label.')
+  expect((await run($, 'staff fieldkit --name x')).text).toContain('FIELDKIT-X already names a console of another front or project; pick another label.')
+  expect((await run($, 'staff fieldkit --project web')).text).toContain('Could not staff FIELDKIT-WEB-2: stop here')
+  expect(names).toEqual(['console-fieldkit-web-2'])
+})
+
+test('a console staffed beside another on its scope is told their call signs; one staffed alone, or on another scope, is not', async ($, on) => {
+  portfolio(on)
+  const spawn = heldSpawns(on)
+  const first = run($, 'staff fieldkit')
+  await until(() => spawn.prompts.length === 1)
+  const second = run($, 'staff fieldkit --name swd-05')
+  await until(() => spawn.prompts.length === 2)
+  const third = run($, 'staff fieldkit --project api')
+  await until(() => spawn.prompts.length === 3)
+  spawn.release()
+  await Promise.all([first, second, third])
+  expect(spawn.prompts[0]).not.toContain('Other Controllers')
+  expect(spawn.prompts[1]).toContain('Label: swd-05. Other Controllers on this scope: FIELDKIT. Keep your git work apart from theirs (a worktree per ticket) and head what you write in progress.md with your call sign.')
+  expect(spawn.prompts[2]).not.toContain('Other Controllers')
+})
+
+test('a call, a retune and a dismiss to one of three Controllers on a front leave the other two staffed and untouched', async ($, on) => {
+  portfolio(on)
+  const FK3: Console = { ...FK, callSign: 'FIELDKIT-SWD-05', name: 'console-fieldkit-swd-05', agentId: 'f3' }
+  seed(on, { consoles: [FK, FK2, FK3] })
+  const seen = writes(on, 'consoles')
+  on('agent.list', () => ({ value: [] }))
+  const sent: string[] = []
+  on('session.send', (_$, e) => { sent.push(JSON.stringify(e.to)); return { isDelivered: true } })
+  expect((await run($, 'list')).text).toMatch(/^FIELDKIT +unknown .* agent f1\nFIELDKIT-2 +unknown .* agent f2\nFIELDKIT-SWD-05 +unknown .* agent f3$/)
+  expect((await run($, 'call FIELDKIT-2 rebase on main')).text).toContain('Called FIELDKIT-2.')
+  expect((await run($, 'retune FIELDKIT-2 opus high')).text).toContain('FIELDKIT-2 retuned')
+  expect((await run($, 'dismiss FIELDKIT-2')).text).toContain('FIELDKIT-2 dismissed')
+  expect(sent).toHaveLength(2)
+  for (const to of sent) expect(to).toContain('f2')
+  expect((await run($, 'list')).text).toMatch(/^FIELDKIT +unknown .* agent f1\nFIELDKIT-2 +stood-down .* agent f2\nFIELDKIT-SWD-05 +unknown .* agent f3$/)
+  const last = (seen.get('consoles') as Console[][]).at(-1) ?? []
+  expect(last.find(c => c.callSign === 'FIELDKIT')).toEqual(FK)
+  expect(last.find(c => c.callSign === 'FIELDKIT-SWD-05')).toEqual(FK3)
+  expect(last.find(c => c.callSign === 'FIELDKIT-2')?.tune?.effort).toBe('high')
+})
+
+test('a stand-down asks for a handoff headed with the call sign, so two on one front never write the same one', async ($, on) => {
+  portfolio(on)
+  seed(on, { consoles: [FK, FK2] })
+  const sent: string[] = []
+  on('session.send', (_$, e) => { sent.push(e.text); return { isDelivered: true } })
+  expect((await run($, 'stand-down FIELDKIT-2')).text).toContain('FIELDKIT-2: handoff requested')
+  expect(sent[0]).toContain('a dated handoff headed FIELDKIT-2')
+})
+
 test('the console tool tells Flight the marker that badges a message with its Controllers', async ($, on) => {
   let description = ''
   on('command.register', (_$, e) => ({ value: { command: e.name } }))
@@ -1026,6 +1195,46 @@ test('Flight\'s question answered at the Mac reaches the Controller that asked i
   // Flight reads what became of each answer after the tool's result; the founder never sees it.
   expect(JSON.stringify(r)).toContain('MI7 (MISSION-CONTROL): answered 2) Its own branch off main, told MISSION-CONTROL.')
   expect(audit.join('\n')).toContain('\tanswered\tMI7\ttold MISSION-CONTROL')
+})
+
+test('questions from two Controllers on one front are listed under each call sign, and answering one reaches and closes only that one', async ($, on) => {
+  portfolio(on)
+  turnCore(on)
+  const clock = mock.clock(on, { now: Date.parse(ASKED_AT) })
+  const polls = pollWrites(on)
+  seed(on, { consoles: [{ ...FK, agentId: 'a1' }, { ...FK2, front: 'fieldkit', agentId: 'a2' }] })
+  dialog(on, { 'Ship the web build tonight?': 'Yes' })
+  const sent: string[] = []
+  on('session.send', (_$, e) => { sent.push(JSON.stringify(e.to)); return { isDelivered: true } })
+  await reportEnds($, clock, 'a1', 'state: planned\ndecisions:\n- Rebase onto main first? | 1) Yes: rebase | 2) No: merge as is\nnext: wait')
+  await reportEnds($, clock, 'a2', 'state: built\ndecisions:\n- Ship the web build tonight? | 1) Yes: ship | 2) No: wait\nnext: wait')
+  const open = polls.at(-1) ?? []
+  expect(open.map(p => `${p.from}: ${p.title} (${p.state})`)).toEqual(['FIELDKIT: Rebase onto main first? (open)', 'FIELDKIT-2: Ship the web build tonight? (open)'])
+  const listed = (await person($, 'poll')).text ?? ''
+  const ids = open.map(p => p.id)
+  expect(listed).toContain(`${ids[0]}  FIELDKIT  question: Rebase onto main first?`)
+  expect(listed).toContain(`${ids[1]}  FIELDKIT-2  question: Ship the web build tonight?`)
+  await ask($, [{ header: ids[1] ?? '', question: 'Ship the web build tonight?', options: [{ label: 'Yes' }, { label: 'No' }] }])
+  expect(sent).toHaveLength(1)
+  expect(sent[0]).toContain('a2')
+  const after = polls.at(-1) ?? []
+  expect(after.map(p => `${p.from}: ${p.state}`)).toEqual(['FIELDKIT: open', 'FIELDKIT-2: answered'])
+})
+
+test('an advisory\'s Tell them reaches every Controller staffed on the front it names', async ($, on) => {
+  portfolio(on)
+  const audit = auditLines(on)
+  const ADV: PollItem = { id: 'SH4', at: ASKED_AT, from: 'SHELF', kind: 'advisory', title: 'contract change: /v1 ids', detail: 'contract: /v1 ids', state: 'open', agentId: 's1', targets: ['fieldkit'] }
+  seed(on, { poll: [ADV], consoles: [SH, FK, FK2] })
+  dialog(on, { [ADV.title]: 'Tell them' })
+  const sent: string[] = []
+  on('session.send', (_$, e) => { sent.push(JSON.stringify(e.to)); return { isDelivered: true } })
+  const r = await ask($, [{ header: 'SH4', question: ADV.title, options: [{ label: 'Tell them' }, { label: 'Don\'t tell' }] }])
+  expect(sent).toHaveLength(2)
+  expect(sent[0]).toContain('f1')
+  expect(sent[1]).toContain('f2')
+  expect(JSON.stringify(r)).toContain('told FIELDKIT, FIELDKIT-2')
+  expect(audit.join('\n')).toContain('\tgo\tSH4\ttold FIELDKIT, FIELDKIT-2')
 })
 
 test('an answer in the founder\'s own words is passed on as written', async ($, on) => {

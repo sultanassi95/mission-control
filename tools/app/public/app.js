@@ -257,7 +257,7 @@
         <button class="primary" type="button" data-a="applytune">Retune to ${esc(t.model)} · ${esc(t.effort)}</button>`
     } else if (S.sheet === 'standdown') {
       head = `Stand down ${call(S.sel)}?`
-      body = `<p>The console writes a dated handoff to its front's progress.md, then ends. <b>Dismiss</b> ends it with nothing written.</p>
+      body = `<p>The console writes a dated handoff, headed with its call sign, to its front's progress.md, then ends. <b>Dismiss</b> ends it with nothing written.</p>
         <div class="btnrow"><button class="ghost" type="button" data-a="back">Keep</button><button class="ghost" type="button" data-a="dismiss">Dismiss</button><button class="danger" type="button" data-a="sdyes">Stand down</button></div>`
     } else if (S.sheet === 'sessions') {
       head = 'Sessions'
