@@ -5,7 +5,7 @@ flowchart LR
   D["doctrine/<br/>principles · discipline · deviations"] --> OS["the operating system<br/>(CONSTITUTION's governance floor)"]
   T["templates/<br/>18: front · spoke · board · map · machine · register · progress · ticket · plan · review · design · product"] --> SK["LIFTOFF · /new-front · /log-deviation · /debrief"]
   A["_adr.template.md · _record-schema.md"] --> SK2["/adr · sub-agent records · /spend"]
-  C["ci/<br/>PULL_REQUEST_TEMPLATE.md"] --> R["an owned repository<br/>(installed by /new-front)"]
+  C["ci/<br/>PULL_REQUEST_TEMPLATE.md · claude-review.yml · claude-review-cap.sh"] --> R["an owned repository<br/>(installed by /new-front)"]
 ```
 
 Not a product, not a bootstrap - this folder is the framework's own
@@ -48,6 +48,8 @@ the templates the skills instantiate.
 | File | What it does, where it installs |
 |---|---|
 | `PULL_REQUEST_TEMPLATE.md` | the house PR body: what changed, why, how it was proven, what it leaves; `/new-front` copies it to `.github/PULL_REQUEST_TEMPLATE.md` so a PR opened by hand pre-fills it; `tools/tests/kit-ci.tests.sh` keeps this repository's copy identical |
+| `claude-review.yml` | the pull request reviewer: summoned by a comment that mentions `@claude` from an owner, member or collaborator, reads the repository's `REVIEW.md` as its criteria, posts comments only; capped by size before any model call; inert with one `DEGRADED:` line until the owner adds the `ANTHROPIC_API_KEY` secret. `/new-front` copies it to `.github/workflows/`; `tools/tests/kit-ci.tests.sh` keeps the copy identical |
+| `claude-review-cap.sh` | the reviewer's size cap, host-neutral: `<files> <lines>` in, exit 0 under the caps, 3 over (prints the skip comment), 2 usage; the caps are the workflow's `MAX_FILES` and `MAX_DIFF_LINES`. `/new-front` copies it to `.github/`; proven by `tools/tests/claude-review-cap.tests.sh`; kept identical by `tools/tests/kit-ci.tests.sh` |
 
 ## Root files
 

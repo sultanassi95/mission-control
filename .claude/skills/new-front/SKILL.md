@@ -123,15 +123,21 @@ Using `framework/kit/templates/_front.template.md`,
   place, that repo's note joins the front's bullet; otherwise the bullet
   stays as it is. Every session boots with this list, so a front missing
   from it stays invisible until someone adds it by hand.
-- On a front the owner holds (`trust: yours` in the spoke), install the kit's
-  repository files into the repo: copy `framework/kit/ci/PULL_REQUEST_TEMPLATE.md`
-  to `.github/PULL_REQUEST_TEMPLATE.md` on a branch cut per the git rule
-  (`--no-track`), left for the owner to commit and push, so pull requests
-  opened by hand pre-fill the house body. Any other trust level gets the file
-  named in the hub's follow-ups as a proposal, never written into the repo
-  (the same posture `/standards-adopt` states: yours writes, anything else
-  proposes).
-  This bullet is the one owning step: later kit files join it.
+- On a front the owner holds (`trust: yours` in the spoke), install every
+  file under `framework/kit/ci/` into the repo's `.github/`, on a branch cut
+  per the git rule (`--no-track`) and left for the owner to commit and push.
+  The placement rule: a workflow (`claude-review.yml`) goes under
+  `.github/workflows/`, where GitHub reads it; everything else
+  (`PULL_REQUEST_TEMPLATE.md`, `claude-review-cap.sh`) sits directly in
+  `.github/`. What each file does is the kit README's `ci/` table
+  (`framework/kit/README.md`), the one inventory. Say that the
+  `ANTHROPIC_API_KEY` secret is the owner's to add and that the reviewer
+  workflow is inert without it, printing one line that says so. Any other trust
+  level gets the files named in the hub's follow-ups as a proposal, never
+  written into the repo (the same posture `/standards-adopt` states: yours
+  writes, anything else proposes).
+  This bullet is the one owning step: a new kit file joins the inventory, not
+  this text.
 - (The mirror skill is `/retire-front` - fronts leave the portfolio with
   the same rigor they join it.)
 - Multi-project front? Suggest the follow-up:

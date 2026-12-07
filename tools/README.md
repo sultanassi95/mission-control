@@ -173,6 +173,18 @@ gitignored are, and the paths that must ship still can be (exit 0 clean /
 reads the rules, because a doc claiming a path is ignored proves nothing
 about what git will do. `/preflight` step 6 runs it at every spend tier.
 
+## The reviewer workflow's cap
+
+`framework/kit/ci/claude-review.yml` is the pull request reviewer a repository
+installs under `.github/workflows/`, with `claude-review-cap.sh` beside it in
+`.github/`. The cap script decides before any model call whether a pull request
+is small enough to review (exit 0 under, 3 over, 2 usage), so the size rule is
+proven without GitHub by `bash tools/tests/claude-review-cap.tests.sh`, which
+also reads the workflow as text and checks that the model step is guarded on
+the `ANTHROPIC_API_KEY` secret and that the `DEGRADED:` line is present; a
+live run with a real secret is the one check it cannot make. `bash tools/tests/kit-ci.tests.sh` holds the kit files and their
+installed copies identical.
+
 ## check-fronts
 
 An instance check, run by `/preflight` step 2. Every front is a folder under
