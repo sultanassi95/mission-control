@@ -44,7 +44,7 @@ model_used: <model x effort as dispatched + reason in 3-6 words>
 effort_used: <low|medium|high|xhigh|max + reason in 3-6 words>
 inputs: <exact files / sections / URLs consumed>
 date: <YYYY-MM-DD>
-status: <complete | partial - reason | brief refuted - the claim, and the evidence that refutes it>
+status: <complete | partial - reason | brief refuted - the claim, and the evidence that refutes it | failed - reason>
 ---
 
 ## Findings
@@ -55,15 +55,18 @@ status: <complete | partial - reason | brief refuted - the claim, and the eviden
 
 ## Notes for orchestrator
 <assumptions made, gaps, anything flagged [UNVERIFIED]>
-
-## Sweep
-<implementer records only: the block in The sweep, below; a reviewer record
-takes the shape in The reviewer record, below, and has no Sources section>
 ```
 
 The `## Findings`, `## Sources` and `## Notes for orchestrator` sections are
-the shape of a research or explore record; implementer and reviewer records
-take the two shapes below, and an implementer record does not need those three.
+the shape of a research or explore record. An implementer record, a reviewer
+record and a principles record take the three shapes below: an implementer
+record does not need those three sections and carries its own `## Sweep`; a
+reviewer record and a principles record have no Sources section.
+
+`status: failed - <reason>` is the record of a dispatch that returned no work,
+such as an agent type without the capability the brief needs. mission-flow
+Phase 4 stops the phase on it and the orchestrator chooses: re-dispatch,
+re-decompose or do it inline. A `partial` hands back work that stands.
 
 **Rules:** one job per agent · minimum context in · no side effects outside scope · if a task needs more than ~2 prior records as input, re-decompose. The parent integrates from records, never from raw sub-agent context.
 
@@ -74,7 +77,7 @@ take the two shapes below, and an implementer record does not need those three.
 
 ## The sweep
 
-An implementer record ends with `## Sweep`, answered after the code is
+An implementer record carries `## Sweep`, answered after the code is
 written and before the record is returned, while a fix is still cheap. The
 brief carries the questions; each gets one verdict and one line of evidence:
 
@@ -163,4 +166,30 @@ one command that would confirm or refute it>
 A finding appears once, under the stance that found it. A stance with nothing
 to add names what it checked, the question asked or the file:line read. A
 reviewer carrying two stances writes those two headings. The principles pass, a
-risk-triggered lens and a specialty lens keep their own records.
+risk-triggered lens and a specialty lens keep their own records, the shape in
+The principles record, below.
+
+## The principles record
+
+The principles pass, a specialty lens and a security lens take this shape: a
+verdict on the change against the principles or the lens the brief names, with
+no stances and no pre-mortem.
+
+```markdown
+---
+<frontmatter as every record>
+---
+## Findings
+- <principle or lens> · <applies|not applicable> · <file:line> · <what, and the fix>
+
+## Verdict
+<approve | request changes> - <one line>
+
+## Notes for orchestrator
+<assumptions, gaps, [UNVERIFIED]; a finding the diff cannot settle carries the
+one command that would confirm or refute it>
+```
+
+A principle that does not apply says so in one line rather than being omitted,
+so the record shows it was asked. A record without stance headings is read as a
+principles record when `tools/record-check.sh` infers the kind.

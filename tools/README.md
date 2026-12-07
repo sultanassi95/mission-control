@@ -317,7 +317,7 @@ Windows operator exists.
 a repository's `REVIEW.md` the way mission-flow Phase 6 requires: each in its
 check form, each exit status on the command's own line. Without an argument it
 reads `REVIEW.md` in the current directory, else at the git root. Only the
-first `## Commands` table is read, and nothing inside a fenced block; a second
+first `## Commands` table is read, and nothing inside a fence (backticks or tildes); a second
 `## Commands` section is ignored with the line
 `second ## Commands section ignored at line <n>`, and a second table in the
 section is listed as `row unparsed`.
@@ -388,15 +388,19 @@ Phase 5 (the backstop) run it before a record is read. One line per failure,
 failed, 2 unreadable or unparsable (a missing file, no frontmatter, an unknown
 `--kind`). It judges shape only: a PASS that names the wrong `file:line` passes.
 
-The rules are the schema's sections and lines named for each kind; the script's
-constants are tested against the schema's fences. What the schema leaves open
-is settled here: a note after `complete - ` is within the status enum and
-`done` is not; a PASS is evidenced by a `path:NN` (the path holds a letter), a
-backtick span or `rc=<n>`; a heading or sweep line inside a code fence is not
-counted; a UTF-8 BOM, CRLF line endings and quotes round a frontmatter value
-are read through. An implementer record needs its own sections but may carry
-`## Findings` or `## Notes for orchestrator`, and the order of its sections is
-not checked; a reviewer record's stance order and the `## Pre-mortem` placement
+The rules are the schema's sections and lines named for each kind (the
+principles kind is the schema's "The principles record": Findings, Verdict,
+Notes for orchestrator); the script's constants are tested against the schema's
+fences and the review template's stance headings. What the schema leaves open
+is settled here: a note after `complete - ` is within the status enum, so is
+`failed - <reason>`, and `done` is not; a PASS is evidenced by a `path:NN` (the
+path holds a letter), a backtick span or `rc=<n>`; a heading or sweep line
+inside a code fence is not counted (a fence closes only on the marker that
+opened it, backticks or tildes, the rule dod-check reads by); a UTF-8 BOM, CRLF
+line endings and quotes round a frontmatter value are read through, and lines
+are split on `\n` only, so a lone CR is not a line break. An implementer
+record needs its own sections but may carry `## Findings` or
+`## Notes for orchestrator`, and the order of its sections is not checked; a reviewer record's stance order and the `## Pre-mortem` placement
 are.
 
 The kind is inferred when `--kind` is absent: a `## Sweep` section means
@@ -404,7 +408,7 @@ implementer, any of the four stance headings means reviewer, else principles.
 A record that dropped its sweep or its stances therefore infers as principles,
 so the flow names the kind: `--kind implementer` for an implement record,
 `--kind reviewer` for a correctness reviewer's and `--kind principles` for the
-principles pass. A reviewer record is checked with every stance heading unless
+principles pass, a specialty lens and a security lens. A reviewer record is checked with every stance heading unless
 `--stances` names the ones its brief assigned (`operator,skeptic`, say), and
 each one missing is reported.
 
@@ -517,8 +521,8 @@ baselines at 390 light and dark, then a compare run). Axe and the snapshot
 comparison each get a negative control on a scratch page. It prints
 `verify-web tests: N passed, M failed`, and `CANNOT VERIFY` (exit 2) when
 `@playwright/test` or a chromium is missing, since an absent run alone proves
-nothing. The kit's files and the installed copies are held identical in the
-same suite.
+nothing. The kit's files and the installed copies are held identical by
+`tools/tests/kit-ci.tests.sh`, not by this suite.
 
 ## mods/mission-fleet
 

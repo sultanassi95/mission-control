@@ -34,13 +34,9 @@ flowchart LR
 /standards-adopt --front <f> [--project <p>]
 ```
 
-**Scope guard.** `--front` is required, and the skill reads and writes only
-that front's repo, in a worktree off its recorded base branch when another
-checkout is in use (inside the front's folder, never at the top of `fronts/`:
-`framework/task-board.md`, front placement). When a delivery flow calls it, it
-inherits that flow's front and never widens it. The one named exception to
-"writes only that front's repo": for a repository that is not yours, the
-proposal file in the ticket folder (Write posture, below).
+**Scope guard.** `--front` is required and the skill touches only that front's
+repo, never widening a calling flow's front (`framework/task-board.md`, front
+placement); the one exception is the proposal file of Write posture, below.
 
 ## Adopt mode
 
@@ -80,10 +76,11 @@ partnered | employer | stakeholder`,
 `trust: yours` writes `REVIEW.md` at the repository root, with `status: draft`;
 it becomes `adopted` when the repository's owners confirm it. The write happens
 on the ticket's branch inside the flow that called the skill; a run outside a
-flow cuts that branch first, per the git rule. Any other trust level, or a
-value this skill does not know, writes the derived file to the ticket folder as
-`tasks/<ID>-<slug>/REVIEW.proposed.md`, names that path in the report, and
-writes nothing in the repository.
+flow cuts that branch first, per the git rule, with
+`bash <workspace>/tools/branch.sh <name> --base <base> --repo <repo path>`.
+Any other trust level, or a value this skill does not know, writes the derived
+file to the ticket folder as `tasks/<ID>-<slug>/REVIEW.proposed.md`, names that
+path in the report, and writes nothing in the repository.
 
 ## Outputs
 

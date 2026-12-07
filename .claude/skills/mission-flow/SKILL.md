@@ -272,9 +272,10 @@ keeping an investigating agent write-free costs, and it is cheap.
 **A record over cap, or absent, stops the phase.** Check the line count before
 integrating anything. The remedy is re-decomposition, never a bigger cap: an
 over-cap record means the brief was scoped too wide, and accepting it hands the
-orchestrator the second context this whole arrangement exists to avoid. Note the
-honest limit - nothing mechanical enforces the cap, so it holds only while the
-orchestrator actually checks.
+orchestrator the second context this whole arrangement exists to avoid.
+`tools/record-check.sh` fails a record past the cap and Phase 4 runs it before a
+record is read, so the cap is checked mechanically; the remedy stays
+re-decomposition.
 
 **A dispatch that returns `status: failed` also stops the phase.** Read the
 reason, then choose: re-dispatch with an agent type that has the missing
@@ -771,7 +772,11 @@ hard rule 8.
 these four lines and prints the proof line or stops with the inventory (the
 workspace is this repository's root; the front's repo is never `.` there, so
 `--repo` is required). The lines stay here because the Controller guard's
-coverage test reads them, not the script.
+coverage test reads them, not the script. Its exits: 0 is the proof line; 1, 2
+and 3 (git refused, a usage or remote fault, a dirty tree) are the blocking
+impediment, so stop and report the lines it printed, nothing having changed;
+4 (the upstream names the base) is the correction the `--no-track` entry below
+describes.
 
 From the repo root:
 
@@ -803,7 +808,8 @@ git rev-parse --abbrev-ref '@{upstream}'  # must NOT name the base branch
   the upstream names before leaving this phase.
 - `base-branch` comes from the repo's spoke
   (`_command/portfolio/<front>/[<project>/]<project>.md`) if one exists;
-  fallback = `origin/main`. An explicit `--base <branch>` (or a
+  fallback = `main` (`branch.sh` takes a plain branch name and prefixes
+  `origin/` itself). An explicit `--base <branch>` (or a
   spoke-recorded `integration_branch`) overrides both. Native-board tickets: fill the task's
   `branch:` field and set state `in-progress` now.
 - The enforceable naming rule is the script's name check (`tools/branch.sh`,
@@ -850,6 +856,7 @@ sweep) - fast-forward when one unit ran - because Phase 5's diff and Phase 7's
 push both read the ticket branch, and a commit that never lands there is a
 commit nothing reviews. Each record runs through
 `bash <workspace>/tools/record-check.sh <record path> --kind implementer`
+(`<workspace>` is this repository's root, where `tools/` lives)
 before it is read, one line per broken rule with its line number. A record
 without the block, or with a PASS that carries neither a file:line nor a
 command's output (a GAP by the schema's definition, so the record is wrong, not
@@ -948,7 +955,8 @@ goes back to its implementer once, bounded like a not met verdict, for the
 block alone; a second record without it fails the gate.
 The same `record-check.sh` check runs on the records this phase reads, with
 `--kind reviewer --stances <the assigned set>` for a reviewer record and
-`--kind principles` for the principles pass.
+`--kind principles` for the principles pass, a specialty lens and a security
+lens.
 
 ### Verify the acceptance criteria first
 
@@ -1020,9 +1028,10 @@ What each asks is the template's own bullets under its four `###` stances, and
 the repository's `REVIEW.md` questions where one exists. The sizing table below
 picks the band, by lines or by kind of change, and the band picks the carrier:
 the table's first band, one reviewer carries all four stances in one record;
-its second band, two reviewers take two each, the correctness reviewer the
-operator and the skeptic, the specialty reviewer the attacker and the next
-maintainer; its third band, one reviewer per stance, four, plus any specialty
+its second band, two correctness reviewers take two each, the first the
+operator and the skeptic, the second the attacker and the next maintainer, each
+writing only its two headings, while a specialty lens the table names keeps its
+own record beside them; its third band, one reviewer per stance, four, plus any specialty
 lens the table names. Each stance is a section in the record (the reviewer
 record in `framework/kit/_record-schema.md`) holding only what that stance
 saw: a finding appears once, under the stance that found it, and a stance with
@@ -1164,9 +1173,13 @@ bite, and one session paid three of them twice), with every command composed
 for THIS machine - shell dialect and
 tool availability per `_command/machine.local.md`. The gauntlet's commands are
 `REVIEW.md`'s `## Commands` where the repository has one, run in their check
-form; `bash <workspace>/tools/gauntlet.sh <repo path>/REVIEW.md` runs that
-table, each exit status on the command's own line, and lists the rows it did
-not run. Without one, say so in one line and compose them from the repository's
+form; `bash <workspace>/tools/gauntlet.sh <repo path>/REVIEW.md` (`<workspace>`
+is this repository's root, where `tools/` lives) runs that table, each exit
+status on the command's own line, and lists the rows it did not run. Exit 1 is a
+red row: nothing is pushed, and the failing row's log is read before anything
+else. Exit 2 is a table that could not run (no rows ran, no table, an unreadable
+file): report it as a check that did not run, never as a pass. Each `NOT RUN`
+row is named in the Phase 8 report with its reason. Without one, say so in one line and compose them from the repository's
 manifests, in this shape:
 
 ```
@@ -1341,7 +1354,7 @@ deliverable, not just stale prose. This applies on every run.
   Blast radius comes from the front's `_map.md`, `none - no shared surface
   touched` where the map shows nothing; an unmapped front deletes the section.
   The closing keyword the tracker links on goes in References (`Closes #<n>`
-  for GitHub Issues, the ticket key for Jira, the WL id for trackerless). A
+  for GitHub Issues, the ticket key for Jira, the `T-NNN` id for trackerless). A
   repository that ships its own PR template keeps it: the flow fills that one.
 - Title: identical Conventional-Commits shape to the primary commit
   (`<type>(<key>): <lowercase description>`).
@@ -1359,7 +1372,8 @@ evidence that satisfies it (the literal output, the query, the request and
 response - Phase 6 produced most of it), or marked `N/A` with the reason it
 does not apply. A line left blank is an open ticket, not a finished one, and
 `Real path, end to end` in particular stays unticked while any `[STUB]`
-remains. Then run `bash <workspace>/tools/dod-check.sh <ticket path>` before the
+remains. Then run `bash <workspace>/tools/dod-check.sh <ticket path>` (`<workspace>`
+is this repository's root, where `tools/` lives) before the
 PR is drafted: each line must be ticked `- [x]` and carry ` - ticked: <evidence>`
 or ` - N/A: <reason>` after its bold title. Exit 0 means every item is settled;
 on exit 1 do not open the PR, fix the lines it names; exit 2 means the ticket

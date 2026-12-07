@@ -34,11 +34,9 @@ flowchart LR
 /design-adopt --front <f> [--project <p>] [--change "<token or component change>"]
 ```
 
-**Scope guard.** `--front` is required, and the skill reads and writes only
-that front's repo, in a worktree off its recorded base branch when another
-checkout is in use (inside the front's folder, never at the top of `fronts/`:
-`framework/task-board.md`, front placement). When a delivery flow calls it, it
-inherits that flow's front and never widens it.
+**Scope guard.** `--front` is required and the skill touches only that front's
+repo, never widening a calling flow's front (`framework/task-board.md`, front
+placement).
 
 ## Adopt mode
 

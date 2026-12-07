@@ -7,6 +7,7 @@ flowchart LR
     W -.->|too big for one ticket| E["/epic-flow<br/>plan · lock · run children"]
     E -.->|one child at a time| W
     PF["/product-flow<br/>idea to launch"] -.->|each epic| E
+    PN["/plan<br/>a plan before a ticket"] -.->|then the ticket| W
     DS["/design-new · /design-review<br/>called for UI-shaped work"] -.-> W
     CN["/console<br/>Controllers per front"] -.->|runs flows in parallel| W
     W --> SU["/standup<br/>paste-ready report"]

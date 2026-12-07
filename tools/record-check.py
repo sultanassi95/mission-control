@@ -11,7 +11,7 @@ import sys
 
 CAP = 150
 FIELDS = ("task", "agent", "model_used", "effort_used", "inputs", "date", "status")
-STATUS = re.compile(r"(complete( - \S.*)?|partial - \S.*|brief refuted - \S.*)")
+STATUS = re.compile(r"(complete( - \S.*)?|partial - \S.*|brief refuted - \S.*|failed - \S.*)")
 SWEEP_LINES = ("conventions", "security and logging", "reuse", "purity", "coverage")
 VERDICT = re.compile(r"(PASS|PARTIAL|GAP|N/A)\b\s*(?:-\s*(.*))?")
 # a file:line (the path holds a letter, so a time of day is not one), a backtick
@@ -40,6 +40,31 @@ class Record:
         self.fenced = set()  # 1-based lines of code fences and what they hold
 
 
+# tools/dod-check.py is the sibling copy of read_lines and live_lines below.
+def read_lines(path):
+    """The file's lines: a BOM read, split on \\n only, a trailing CR dropped, no phantom last line."""
+    with open(path, encoding="utf-8-sig", newline="") as fh:  # newline="": no CR or lone CR turned into a line break
+        lines = [line.rstrip("\r") for line in fh.read().split("\n")]
+    if lines and lines[-1] == "":
+        lines.pop()
+    return lines
+
+
+def live_lines(lines):
+    """(1-based line number, text) of every line outside a code fence."""
+    fence, live = None, []  # fence: the marker that opened the block we are in
+    for n, text in enumerate(lines, 1):
+        stripped = text.lstrip()
+        marker = stripped[:3] if stripped.startswith(("```", "~~~")) else None
+        if fence:
+            fence = None if marker == fence else fence
+        elif marker:
+            fence = marker
+        else:
+            live.append((n, text))
+    return live
+
+
 def parse(lines):
     """Parse a record; return (Record, error line or None)."""
     if not lines or lines[0].strip() != "---":
@@ -55,19 +80,15 @@ def parse(lines):
             if not value and i + 1 < end and re.match(r"\s+\S|- ", lines[i + 1]):
                 value = lines[i + 1].strip()  # a block value counts as present
             rec.fm[m.group(1)] = (i + 1, value)
-    fenced = False
-    for i in range(end + 1, len(lines)):
-        if lines[i].lstrip().startswith("```"):
-            fenced = not fenced
-            rec.fenced.add(i + 1)
-        elif fenced:
-            rec.fenced.add(i + 1)
-        else:
-            m = re.match(r"(##|###) (.+?)\s*$", lines[i])
-            if m and m.group(1) == "##":
-                rec.h2.setdefault(m.group(2), i + 1)
-            elif m:
-                rec.h3.append((i + 1, m.group(2)))
+    body = live_lines(lines[end + 1:])
+    live = {n + end + 1 for n, _ in body}
+    rec.fenced = {n for n in range(end + 2, len(lines) + 1) if n not in live}
+    for n, text in body:
+        m = re.match(r"(##|###) (.+?)\s*$", text)
+        if m and m.group(1) == "##":
+            rec.h2.setdefault(m.group(2), n + end + 1)
+        elif m:
+            rec.h3.append((n + end + 1, m.group(2)))
     return rec, None
 
 
@@ -92,7 +113,7 @@ def rule_fields(rec):
 def rule_status(rec):
     line, value = rec.fm.get("status", (0, ""))
     if value and not STATUS.fullmatch(value):
-        return [(line, "status not one of complete, partial - ..., brief refuted - ...")]
+        return [(line, "status not one of complete, partial - ..., brief refuted - ..., failed - ...")]
     return []
 
 
@@ -211,10 +232,7 @@ def main(argv):
     args = parser.parse_args(argv)
     assigned = parse_stances(parser, args.stances or "all")
     try:
-        with open(args.record, encoding="utf-8-sig") as fh:
-            lines = [line.rstrip("\r") for line in fh.read().split("\n")]
-        if lines and lines[-1] == "":
-            lines.pop()  # the final newline ends a line, it does not start one (wc -l)
+        lines = read_lines(args.record)
     except FileNotFoundError:
         print("%s: file not found" % args.record)
         return 2

@@ -1,27 +1,10 @@
 #!/usr/bin/env bash
 # branch.sh - create the working branch off base with --no-track and print the
-# upstream proof, or stop with the inventory. It runs the steps of
-# mission-flow Phase 3 in order, so the upstream read is no longer left to
-# memory (hard rule 8: a branch that tracks a deploy base turns a push into a
-# release).
+# upstream proof, or stop with the inventory (mission-flow Phase 3, hard rule 8).
 # Usage: tools/branch.sh <type>/<key>-<slug> --repo <path> [--base <branch>]
 #        tools/branch.sh [<name>] --repo <path> --prove [--base <branch>]
-#   <type> is one of fix, feat, chore, refactor, docs, test, epic; <key> is a
-#   lowercased ticket key (tick-214) or issue number (214). --repo is required:
-#   a default of the current directory would be the portfolio repository when
-#   the call runs from the workspace root. --base defaults to main. --prove
-#   skips the create and checks the current branch's upstream against the base;
-#   a name given with it must be the checked-out branch.
-# Exit: 0 branch ok, or the proof passed
-#   1 git refused the switch (BRANCH FAILED, the branch exists or origin/<base>
-#     is missing); nothing changed
-#   2 usage, not a git repository, no remote named origin, a detached HEAD in
-#     --prove, a name that is not the checked-out branch in --prove, a failed
-#     fetch, or an upstream that could not be read
-#   3 dirty tree, the paths printed, nothing changed
-#   4 the branch's upstream is the base (by its merge config or by the resolved
-#     upstream, two independent gates)
-# It never re-points an upstream and never stashes: it reports, the flow corrects.
+# Exit: 0 ok, 1 git refused, 2 usage or cannot run, 3 dirty tree, 4 upstream is the base.
+# Names, modes, output lines and the exit table: tools/README.md#branch.
 set -uo pipefail
 # An inherited repository variable wins over git -C and would aim every call
 # below at another repository.

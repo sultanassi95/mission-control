@@ -6,7 +6,31 @@ changes should never reach you silently.
 
 ## Unreleased (pre-publish)
 
-- 2026-12-07 (latest): epic-flow's stage documents map onto the plan's sections
+- 2026-12-07 (latest): the schema, the templates and the three fence parsers
+  agree with the checks MC-193 added (MC-193, close of the epic). The record
+  schema gains The principles record (Findings, Verdict, Notes for
+  orchestrator, taken by the principles pass, a specialty lens and a security
+  lens), `failed - <reason>` in the status enum (record-check accepts it; Phase
+  4 already stopped on it), and no longer lists `## Sweep` in the common fence.
+  `tools/record-check.py` reads files and fences the way `dod-check.py` does: a
+  `~~~` fence is a fence, a fence closes only on the marker that opened it, and a
+  lone CR is not a line break, and `gauntlet.sh` closes a fence by the same
+  rule, so the three parsers read a record, a ticket and a REVIEW.md alike. Its
+  suite checks the constants against the
+  principles fence and the review template's stance headings, each proven red by
+  deleting one entry on a scratch copy. The task template gives the marker
+  shape `dod-check.sh` accepts, the plan template says a ticket beside a plan
+  also drops Out of scope, and the review template says how the gauntlet reads
+  the Commands cells. mission-flow names the record-check cap as mechanical,
+  maps the exits of `gauntlet.sh` (Phase 6) and `branch.sh` (Phase 3) to flow
+  actions, falls back to `main`, names `T-NNN` for trackerless, gives band 2 two
+  correctness reviewers, and defines `<workspace>` where a later phase first
+  uses it. `branch.sh`'s header shrinks to usage and a pointer to
+  `tools/README.md#branch`; new-front and standards-adopt name that script;
+  design-adopt and standards-adopt point at one front-placement home; the
+  skills README's diagram gains `/plan`. `REVIEW.md` is re-cited against the
+  README's current lines and lists `record-check` and `dod-check`.
+- 2026-12-07: epic-flow's stage documents map onto the plan's sections
   (MC-213). An epic folder read in one vocabulary (face, current state,
   architecture, sequence) and a ticket's `plan.md` in another (Face, Evidence,
   Approaches, Plan, Test plan, Pre-mortem), for the same questions. Each of E0

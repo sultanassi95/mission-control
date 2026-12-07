@@ -48,11 +48,15 @@ t "over the cap" 1 "$F:151: over 150 lines" -- bash "$RC" "$F"
 mk missing-field implementer '/^inputs:/d'
 t "missing field" 1 "$F:1: frontmatter missing inputs" -- bash "$RC" "$F"
 mk bad-status implementer 's/^status: .*/status: done/'
-t "bad status" 1 "$F:$(ln "$F" 'status:'): status not one of complete, partial - ..., brief refuted - ..." -- bash "$RC" "$F"
+t "bad status" 1 "$F:$(ln "$F" 'status:'): status not one of complete, partial - ..., brief refuted - ..., failed - ..." -- bash "$RC" "$F"
 mk status-note implementer 's/^status: .*/status: complete - polish applied/'
 t "status complete with a note is within the enum" 0 "RECORD-CHECK CLEAN: $F (implementer)" -- bash "$RC" "$F"
 mk status-bare-partial implementer 's/^status: .*/status: partial/'
-t "partial without a reason" 1 "$F:$(ln "$F" 'status:'): status not one of complete, partial - ..., brief refuted - ..." -- bash "$RC" "$F"
+t "partial without a reason" 1 "$F:$(ln "$F" 'status:'): status not one of complete, partial - ..., brief refuted - ..., failed - ..." -- bash "$RC" "$F"
+mk status-failed implementer 's/^status: .*/status: failed - the dispatch returned no record/'
+t "status failed with a reason is within the enum" 0 "RECORD-CHECK CLEAN: $F (implementer)" -- bash "$RC" "$F"
+mk status-bare-failed implementer 's/^status: .*/status: failed/'
+t "failed without a reason" 1 "$F:$(ln "$F" 'status:'): status not one of complete, partial - ..., brief refuted - ..., failed - ..." -- bash "$RC" "$F"
 mk bad-date implementer 's/^date: .*/date: 7 Dec/'
 t "bad date" 1 "$F:$(ln "$F" 'date:'): date not YYYY-MM-DD" -- bash "$RC" "$F"
 mk no-frontmatter reviewer '1d'
@@ -120,6 +124,10 @@ t "kind is inferred from any stance, not the attacker alone" 0 "RECORD-CHECK CLE
 mka sweep-in-fence reviewer '$0 == "## Notes for orchestrator" { print "```"; print "## Sweep"; print "```" } { print }'
 t "a heading inside a code fence is not a section" 0 "RECORD-CHECK CLEAN: $F (reviewer)" -- bash "$RC" "$F"
 
+mka sweep-in-tilde reviewer '$0 == "## Notes for orchestrator" { print "~~~"; print "## Sweep"; print "~~~" } { print }'
+t "a heading inside a tilde fence is not a section" 0 "RECORD-CHECK CLEAN: $F (reviewer)" -- bash "$RC" "$F"
+mka sweep-in-lone-cr reviewer '$0 == "## Notes for orchestrator" { printf "a note\r## Sweep\n" } { print }'
+t "a lone CR is not a line break: a heading after it is part of the same line" 0 "RECORD-CHECK CLEAN: $F (reviewer)" -- bash "$RC" "$F"
 mka sweep-fenced implementer '$0 == "## Sweep" { print; print "```"; next } index($0, "NOT VERIFIED:") == 1 { print "```" } { print }'
 t "five PASS lines inside a fence under a real ## Sweep are not the sweep" 1 "$F:$(ln "$F" '## Sweep'): sweep missing conventions" -- bash "$RC" "$F"
 
@@ -133,7 +141,8 @@ t "a quoted status value" 0 "RECORD-CHECK CLEAN: $F (implementer)" -- bash "$RC"
 F="$W/vtab.md"; { cat "$FX/principles.md"; for i in $(seq 1 129); do printf '\013pad\n'; done; } > "$F"
 t "150 lines by wc -l is within the cap even when lines hold a vertical tab" 0 "RECORD-CHECK CLEAN: $F (principles)" -- bash "$RC" "$F"
 
-# --- the checker's constants cover the schema's fences (one way: a schema entry the script lacks is red)
+# --- the checker's constants cover the schema's fences and the review template's stance headings
+# (one way: an entry in either document that the script lacks is red)
 SCHEMA="$ROOT/framework/kit/_record-schema.md"
 SYNC='import importlib.util, re, sys
 sys.dont_write_bytecode = True
@@ -157,12 +166,28 @@ for line in open(sys.argv[2], encoding="utf-8").read().split("\n"):
         miss.append(("reviewer section", m.group(2)))
     if section == "The reviewer record" and m and m.group(1) == "###" and m.group(2) not in rc.STANCE_NAMES:
         miss.append(("stance", m.group(2)))
+    if section == "The principles record" and m and m.group(1) == "##" and m.group(2) not in rc.SECTIONS["principles"]:
+        miss.append(("principles section", m.group(2)))
     n = re.match(r"- ([a-z ]+): <PASS", line)
     if section == "The sweep" and n and n.group(1) not in rc.SWEEP_LINES:
         miss.append(("sweep line", n.group(1)))
+section = ""
+for line in open(sys.argv[3], encoding="utf-8").read().split("\n"):
+    section = line[3:] if line.startswith("## ") else section
+    m = re.match(r"### (.+)$", line)
+    if section == "Review questions" and m and m.group(1) not in rc.STANCE_NAMES:
+        miss.append(("review template stance", m.group(1)))
 print("SCHEMA-SYNC CLEAN" if not miss else "SCHEMA-SYNC MISSING: " + ", ".join("%s %s" % x for x in miss))
 sys.exit(1 if miss else 0)'
-t "the constants cover the schema's fences" 0 "SCHEMA-SYNC CLEAN" -- python3 -I -c "$SYNC" "$HERE/../record-check.py" "$SCHEMA"
+REVIEW_TPL="$ROOT/framework/kit/templates/_review.template.md"
+t "the constants cover the schema's fences and the review template's stances" 0 "SCHEMA-SYNC CLEAN" -- python3 -I -c "$SYNC" "$HERE/../record-check.py" "$SCHEMA" "$REVIEW_TPL"
+# each break below deletes ONE entry on a scratch copy of the script and names it in the output
+cp "$HERE/../record-check.py" "$W/rc-no-verdict.py"; sed -i '' 's/"principles": ("Findings", "Verdict", "Notes for orchestrator")/"principles": ("Findings", "Notes for orchestrator")/' "$W/rc-no-verdict.py"
+cmp -s "$HERE/../record-check.py" "$W/rc-no-verdict.py" && bad "sync-principles" "the break changed nothing"
+t "SYNC sees a principles section the script lacks" 1 "SCHEMA-SYNC MISSING: principles section Verdict" -- python3 -I -c "$SYNC" "$W/rc-no-verdict.py" "$SCHEMA" "$REVIEW_TPL"
+cp "$HERE/../record-check.py" "$W/rc-no-skeptic.py"; sed -i '' 's/("skeptic", "The skeptic")/("skeptic", "The doubter")/' "$W/rc-no-skeptic.py"
+cmp -s "$HERE/../record-check.py" "$W/rc-no-skeptic.py" && bad "sync-stance" "the break changed nothing"
+t "SYNC sees a review template stance the script lacks" 1 "SCHEMA-SYNC MISSING: stance The skeptic, review template stance The skeptic" -- python3 -I -c "$SYNC" "$W/rc-no-skeptic.py" "$SCHEMA" "$REVIEW_TPL"
 
 # --- NEGATIVE CONTROL: two breaks give two lines and the count, so a pass here is not silence
 F="$W/two-breaks.md"; sed -e 's/^date: .*/date: 7 Dec/' -e '/^- reuse:/d' "$FX/implementer.md" > "$F"

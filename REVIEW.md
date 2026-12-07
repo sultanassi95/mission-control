@@ -23,26 +23,27 @@ file:line; an absent tool names the manifest checked.
 | Ignore rules | `bash tools/check-ignores.sh` | tools/check-ignores.py:4 |
 | Publish sweep | `LEAK_SWEEP_PRIVATE_LIST=<the operator's private list> bash tools/leak-sweep.sh promote`; without a list it exits 2 | tools/leak-sweep.sh:5, tools/leak-sweep.sh:17-18 |
 | Publish sweep, CI form | `LEAK_SWEEP_PRIVATE_LIST=/dev/null bash tools/leak-sweep.sh promote` | .github/workflows/leak-sweep.yml:28 |
-| Token ratchet | `bash tools/token-lint.sh tools/app` | tools/README.md:372 |
+| Token ratchet | `bash tools/token-lint.sh tools/app` | tools/README.md:606-607 |
 | Tests, shell | `bash tools/tests/<name>.tests.sh`, one file per tool | tools/tests/leak-guard.tests.sh:4 |
 | Tests, docs viewer | `MC_MMDC=<path to mmdc> bash tools/tests/docs-viewer-degraded.tests.sh`; exits 2 without it | tools/tests/docs-viewer-degraded.tests.sh:13 |
 | Tests, skills | `bun test tools/tests/skill-coverage.test.ts`, from the repository root | tools/tests/skill-coverage.test.ts:1 |
 | Tests, app | `node --test tools/tests/app-*.tests.mjs`; one file: node --test tools/tests/app-badge.tests.mjs | tools/tests/app-badge.tests.mjs:3 |
-| Tests, mod mission-fleet | `DISABLE_TELEMETRY=1 claude plugin test tools/mods/mission-fleet` | tools/README.md:454 |
-| Tests, mod spend-recorder | `DISABLE_TELEMETRY=1 claude plugin test tools/mods/spend-recorder` | tools/README.md:498 |
+| Tests, mod mission-fleet | `DISABLE_TELEMETRY=1 claude plugin test tools/mods/mission-fleet` | tools/README.md:543-548 |
+| Tests, mod spend-recorder | `DISABLE_TELEMETRY=1 claude plugin test tools/mods/spend-recorder` | tools/README.md:587-591 |
 
 ## Idioms
 
 - **Naming:** a tool is `tools/<tool>.sh`. The python-backed tools
-  (`check-refs`, `check-ignores`, `check-fronts`, `token-lint`,
-  `epic-coverage`) are a thin entry that execs `tools/<tool>.py`; the others
+  (`check-refs`, `check-ignores`, `check-fronts`, `record-check`, `dod-check`,
+  `token-lint`, `epic-coverage`) are a thin entry that execs `tools/<tool>.py`; the others
   (`leak-sweep`, `leak-guard`, `check-mod-types`, `status-after-pipe-guard`,
   `front-context`) are full bash. A `.ps1` twin exists for some. A tool's suite
   is `tools/tests/<tool>.tests.sh`; app suites are `app-<name>.tests.mjs`; a
   mod's tests sit beside the code as `hooks/<name>.test.ts`; a skill is
   `.claude/skills/<name>/SKILL.md` - tools/check-refs.sh:4,
   tools/check-ignores.sh:4, tools/check-fronts.sh:4, tools/token-lint.sh:5,
-  tools/epic-coverage.sh:5, tools/leak-sweep.sh:19, tools/leak-guard.sh:6,
+  tools/epic-coverage.sh:5, tools/record-check.sh:5, tools/dod-check.sh:6,
+  tools/leak-sweep.sh:19, tools/leak-guard.sh:6,
   tools/check-mod-types.sh:18, tools/status-after-pipe-guard.sh:14,
   tools/front-context.sh:6, tools/tests/token-lint.tests.sh:5,
   tools/tests/app-badge.tests.mjs:3,
@@ -50,11 +51,12 @@ file:line; an absent tool names the manifest checked.
   .claude/skills/standards-adopt/SKILL.md:2.
 - **Shell safety:** `set -uo pipefail` in the hooks, `check-mod-types` and most
   suites (the leak-guard suite is the exception, at `set -u`); `set -eu` or `set -euo pipefail` in `leak-sweep`, `token-lint` and
-  `epic-coverage`. The python entry wrappers of the three check tools run
+  `epic-coverage`. The python entry wrappers of the five check tools (`check-refs`,
+  `check-ignores`, `check-fronts`, `record-check`, `dod-check`) run
   `python3 -I`; `token-lint` and `epic-coverage` run plain `python3` -
   tools/leak-guard.sh:6, tools/check-mod-types.sh:18,
   tools/tests/leak-guard.tests.sh:5, tools/leak-sweep.sh:19, tools/token-lint.sh:4, tools/check-refs.sh:4, tools/token-lint.sh:5,
-  tools/epic-coverage.sh:5.
+  tools/epic-coverage.sh:5, tools/record-check.sh:5, tools/dod-check.sh:6.
 - **Error handling:** exit 0 clean, 1 findings, 2 cannot run; a check that
   cannot run is reported and never counted as a pass -
   tools/check-mod-types.sh:14-17, tools/check-refs.py:29-30,
@@ -134,7 +136,7 @@ file:line; an absent tool names the manifest checked.
   text too. The token-lint suite pairs each pass case with a negative control
   so it can fail both ways; does a new suite do the same?
   tools/tests/leak-sweep.tests.sh:3-4, tools/tests/token-lint.tests.sh:2-3,
-  framework/kit/templates/_task.template.md:74-79.
+  framework/kit/templates/_task.template.md:76-83.
 - Was an exit status read after a pipe? It then measures the pager; the guard
   blocks that form and the suite holds a blocked and a passed form of it.
   tools/status-after-pipe-guard.sh:2-5,
@@ -182,9 +184,11 @@ file:line; an absent tool names the manifest checked.
 - tools/token-lint.sh:5 - plain `exec python3`
 - tools/epic-coverage.sh:5 - plain `exec python3`
 - tools/status-after-pipe-guard.sh:2-5 - the status-after-pipe incident
-- tools/README.md:308-313 - the mission-fleet mod test command and the telemetry and `--debug` note
-- tools/README.md:352-356 - the spend-recorder mod test command and the same note
-- tools/README.md:372 - the token ratchet command
+- tools/README.md:543-548 - the mission-fleet mod test command and the telemetry and `--debug` note
+- tools/README.md:587-591 - the spend-recorder mod test command and the same note
+- tools/README.md:606-607 - the token ratchet command
+- tools/record-check.sh:5 - `exec python3 -I` wrapper
+- tools/dod-check.sh:6 - `exec python3 -I` wrapper
 - tools/tests/leak-guard.tests.sh:4 - how to run a shell suite
 - tools/tests/leak-guard.tests.sh:31 - a process-vocabulary case that must block
 - tools/tests/leak-sweep.tests.sh:3-4 - read the output, not only the exit status
@@ -215,7 +219,7 @@ file:line; an absent tool names the manifest checked.
 - framework/engineering-standard.md:125-126 - the `DEGRADED:` line shape
 - .claude/skills/docs-viewer/SKILL.md:72 - the line printed without `mmdc`
 - framework/learning-seed/11-delivery-hygiene.md:21 - the comment rule
-- framework/kit/templates/_task.template.md:74-79 - the vacuous-assertion patterns
+- framework/kit/templates/_task.template.md:76-83 - the vacuous-assertion patterns
 
 ### Gaps
 

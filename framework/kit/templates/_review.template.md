@@ -20,6 +20,13 @@ Commands are the check form only, per mission-flow Phase 4: a command that
 reports and exits non-zero, never one that fixes or writes (`eslint .`, not
 `eslint --fix .`).
 
+tools/gauntlet.sh runs the Commands table (rules: tools/README.md#gauntlet). A
+cell runs only when it opens with a backtick span, and only that first span
+runs, so one command per row; a row that opens with prose (a version pin, the
+Toolchain line) is listed, not run, and a backticked `nvm use` there would run
+and fail. A `<x>` or `[MOD]` in a span is a placeholder, filled from
+`GAUNTLET_<NAME>` or the row is not run.
+
 derived: the date the file was first written from the code.
 sources_checked: the date every cited file:line was last confirmed to say what
 the entry says.
@@ -35,7 +42,7 @@ repository's owners confirmed it.
 | Typecheck | <command, or "absent - <what the repository uses instead>"> | <manifest file:line> |
 | Lint | <command, or "absent"> | <manifest file:line> |
 | Format | <check-mode command, or "absent"> | <manifest file:line> |
-| Tests | <command, with the narrowest form for one file or one test> | <file:line> |
+| Tests | <command; the narrowest form for one file or one test goes after it as prose, not a second span> | <file:line> |
 
 ## Idioms
 

@@ -21,11 +21,11 @@ plan.md's Evidence ("What exists"), so the plan is found from the ticket and not
 only from the folder.
 
 The plan owns the acceptance criteria and the terminal assertion. A ticket.md
-with a plan beside it replaces its Context, Acceptance criteria and Terminal
-assertion with the one line `> Plan: ./plan.md` and keeps the Definition of Done
-checklist, the way an external tracker's pointer already does. An epic child's
-criteria live in its fragment brief: its plan's Face points at the brief
-instead of restating them.
+with a plan beside it replaces its Context, Acceptance criteria, Terminal
+assertion and Out of scope with the one line `> Plan: ./plan.md` and keeps the
+Definition of Done checklist, the way an external tracker's pointer already
+does. An epic child's criteria live in its fragment brief: its plan's Face
+points at the brief instead of restating them.
 
 risk: any of auth, external-input, data-path, deploy-path; empty is allowed.
 altitude and why: the test plan's altitude, stated once, here.
