@@ -58,7 +58,11 @@ inherits that flow's front and never widens it.
    outside the token files, with `tools/token-lint.sh` or, where the repo has
    its own test idiom, a test in that idiom. Cross-check the count with the
    second counter before recording it. Show the ratchet red with one value
-   added and green after removing it.
+   added and green after removing it. Wire the other three gates the same
+   day: copy `framework/kit/verify/web/` into the front's browser test path,
+   fill its `verify.config.json` from the DESIGN.md (views, sizes, themes,
+   the token file and every contrast pair), and record the first baselines
+   outside the repository.
 5. **Gaps.** Each undesigned state, missing scale, inaccessible pair or
    hand-rolled control becomes a one-line ticket candidate with its source
    (the standard's principle or the WCAG criterion), handed to `/triage`.

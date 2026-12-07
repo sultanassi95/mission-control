@@ -6,7 +6,42 @@ changes should never reach you silently.
 
 ## Unreleased (pre-publish)
 
-- 2026-12-07 (latest): `/standards-adopt` derives a repository's REVIEW.md
+- 2026-12-07 (latest): the browser harness a UI front installs (MC-201). The
+  design standard promised axe, visual baselines and a contrast test, and gave
+  a front nothing to install. `framework/kit/verify/web/` now holds a
+  Playwright config and three specs, all reading one `verify.config.json`
+  (views, sizes, themes, the token file, the contrast pairs): `axe.spec.mjs`
+  fails on a violation not recorded for that view, `snapshot.spec.mjs`
+  screenshots each view at each size and theme against baselines kept outside
+  the repository, with the update rule in its header, and `contrast.spec.mjs`
+  computes each pair from the token file's own values per theme against 4.5:1
+  for text and 3:1 for large text and UI, unrounded, with the pair, theme and
+  ratio in a red's title. `run.sh` runs contrast first, which needs no
+  browser, then axe and the snapshots; with no launchable browser it prints
+  `DEGRADED: playwright unavailable - axe and snapshots skipped` and exits 0
+  unless a gate that ran failed. `tools/app` is the first install, with
+  `@playwright/test` and `@axe-core/playwright` pinned as dev dependencies and
+  its DESIGN.md pairs as the config; `tools/tests/verify-web.tests.sh` proves
+  it, including a planted pair that goes red by name, the 4.5:1 and 3:1
+  boundaries, the absent-browser line, one real-browser run, and a negative
+  control for axe and for the snapshot comparison. `/design-adopt` step 4
+  wires the folder in, and the design standard's gates section points at it.
+- 2026-12-07: a portable reviewer workflow in the kit, summoned by mention and
+  capped by size (MC-199). Nothing in the kit ran a reviewer on an owned
+  repository. `framework/kit/ci/claude-review.yml` is a pull request reviewer
+  a comment that mentions `@claude` from an owner, member or collaborator
+  summons; it reads the repository's `REVIEW.md` as its criteria, and the
+  model writes only through the inline comment tool. `claude-review-cap.sh`
+  decides before any model call whether the pull request is small enough
+  (`MAX_FILES`, `MAX_DIFF_LINES`), and over the cap posts one skip comment at
+  zero model spend. Without the `ANTHROPIC_API_KEY` secret the workflow is
+  inert: it prints one `DEGRADED:` line and goes green, and a fork pull
+  request is skipped with its own `DEGRADED:` line. It is installed on
+  this repository under `.github/`, `/new-front` installs it on a front the
+  owner holds, and `tools/tests/claude-review-cap.tests.sh` and
+  `tools/tests/kit-ci.tests.sh` hold the cap and the installed copies to the
+  kit's. A live summon with a real key is not yet run.
+- 2026-12-07: `/standards-adopt` derives a repository's REVIEW.md
   from its code (MC-198). A repository's own standard was unwritten, so a
   review had nothing of that repository's to hold a change against. The new
   skill, a sibling of `/design-adopt` for code, reads the spoke, the agent
@@ -63,6 +98,13 @@ changes should never reach you silently.
   `ticket.md` at it; later phases read the criteria, the risk class, the
   terminal assertion and the lesson candidates from it, and `/debrief` and
   `/learn-from-session` read its lesson candidates.
+- 2026-12-07: a PR template in the kit (MC-200). A pull request opened by
+  hand had no body shape, so what changed, why, how it was proven and what it
+  leaves depended on who wrote it. `framework/kit/ci/PULL_REQUEST_TEMPLATE.md`
+  is the house body, mirroring what `/mission-flow` Phase 7 writes, and is
+  installed on this repository as `.github/PULL_REQUEST_TEMPLATE.md` so a PR
+  opened from the page pre-fills it; `/new-front` copies it to a front the
+  owner holds, and `tools/tests/kit-ci.tests.sh` keeps the copy identical.
 - 2026-12-07: one plan shape for every size of work (MC-194). There was no
   plan template: a ticket held its own criteria and terminal assertion. The
   kit now ships

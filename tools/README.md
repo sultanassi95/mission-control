@@ -301,6 +301,43 @@ that day, and each conversion lowers the number for good. A front whose own
 tests already hold a value class keeps that idiom. Tests:
 `tools/tests/token-lint.tests.sh`, 14 cases with negative controls both ways.
 
+## verify-web
+
+The browser harness from `framework/design-standard.md`, "The gates":
+`framework/kit/verify/web/` holds a Playwright config and three specs (axe,
+snapshots, contrast) that read one `verify.config.json`, and `run.sh`, which
+runs contrast first and then axe and the snapshots. It is installed on the app
+at `app/verify/web/` (the app itself stays standard library only; its
+`app/package.json` is private and holds the two pinned dev dependencies,
+`@playwright/test` and `@axe-core/playwright`, and `npm run verify:web` calls
+the runner). Install with `npm install` in `tools/app`; the suite ran green
+under node 20.11.1 and under Homebrew's node 26.7.0.
+
+- `app/verify/web/verify.config.json` is the app's DESIGN.md table as pairs: 27
+  of them over the roles, the state tints, `--bg` on `--done` and the eight
+  call-sign slots, in both themes. `--line` is decorative and is not a pair.
+  The contrast spec reproduces the table's own figures (`ink` on `bg`,
+  14.82:1 light and 15.10:1 dark).
+- The harness opens the app's unauthenticated page (`/`, the "Not connected"
+  state): it does not sign in, so the views behind the token are not covered.
+- With no launchable browser `run.sh` prints `DEGRADED: playwright unavailable
+  - axe and snapshots skipped` and exits 0 when contrast passed; with no
+  `@playwright/test` installed it is `NOT RUN` (exit 2). Baselines and
+  Playwright's output go outside the repository (`VERIFY_WEB_SNAPSHOTS`,
+  `VERIFY_WEB_OUT`).
+
+Tests: `bash tools/tests/verify-web.tests.sh`. It starts the app on a scratch
+port with its state in a scratch folder, and runs contrast green, red with one
+pair planted at its background's value (the red names the pair), green again
+after the restore, the 4.5:1 and 3:1 boundaries (4.5003 passes and 4.4900
+fails), the absent-browser path, and one real-browser run (axe and two
+baselines at 390 light and dark, then a compare run). Axe and the snapshot
+comparison each get a negative control on a scratch page. It prints
+`verify-web tests: N passed, M failed`, and `CANNOT VERIFY` (exit 2) when
+`@playwright/test` or a chromium is missing, since an absent run alone proves
+nothing. The kit's files and the installed copies are held identical in the
+same suite.
+
 ## mods/mission-fleet
 
 The console fleet: a Claude Code mod, packaged as a plugin, that adds
