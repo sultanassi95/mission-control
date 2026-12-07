@@ -309,10 +309,11 @@ remainder). Six steps, in order:
    declared terminal assertion and paste the literal output. The epic-level
    acceptance criteria settle here the way a ticket's DoD settles at
    Phase 7 - each line evidenced or N/A with a reason.
-4. **The epic PR.** `<base> <- epic/<key>-<slug>`, body per the design: epic
-   summary, the commit-by-ticket index table (one commit = one reviewed
-   ticket - the review index), test plan (per-child Phase 6 + this close's
-   proofs), blast radius. Where the front declares a compliance profile, the
+4. **The epic PR.** `<base> <- epic/<key>-<slug>`, body in the kit's PR
+   template shape (`framework/kit/ci/PULL_REQUEST_TEMPLATE.md`, as Phase 7
+   drafts it) with the commit-by-ticket index table (one commit = one
+   reviewed ticket - the review index) as a block under Fix, the test plan
+   from each child's Phase 6 plus this close's proofs, and the blast radius. Where the front declares a compliance profile, the
    epic PR is the evidence surface and the per-child review records back it.
    Watch to checks-green per the standard semantics. Merging stays with the
    founder - and the founder's merge is the trigger for the CHILD BATCH

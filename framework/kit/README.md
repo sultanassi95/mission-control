@@ -5,6 +5,7 @@ flowchart LR
   D["doctrine/<br/>principles · discipline · deviations"] --> OS["the operating system<br/>(CONSTITUTION's governance floor)"]
   T["templates/<br/>18: front · spoke · board · map · machine · register · progress · ticket · plan · review · design · product"] --> SK["LIFTOFF · /new-front · /log-deviation · /debrief"]
   A["_adr.template.md · _record-schema.md"] --> SK2["/adr · sub-agent records · /spend"]
+  C["ci/<br/>PULL_REQUEST_TEMPLATE.md"] --> R["an owned repository<br/>(installed by /new-front)"]
 ```
 
 Not a product, not a bootstrap - this folder is the framework's own
@@ -41,6 +42,12 @@ the templates the skills instantiate.
 | `_design.template.md` | a UI front's first design-shaped ticket; `/mission-flow` Phase 1 | an app's `DESIGN.md` - identity, tokens, components, the six-state matrix, platform, quality bar (`framework/design-standard.md`) |
 | `_product-brief.template.md` | `/product-flow` Phase 0 | a product's one-page frame - problem, who has it, the job, the success metric, constraints, kill criteria, non-goals; read first on resume |
 | `_gate-pack.template.md` | `/product-flow` at each of its five gates | one decision on one page - the recommendation, the evidence with its labels, forks taken, kill criteria, spend, what the gate grants, founder actions needed now and to start now |
+
+## ci/ - what an owned repository installs
+
+| File | What it does, where it installs |
+|---|---|
+| `PULL_REQUEST_TEMPLATE.md` | the house PR body: what changed, why, how it was proven, what it leaves; `/new-front` copies it to `.github/PULL_REQUEST_TEMPLATE.md` so a PR opened by hand pre-fills it; `tools/tests/kit-ci.tests.sh` keeps this repository's copy identical |
 
 ## Root files
 

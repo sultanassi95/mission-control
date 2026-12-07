@@ -1185,14 +1185,15 @@ deliverable, not just stale prose. This applies on every run.
 - Confirm `gh auth status` is on the account that owns the target repo;
   switch with `gh auth switch --user <account>` if needed (record the
   account mapping in the repo's spoke).
-- Draft the PR body mirroring the ticket description shape:
-  **Summary / Root cause / Fix / Blast radius / Test plan / Out of
-  scope / References.** (Blast radius: the impacted dependents from
-  `_map.md`, or "none - no mapped surface touched"; omit the section for
-  unmapped fronts.)
-  Include the closing keyword your tracker links on
-  (`Closes #<n>` for GitHub Issues; the ticket key for Jira integration;
-  the WL id for trackerless).
+- Draft the PR body in the kit's PR template shape,
+  `framework/kit/ci/PULL_REQUEST_TEMPLATE.md` (installed on owned fronts by
+  `/new-front`, so a PR opened by hand pre-fills it). The body carries the
+  sections the template names, with Root cause read as Approach for new work.
+  Blast radius comes from the front's `_map.md`, `none - no shared surface
+  touched` where the map shows nothing; an unmapped front deletes the section.
+  The closing keyword the tracker links on goes in References (`Closes #<n>`
+  for GitHub Issues, the ticket key for Jira, the WL id for trackerless). A
+  repository that ships its own PR template keeps it: the flow fills that one.
 - Title: identical Conventional-Commits shape to the primary commit
   (`<type>(<key>): <lowercase description>`).
 
