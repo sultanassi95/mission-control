@@ -46,6 +46,8 @@ consumes - declared here, run before done>
 
 **What exists:** <paths of the code, docs and records this change touches or builds on>
 
+**Root cause (bug path):** <the mechanism, the file:line that proved it, the repro, expected and actual; new work: "none: new work">
+
 **Already delivered?** `git log origin/<base> --grep=<key|terms>` -> <the command's result>
 
 **Data path:** <one real identifier followed end to end, or "no data path: <why>">

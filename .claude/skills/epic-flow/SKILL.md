@@ -100,7 +100,7 @@ files** - kinds: schema | route | file | artifact | job), `size`, `squash`
 ### E0 - Face (inline; gate: founder locks the face)
 
 `00-face.md`: the outcome, explicit non-goals, and OUTCOME-LEVEL acceptance -
-evidence-typed exactly like Phase-2 criteria, stated against the terminal
+evidence-typed exactly like mission-flow Phase 1's Face criteria, against the terminal
 artifact a user consumes. The epic-level terminal assertion is declared here.
 One page; correcting a face costs a paragraph, which is why it is the first
 gate.
@@ -193,7 +193,7 @@ riskiest interface first thereafter.
 
 ### E6 - Tree lock (inline; GATE: the founder locks the tree)
 
-Every brief meets the Phase-2 floor before the founder is asked - the lock is
+Every brief meets the Phase 1 Face floor before the founder is asked - the lock is
 informed, not hopeful. File the children in the tracker (`--parent <EPIC-ID>`
 per child; child type derived from the epic), set the founder or the named
 owner as assignee on the epic and on every child at filing (an unassigned set

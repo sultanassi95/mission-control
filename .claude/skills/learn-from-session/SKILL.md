@@ -225,8 +225,8 @@ session.
 ## Candidates arrive from two places
 
 The session scan below is one source. The other is the day's ticket folders:
-`/mission-flow` Phase 8 appends its lesson candidates to each ticket's evidence
-log as it reports, because a chat window does not survive compaction and a file
-does. `/debrief` collects those before invoking this skill. Candidates from
+`/mission-flow` Phase 8 appends its lesson candidates to each ticket's plan,
+the Lesson candidates section of `plan.md`, as it reports, because a chat
+window does not survive compaction and a file does. `/debrief` collects those before invoking this skill. Candidates from
 either source get no special treatment - they enter the same eight-rule gate,
 and most die there.
