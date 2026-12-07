@@ -9,6 +9,8 @@
 !/README.md
 !/CHANGELOG.md
 !/LICENSE
+# this repository's own review standard, the first one /standards-adopt derives
+!/REVIEW.md
 # the README's banner, icons and app screenshots
 !/docs/
 !/.gitignore

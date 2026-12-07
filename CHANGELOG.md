@@ -6,7 +6,326 @@ changes should never reach you silently.
 
 ## Unreleased (pre-publish)
 
-- 2026-12-04 (latest): a Controller's question or to-do is one item, closed
+- 2026-12-07 (latest): the schema, the templates and the three fence parsers
+  agree with the checks MC-193 added (MC-193, close of the epic). The record
+  schema gains The principles record (Findings, Verdict, Notes for
+  orchestrator, taken by the principles pass, a specialty lens and a security
+  lens), `failed - <reason>` in the status enum (record-check accepts it; Phase
+  4 already stopped on it), and no longer lists `## Sweep` in the common fence.
+  `tools/record-check.py` reads files and fences the way `dod-check.py` does: a
+  `~~~` fence is a fence, a fence closes only on the marker that opened it, and a
+  lone CR is not a line break, and `gauntlet.sh` closes a fence by the same
+  rule, so the three parsers read a record, a ticket and a REVIEW.md alike. The
+  rule is CommonMark's: a fence closes only on a bare run of its own marker at
+  least as long as the opening run, so an info string does not close it, three
+  backticks do not close four, and at most three spaces may lead the marker (a
+  tab or a fourth space makes the line not a fence); a CRLF closing line closes
+  it in all three, and `gauntlet.sh` reads a table row only after at most three
+  spaces, so a row indented as code is listed as unparsed, never run and never
+  dropped from the summary, and an indented row closes the table, so every row
+  after it is listed and never run. `record-check` gains the `research` kind, the
+  schema's common fence (Findings, Sources, Notes for orchestrator), inferred
+  from `## Sources` when no sweep or stance heading is present, so an
+  investigator's record no longer fails as a principles record on `## Verdict`.
+  The record-check suite checks the constants against the
+  principles fence and the review template's stance headings, each proven red by
+  deleting one entry on a scratch copy. The task template gives the marker
+  shape `dod-check.sh` accepts, the plan template says a ticket beside a plan
+  also drops Out of scope, and the review template says how the gauntlet reads
+  the Commands cells. mission-flow names the record-check cap as mechanical,
+  maps the exits of `gauntlet.sh` (Phase 6) and `branch.sh` (Phase 3) to flow
+  actions, falls back to `main`, names `T-NNN` for trackerless, gives band 2 two
+  correctness reviewers, and defines `<workspace>` where a later phase first
+  uses it. `branch.sh`'s header shrinks to usage and a pointer to
+  `tools/README.md#branch`; new-front and standards-adopt name that script;
+  design-adopt and standards-adopt point at one front-placement home; the
+  skills README's diagram gains `/plan`. `REVIEW.md` is re-cited against the
+  README's current lines and lists `record-check` and `dod-check`.
+- 2026-12-07: epic-flow's stage documents map onto the plan's sections
+  (MC-213). An epic folder read in one vocabulary (face, current state,
+  architecture, sequence) and a ticket's `plan.md` in another (Face, Evidence,
+  Approaches, Plan, Test plan, Pre-mortem), for the same questions. Each of E0
+  to E5 now says in its heading which plan section it produces and in which file,
+  in the shape of mission-flow's `Phase 1 - Investigate (produces: plan.md)`: E0
+  the Face (`00-face.md`), E1 the Evidence (`10-current-state.md`), E2 the
+  Approaches and the decision (`20-architecture.md`), E3 the Plan
+  (`30-fragments/`, the brief's `state` playing the step's state in its own
+  vocabulary), E4 the Plan's mechanical check (`40-coverage.md`), E5 the Test
+  plan and the Pre-mortem (`50-sequence.md`: the risks the sequence answers, each
+  an incident, the fragment or lane it names and the change to the order; the
+  runaway factor stays under the spend estimate). Each document is titled
+  `# <EPIC-ID> E<n> - <stage> (the plan's <section>)`. The Decisions taken and
+  the Lesson candidates are E8 step 6's two lists of those names.
+  `framework/epic-flow-as-built.md` carries the mapping as one table and
+  `framework/task-board.md`'s folder listing names the section beside each
+  document. Naming only: no stage, file or template added or renamed, E4's gate
+  and the E6 lock unchanged, and an epic already under way keeps its folder as
+  it is; the mapping binds the next one.
+- 2026-12-07: `tools/dod-check.sh` fails a ticket whose Definition of
+  Done checklist is not settled (MC-212). Phase 7 said to resolve every line
+  before the PR and nothing refused a blank one; a bare `N/A.` with no reason
+  stood on six landed tickets of this epic. `bash <workspace>/tools/dod-check.sh
+  <ticket path>` reads the item titles from the ticket template at run time and
+  prints one `<file>:<line>: <title>: <reason>` line per item that is not ticked,
+  carries neither ` - ticked: <evidence>` nor ` - N/A: <reason>` after its bold
+  title, or is missing, then `DOD: <k> of 9 settled`; the exit is 0, 1, or 2 for
+  an unreadable file or a ticket without the section. mission-flow Phase 7 runs
+  it before the PR is drafted and does not open the PR on exit 1; epic-flow's
+  landing step runs it before the squash. The check proves the shape, the review
+  the truth. Every occurrence of a title is judged, so a stale unticked copy
+  under a settled one fails, and a missing item says what line to add.
+  `tools/README.md` under `dod-check` holds the rules; tests in
+  `tools/tests/dod-check.tests.sh` over two of the epic's own tickets, with a
+  negative control for the count and a case that reads the template back.
+- 2026-12-07: `tools/record-check.sh` fails a sub-agent record that
+  breaks the schema (MC-211). The sweep gate in Phase 4 and Phase 5 and the
+  stance sections of a reviewer's record were read by whoever merged the
+  record, so a record missing one passed whenever nobody noticed.
+  `bash <workspace>/tools/record-check.sh <record path> --kind implementer`
+  reads the record and prints one `<file>:<line>: <rule>` line per failure:
+  over 150 lines, a missing frontmatter field, a status outside `complete`,
+  `partial - <reason>` and `brief refuted - <claim>`, a date that is not
+  `YYYY-MM-DD`, an implementer record without its sections or the five sweep
+  lines, a verdict outside the four, a PASS with neither a `file:line` nor a
+  command's output, no closing `NOT VERIFIED:` line, a reviewer record missing a
+  stance heading, with the stances out of order, or whose `## Pre-mortem` does
+  not sit between the stances and `## Verdict`, or one that carries
+  `## Sources`. The last line is `RECORD-CHECK CLEAN` or `RECORD-CHECK FAILED:
+  <n> problem(s)`; the exit is 0, 1, or 2 for a record it cannot read. The
+  schema gains a section, The implementer record: `## Summary`, `## Commits`,
+  `## Evidence`, `## Sweep`, `## Decisions` and `## Open`, the sections the
+  implement brief already asked for; Findings, Sources and Notes for
+  orchestrator remain the research or explore shape. A reviewer record is
+  checked with every stance heading unless `--stances` names the ones its brief
+  assigned, and the flow passes `--kind` for each record it checks, since a
+  record that lost its stance headings would otherwise read as the principles
+  pass. Phase 4 now sends a PASS without evidence back once, like a record
+  without the sweep, instead of reading it as a GAP. The rules are the schema's;
+  `tools/README.md` under `record-check` holds the usage and what the schema
+  leaves open; mission-flow Phases 4 and 5 name the script; tests in
+  `tools/tests/record-check.tests.sh` over the epic's own records as fixtures,
+  with a negative control for the count and a case that checks the script's
+  constants against the schema's fences.
+- 2026-12-07: `tools/gauntlet.sh` runs REVIEW.md's commands in check
+  form and captures each exit status on its own line (MC-210). Phase 6 said the
+  commands run in their check form and each status is read off the command's own
+  line, but nothing ran the table as a set, so a skipped row left no trace.
+  `bash <workspace>/tools/gauntlet.sh <repo path>/REVIEW.md` reads the first
+  `## Commands` table (nothing inside a fenced block), runs the span that opens
+  each row's command cell with `bash -c` from the folder holding the file, names
+  each row on stderr as it starts and prints `<check>: rc=<n>` as it finishes,
+  with the log path and the last 20 lines of a failing row's output. A row it
+  does not run is listed with its reason, and a second span in a command cell
+  is reported as not run, so a row that names two commands never reads as fully
+  checked. The last line is `GAUNTLET: <n> ran, <p> passed, <f> failed, <s> not
+  run`; the exit is 0 only when a row ran and none failed, and 2 when no row
+  did, so a table that fails to parse never reads as a pass. The row classes,
+  the `GAUNTLET_<NAME>` placeholders and the output lines are in `tools/README.md`
+  under `gauntlet`. REVIEW.md's two multi-command rows are split into one
+  command per row. mission-flow Phase 6 names the script; tests in
+  `tools/tests/gauntlet.tests.sh`, with a negative control for the failed count.
+- 2026-12-07: the fleet guard treats `tools/branch.sh` as the git switch it
+  runs (MC-209). The guard read git and gh words and nothing else, so
+  `bash tools/branch.sh <name> --repo <path>` passed the check that refuses
+  `git fetch` and `git switch -c` to a back-room agent and pins a Controller's
+  git writes to its console's directory. A command that runs the script, by a
+  path in any case, as the head or after an interpreter or a wrapper such as
+  `env`, `caffeinate` or `timeout`, is now refused in the back room with the
+  never-runs-git reason. A Controller must give one literal absolute
+  `--repo <path>`, inside its directory or in a registered sibling worktree as
+  for `git -C`; a missing, dynamic, relative, repeated or `--repo=<path>` form
+  (the script rejects it) is refused with a line naming `--repo`, and so is a
+  script named inside a quoted `bash -c` string, whose own flags the guard
+  cannot read. `--prove` only reads, so it runs in both roles, but only as the
+  script's own flag: not as `--repo`'s value, and not outside the quoted string.
+  A line that names the script and also feeds a program to an interpreter on
+  stdin or in a heredoc, builds the name in a variable, or runs it through
+  `find -exec` or `xargs` is refused, as git's own line rules do. Naming the
+  script without running it (`cat`, `grep`, `git add`) is unaffected. Tests in
+  `guards.test.ts`, the suite and the mod type check green.
+- 2026-12-07: `/product-flow` Discover writes a usability test plan and
+  the design gate reads its result (MC-208). Research rated the usability risk
+  but planned no test, so the risk stayed untested by design rather than by
+  choice. Discover now writes `product/11-usability-test-plan.md` beside
+  `10-research.md`, from the new `_usability-test-plan.template.md`: the tasks
+  with their success conditions, the participants, the measure (completion,
+  time, errors, one question after) and the kill criterion, with a `## Result`
+  filled only when the test ran and `status: planned | run | skipped (reason)`.
+  `run` needs the three measures and the participant count as numbers; without
+  them the plan stays `planned`. The design pack names which tasks were tested
+  and which remain untested, the gate pack's Evidence line cites the status
+  with its measures, and the honesty rule is unchanged: a plan that was not run
+  leaves the risk untested. Kit README and task-board list the template and
+  the output.
+- 2026-12-07: `tools/branch.sh` creates the working branch off base
+  with --no-track and prints the proof or stops with the inventory (MC-207).
+  Phase 3's four commands and the upstream proof were honour-system; a branch
+  created with tracking on a deploy base was the incident hard rule 8 came
+  from. `tools/branch.sh <type>/<key>-<slug> --repo <path> [--base <branch>]`
+  refuses a malformed name or base, a repository with no origin and a dirty
+  tree (the paths printed one per line, nothing stashed or changed), then
+  fetches, switches with tracking off and reads the branch's upstream config
+  back: `BRANCH OK`, or `BRANCH REFUSED` with exit 4 when it names the base,
+  and a proof that cannot read the upstream fails closed. `--repo` is
+  required, since the call runs from the workspace root. `--prove` runs only
+  the check on the current branch. Phase 3 and epic-flow's epic branch name the
+  script and Phase 3 keeps its four literal lines, which the Controller
+  guard's coverage test reads. The suite `tools/tests/branch.tests.sh` proves
+  the clean create, the dirty stop, the base override, a tracking upstream
+  refused, a fetch failure and a missing base in a scratch repository.
+- 2026-12-07: Phase 5 reviews through the four stances, each a pass,
+  plus a pre-mortem over the diff (MC-206). Reviewers read the diff from one
+  angle each, while the review template already asks a repository to answer
+  four stances: the operator at 2am, the attacker, the next maintainer and the
+  skeptic. Phase 5's correctness batch now reads the diff through them: the
+  sizing table picks the band and the band picks the carrier (one reviewer
+  carries all four, two take two each, or one per stance plus any specialty
+  lens), and the specialty lenses keep their own records. `REVIEW.md`'s
+  questions feed the matching stance, the security lens still runs beside the
+  attacker stance and is never replaced by it, and the principles pass and
+  `--spend lean` are unchanged. The record schema gains the reviewer record:
+  `## Findings` with a `###` heading per stance, each finding once under the
+  stance that found it, then `## Pre-mortem` (the incident this change causes,
+  written as if it already happened, naming the diff line it points at),
+  `## Verdict` and `## Notes for orchestrator`.
+- 2026-12-07: the implement brief carries a sweep and Phase 5
+  integrates only a record that answers it (MC-205). Quality was asked of a
+  unit at review, after it was expensive to change. The record schema gains
+  `The sweep`, and implementer records end with `## Sweep`: conventions,
+  security and logging, reuse, purity and coverage, each answered PASS, PARTIAL,
+  GAP or N/A with a file:line or a command's output (a PASS with neither is a
+  GAP), closing with `NOT VERIFIED: <what, and why>` or `NOT VERIFIED: none`.
+  Phase 4's brief carries the questions and its merge-back takes a record only
+  with the block; Phase 5 is the backstop and sends a record that reached it
+  without the block back to its implementer once.
+- 2026-12-07: `/mission-flow` Phase 0 enumerates the installed skills
+  and connected servers before it classifies (MC-204). A run reached for the
+  executors it remembered, not the ones installed, so an installed plugin went
+  unused and an absent one was assumed. Phase 0 gains an "Enumerate first" step
+  that lists the skills and servers bearing on the ticket's surface, and the
+  announcement line carries `consulted: <skills, servers>; absent: <what was
+  looked for and not found>`; the nine per-phase `Skills in play` rosters keep
+  their contents and now read as examples that enumeration completes or
+  corrects, with the deny-list unchanged as the boundary.
+- 2026-12-07: `/plan` writes the plan in a plain session (MC-203).
+  Mission-flow wrote a plan only inside a ticket, so work with no ticket yet had
+  nowhere to put its evidence and its decision except chat. `/plan <what>` now
+  fills the plan template in one session with no flow, ticket or branch: the
+  size is stated or judged, the evidence comes from the repository (a read-only
+  explorer for M and L), and the judgment sections follow mission-flow's inline
+  plan rules. It writes `ticket: none` to the front's `plans/` folder, a
+  convention `framework/task-board.md` names beside `product/`, and a later
+  ticket's plan.md cites the file under Evidence.
+- 2026-12-07: the browser harness a UI front installs (MC-201). The
+  design standard promised axe, visual baselines and a contrast test, and gave
+  a front nothing to install. `framework/kit/verify/web/` now holds a
+  Playwright config and three specs, all reading one `verify.config.json`
+  (views, sizes, themes, the token file, the contrast pairs): `axe.spec.mjs`
+  fails on a violation not recorded for that view, `snapshot.spec.mjs`
+  screenshots each view at each size and theme against baselines kept outside
+  the repository, with the update rule in its header, and `contrast.spec.mjs`
+  computes each pair from the token file's own values per theme against 4.5:1
+  for text and 3:1 for large text and UI, unrounded, with the pair, theme and
+  ratio in a red's title. `run.sh` runs contrast first, which needs no
+  browser, then axe and the snapshots; with no launchable browser it prints
+  `DEGRADED: playwright unavailable - axe and snapshots skipped` and exits 0
+  unless a gate that ran failed. `tools/app` is the first install, with
+  `@playwright/test` and `@axe-core/playwright` pinned as dev dependencies and
+  its DESIGN.md pairs as the config; `tools/tests/verify-web.tests.sh` proves
+  it, including a planted pair that goes red by name, the 4.5:1 and 3:1
+  boundaries, the absent-browser line, one real-browser run, and a negative
+  control for axe and for the snapshot comparison. `/design-adopt` step 4
+  wires the folder in, and the design standard's gates section points at it.
+- 2026-12-07: a portable reviewer workflow in the kit, summoned by mention and
+  capped by size (MC-199). Nothing in the kit ran a reviewer on an owned
+  repository. `framework/kit/ci/claude-review.yml` is a pull request reviewer
+  a comment that mentions `@claude` from an owner, member or collaborator
+  summons; it reads the repository's `REVIEW.md` as its criteria, and the
+  model writes only through the inline comment tool. `claude-review-cap.sh`
+  decides before any model call whether the pull request is small enough
+  (`MAX_FILES`, `MAX_DIFF_LINES`), and over the cap posts one skip comment at
+  zero model spend. Without the `ANTHROPIC_API_KEY` secret the workflow is
+  inert: it prints one `DEGRADED:` line and goes green, and a fork pull
+  request is skipped with its own `DEGRADED:` line. It is installed on
+  this repository under `.github/`, `/new-front` installs it on a front the
+  owner holds, and `tools/tests/claude-review-cap.tests.sh` and
+  `tools/tests/kit-ci.tests.sh` hold the cap and the installed copies to the
+  kit's. A live summon with a real key is not yet run.
+- 2026-12-07: `/standards-adopt` derives a repository's REVIEW.md
+  from its code (MC-198). A repository's own standard was unwritten, so a
+  review had nothing of that repository's to hold a change against. The new
+  skill, a sibling of `/design-adopt` for code, reads the spoke, the agent
+  file, the manifests, CI workflows and scripts, the shared modules and the
+  tests, then fills the REVIEW.md template: commands in check form, idioms,
+  and review questions taken from what the repository's own tests, comments
+  and error paths guard against. Every entry names a file:line, an absent
+  tool is an absent row citing the manifest checked, and a value it cannot
+  source is a named gap handed to `/triage`. It writes `REVIEW.md` at the
+  repository root only where the spoke says `trust: yours`, with status
+  draft; at any other trust level it writes `REVIEW.proposed.md` into the
+  ticket folder, names the path, and writes nothing in the repository. This
+  repository's own REVIEW.md is the first run.
+- 2026-12-07: the plan gate by size, and `--auto` that is fully
+  autonomous unless blocked (MC-196). `/mission-flow --auto` (alias
+  `--full-auto`) was accepted and did nothing, so a genuine fork, such as a
+  schema choice or a request whose mechanism the evidence refuted, stopped
+  every run, and nothing stopped to show the approaches before building on
+  larger work. Now, with `--auto`, each critical misalignment resolves as a
+  new column of its table says and the run stops only on a blocking
+  impediment. An unsafe mechanism ships its evidence-backed alternative, or
+  becomes a blocking impediment when none achieves the goal; excess scope is
+  filed while the described scope ships, if it stands as a whole slice
+  without it; a criterion that cannot be met as written is amended as a
+  logged deviation, and the PR and the ticket quote the original. A settled
+  fork is written into the plan's Decisions taken (the choice, the
+  alternative, the reason, the evidence pointer), printed as one `DECIDE`
+  line, named in the PR body's Root cause or Approach section and proposed
+  as an `/adr` in the Phase 8 report. Passing `--auto` delegates the plan's
+  approval and those forks for that invocation only. An unmet acceptance
+  criterion that more work can close re-enters implementation once, bounded,
+  instead of counting as a criterion that cannot be met. An irreversible or
+  outward-facing action the invocation does not cover (a merge, a
+  production write, a deploy, a message to a third party) moved to the
+  blocking table, so it stops a run under every flag. Without `--auto` and
+  outside an epic, a plan sized M or L stops once after Phase 1 with its
+  approaches and recommendation and waits for a word, naming where the plan
+  sits so a resumed session finds it; S passes with the choice stated.
+  Approval sets the plan's `status: approved`. An epic's lock passes the
+  plan gate for every child at every size; a child's forks follow the epic
+  invocation's flag: under `/epic-flow --auto` every child runs as `--auto`,
+  and under a lock given without it the epic's five-condition rubric still
+  decides. A genuine fork during E0 to E5 stays the founder's either way.
+  The `DECIDE` line and the Decisions taken fields have one shape at both
+  altitudes, with a ` · minor, passes all five` suffix for a rubric-settled
+  decision.
+- 2026-12-07: Phase 1 writes the plan (MC-195). Phase 1 ended in a
+  paragraph the ticket description was built on. Phase 0 now announces size,
+  risk class and altitude beside the class; Phase 1 writes `plan.md` from
+  the kit's plan template: the investigator answers one Evidence checklist,
+  and the orchestrator writes the face, the approaches with a
+  recommendation, the plan, the test plan with its planted bug and the
+  pre-mortem. Phase 2 moves the plan into the ticket folder and points
+  `ticket.md` at it; later phases read the criteria, the risk class, the
+  terminal assertion and the lesson candidates from it, and `/debrief` and
+  `/learn-from-session` read its lesson candidates.
+- 2026-12-07: a PR template in the kit (MC-200). A pull request opened by
+  hand had no body shape, so what changed, why, how it was proven and what it
+  leaves depended on who wrote it. `framework/kit/ci/PULL_REQUEST_TEMPLATE.md`
+  is the house body, mirroring what `/mission-flow` Phase 7 writes, and is
+  installed on this repository as `.github/PULL_REQUEST_TEMPLATE.md` so a PR
+  opened from the page pre-fills it; `/new-front` copies it to a front the
+  owner holds, and `tools/tests/kit-ci.tests.sh` keeps the copy identical.
+- 2026-12-07: one plan shape for every size of work (MC-194). There was no
+  plan template: a ticket held its own criteria and terminal assertion. The
+  kit now ships
+  `framework/kit/templates/_plan.template.md`: face, evidence, approaches,
+  plan, test plan, pre-mortem, decisions taken and lesson candidates, with
+  size, risk class, test altitude and a status in its frontmatter. The plan
+  owns the acceptance criteria and the terminal assertion; a `ticket.md`
+  with a plan beside it points at it in one line, and an epic child's plan
+  points at its fragment brief. The task board lists `plan.md` in the ticket
+  folder.
+- 2026-12-04: a Controller's question or to-do is one item, closed
   once (MC-192). A report that listed again a decision or to-do the founder
   had answered, checked off or dismissed was matched only against open
   items, so it opened a new item with a new id, a new alert and a new ask;

@@ -335,6 +335,15 @@ const WRAPPERS = new Set(['env', 'command', 'builtin', 'nohup', 'nice', 'sudo', 
 /** Commands that run code they read from an argument, stdin or a heredoc. */
 const INTERPRETER = /^(sh|bash|zsh|dash|ksh|fish|csh|tcsh|python[0-9.]*|perl|ruby|node|deno|bun|php|lua|osascript|xargs|eval|source|\.|exec|awk|gawk)$/
 
+/** A word naming tools/branch.sh by any path or case (the disk is case-insensitive), or a quoted command line holding it. It runs git fetch and git switch -c. */
+const BRANCH_SH = /(^|\/|\s)branch\.sh(\s|$)/i
+/** The script's name anywhere in the raw line, as a file name: the line may feed it to a program the words do not show. */
+const RAW_BRANCH_SH = /(^|[^A-Za-z0-9_.-])branch\.sh/i
+/** Heads that run the script they are given: an interpreter, or a wrapper (headOf strips these only by their bare name). */
+const SCRIPT_RUNNERS = new Set([...WRAPPERS, 'time'])
+/** Heads that take their program from the line rather than from a script operand. */
+const RUNS_LINE_PROGRAM = /^(xargs|eval|source|\.|exec)$/
+
 /** Commands that only print or search text: an argument naming git there is data, not a command. */
 const TEXT_ONLY = new Set(['echo', 'printf', 'grep', 'rg', 'cat', 'head', 'tail', 'less', 'more', 'wc', 'ls', 'jq', 'diff'])
 const READERS = new Set(['cat', 'grep', 'rg', 'head', 'tail', 'less', 'more', 'wc', 'ls', 'diff', 'stat', 'file', 'sed', 'awk', 'git', 'sort', 'uniq', 'cut', 'tr', 'nl', 'jq'])
@@ -744,6 +753,34 @@ function gitGlobals(rest: Word[]): { at: number; refusal?: string } {
   return { at: i }
 }
 
+/** The refusal for a folder outside a console's directory: not the scope, not under it, and not a registered sibling worktree. */
+function outsideScope(dir: string, scope: string, clone: CloneScope | undefined, worktrees?: readonly string[]): string | undefined {
+  if (dir === scope || dir.startsWith(`${scope}/`) || isSiblingWorktree(dir, scope, clone, worktrees)) return undefined
+  return `${dir} is outside your console's directory (${scope}).`
+}
+
+/**
+ * The refusal for a call to tools/branch.sh, which runs git fetch and git switch -c inside its --repo. `words` is
+ * the command with its head. The script's flags are read only after its own name, since `bash -c "<script> ..." --prove`
+ * hands those words to bash; --prove as the value of --repo or --base is that option's value, not the flag.
+ */
+function branchScriptRefusal(role: Role, words: Word[], scopeDir?: string, clone?: CloneScope, worktrees?: readonly string[]): string | undefined {
+  const at = words.findIndex(w => BRANCH_SH.test(w.text))
+  const named = words[at]
+  if (!named) return undefined
+  const args = words.slice(at + 1)
+  const quoted = /\s/.test(named.text)
+  if (!quoted && args.some((w, k) => w.text === '--prove' && !['--repo', '--base'].includes(args[k - 1]?.text ?? ''))) return undefined
+  if (role !== 'controller') return 'A back-room agent never runs git switch, and tools/branch.sh runs it; report to your Controller instead.'
+  if (quoted) return 'tools/branch.sh inside a quoted command line runs with flags the guard cannot read: run it as its own plain command.'
+  if (!scopeDir) return undefined
+  const scope = foldPath(scopeDir)
+  const repos = args.filter(w => w.text === '--repo' || w.text.startsWith('--repo='))
+  const value = repos.length === 1 && repos[0]?.text === '--repo' ? args[args.indexOf(repos[0]) + 1] : undefined
+  if (!value || value.dynamic || value.glob || !value.text.startsWith('/')) return `Pin tools/branch.sh with one literal absolute path, written \`--repo <path>\`: \`--repo ${scope}\`. Your shell may start in another repo.`
+  return outsideScope(foldPath(value.text), scope, clone, worktrees)
+}
+
 function gitRefusal(role: Role, rest: Word[], protectedBranches: string[], pin?: string, clone?: CloneScope, unpinned?: string): string | undefined {
   const { at: i, refusal } = gitGlobals(rest)
   if (refusal) return refusal
@@ -1027,6 +1064,7 @@ export function shellRefusal(role: Role, command: string, protectedBranches: str
   }
   if (parsed.opaque) return 'Commands run plainly here: no $(...), backticks, <(...), heredocs that expand, or a heredoc delimiter other than one plain word, bare or wholly quoted (a commit message may use $(cat <<\'EOF\' ... EOF)).'
   const rawMentionsGit = /\b(git|gh)\b/i.test(command)
+  const rawMentionsBranchSh = RAW_BRANCH_SH.test(command) || parsed.commands.some(c => c.words.some(w => BRANCH_SH.test(w.text)))
   const scanned: string[] = []
   for (const s of parsed.commands) {
     const { head, rest } = headOf(s)
@@ -1061,6 +1099,17 @@ export function shellRefusal(role: Role, command: string, protectedBranches: str
     if (head.dynamic || head.glob) return 'Commands run plainly here: never a command name built from a variable, glob or brace.'
     if (/\s/.test(head.text)) return 'A command name with spaces in it (env -S and the like) is not allowed here.'
     const name = baseName(head.text)
+    // tools/branch.sh fetches and switches inside its --repo with no git word on the line for the pin below to read,
+    // so a call to it is held to what that git call would be, as git's own line rules are (below).
+    const words = [head, ...rest]
+    const hasScript = words.some(w => BRANCH_SH.test(w.text))
+    if (rawMentionsBranchSh && !hasScript && (READS_STDIN.test(name) || RUNS_LINE_PROGRAM.test(name))) {
+      return `On a line that names tools/branch.sh, ${name} must name the script itself: a program fed to it on stdin, in a heredoc or by a variable can run the script where its words cannot be read.`
+    }
+    if (hasScript && (BRANCH_SH.test(head.text) || SCRIPT_RUNNERS.has(name) || INTERPRETER.test(name) || (rawMentionsBranchSh && !TEXT_ONLY.has(name) && !READERS.has(name)))) {
+      const why = branchScriptRefusal(role, words, scopeDir, clone, worktrees)
+      if (why) return why
+    }
     const argsNameGit = rest.some(w => /\b(git|gh)\b/i.test(w.text))
     if (argsNameGit && !['git', 'gh'].includes(name) && !TEXT_ONLY.has(name)) return `git and gh run only at the head of a command, not through ${name}.`
     // The same for a heredoc value, whose words the checks above cannot see (find -exec, xargs or eval of one).
@@ -1090,8 +1139,8 @@ export function shellRefusal(role: Role, command: string, protectedBranches: str
       if (!dir) return `Pin the repo on every ${name} call: \`cd ${scope} && ${name} ...\`${name === 'git' ? ` or \`git -C ${scope} ...\`` : ''}. Your shell may start in another repo.`
       // A Controller's clone may also run from a front's folder, where it lands one level down; nothing else runs there.
       const cloning = role === 'controller' && clone !== undefined && name === 'git' && isClone(rest)
-      const sibling = role === 'controller' && isSiblingWorktree(dir, scope, clone, worktrees)
-      if (dir !== scope && !dir.startsWith(`${scope}/`) && !sibling && !(cloning && isFrontFolder(dir, clone))) return `${dir} is outside your console's directory (${scope}).`
+      const outside = outsideScope(dir, scope, role === 'controller' ? clone : undefined, worktrees)
+      if (outside && !(cloning && isFrontFolder(dir, clone))) return outside
       pin = dir
       // A clone's pin decides where it writes, and the guard reads it as text while the disk follows links (a
       // cloned repository can hold one). So it must not hang on a cd that CDPATH could resolve elsewhere, step

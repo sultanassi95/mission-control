@@ -33,7 +33,9 @@ flowchart LR
 | `check-refs` | every repo path and link a doc names must exist | `.sh` (with `.py`), `.ps1` |
 | `check-ignores` | the paths that must be gitignored are, and the ones that ship still can | `.sh` + `.py`, `.ps1` |
 | `check-fronts` | each front's folder holds its repos, and no worktree sits at the top of `fronts/` | `.sh` + `.py` |
+| `dod-check` | a ticket's Definition of Done checklist is settled: ticked, with evidence or a reason | `.sh` + `.py` |
 | `epic-coverage` | the E4 gate of epic-flow | `.sh`, `.py` |
+| `record-check` | a sub-agent record keeps the schema: the line cap, the fields, the sweep or the stances | `.sh` + `.py` |
 | `status-after-pipe-guard`, `front-context` | settings hooks | `.sh` |
 | `token-lint` | the design-token ratchet | `.sh`, `.py` |
 | `mods/mission-fleet` | the console fleet, a Claude Code plugin | TypeScript |
@@ -145,6 +147,47 @@ an empty one (`PrivateTerms=0`) and checks the generic rules only. The
 private names are checked by promote on the operator's machine, with their
 list, before a push.
 
+## branch
+
+`bash tools/branch.sh <type>/<key>-<slug> --repo <path> [--base <branch>]`
+creates the working branch the way mission-flow Phase 3 requires and prints the
+proof; `bash tools/branch.sh [<name>] --repo <path> --prove [--base <branch>]`
+only checks the current branch. `--repo` is required in both modes: a default
+of `.` would be the portfolio repository when the call runs from the workspace
+root, not the front's. The name must be `<type>/<key>-<slug>` with a type of
+fix, feat, chore, refactor, docs, test or epic and a key like `tick-214` or
+`214`; `--base` defaults to `main` and must be a valid branch name.
+
+A create stops on a dirty tree (tracked changes and untracked files, the paths
+one per line, nothing stashed), fetches `origin`, prints the dev-server notice,
+switches to a new branch cut from `origin/<base>` with tracking off, and reads
+the upstream back. The proof reads the branch's own config: a
+`branch.<name>.merge` equal to `refs/heads/<base>` is refused whatever the
+remote and whether or not the remote-tracking ref still exists; no upstream
+and no merge ref is the green case; any other read error fails closed. With
+`--prove`, a name given must be the checked-out branch, and the line says which
+base it was checked against, never that the branch is off it. The script never
+re-points an upstream; the flow corrects an exit 4.
+
+| Exit | Meaning | Line |
+|---|---|---|
+| 0 | branch ok, or the proof passed | `BRANCH OK: <name> off origin/<base>, upstream: <none or the value>` (create); `BRANCH OK: <name>, upstream: <none or the value>, checked against base <base>` (`--prove`) |
+| 1 | git refused the switch (the branch exists, no `origin/<base>`); nothing changed | `BRANCH FAILED: git switch -c <name> refused, still on <branch>` |
+| 2 | usage (no `--repo`, a bad name or base), not a git repository, no remote `origin`, a detached HEAD or a name that is not checked out in `--prove`, a failed fetch, an upstream that cannot be read | `usage: ...` on stderr, or `BRANCH FAILED: git fetch origin failed in <repo>, nothing switched`, `BRANCH FAILED: --prove was given <name> but <branch> is checked out`, `BRANCH FAILED: upstream unreadable for <name>: <git's first line>` |
+| 3 | dirty tree | `DIRTY TREE: <n> path(s), nothing changed`, then each path |
+| 4 | the branch's upstream is the base | `BRANCH REFUSED: <name> tracks <remote>/<base>; re-point it before any work` (a create adds `(checked out)` after the ref) (two gates: the branch's merge config, and the resolved upstream) |
+
+Tests: `bash tools/tests/branch.tests.sh`. A bare origin and a fresh clone per
+case in a scratch folder under `$TMPDIR`, so the script's fetch and switch
+never touch a real repository, and inherited `GIT_*` variables are cleared.
+Cases: clean create, `--base`, dirty tree (tracked and untracked, no branch
+created, nothing stashed), the upstream proof with negative controls (an
+upstream on the base exits 4 on `origin/main`, on the local `main`, under a
+different remote and with the remote-tracking ref deleted; a create that ends
+tracking the base), bad names and bases, a missing `--repo`, a failed fetch and
+a missing base that leave the checkout where it was, no origin, an existing
+branch. It prints `branch tests: N passed, M failed`.
+
 ## check-refs
 
 The second gate: every repo path a doc names must exist on disk, and every
@@ -172,6 +215,18 @@ gitignored are, and the paths that must ship still can be (exit 0 clean /
 1 listing each problem). Where the sweep reads file contents, this one
 reads the rules, because a doc claiming a path is ignored proves nothing
 about what git will do. `/preflight` step 6 runs it at every spend tier.
+
+## The reviewer workflow's cap
+
+`framework/kit/ci/claude-review.yml` is the pull request reviewer a repository
+installs under `.github/workflows/`, with `claude-review-cap.sh` beside it in
+`.github/`. The cap script decides before any model call whether a pull request
+is small enough to review (exit 0 under, 3 over, 2 usage), so the size rule is
+proven without GitHub by `bash tools/tests/claude-review-cap.tests.sh`, which
+also reads the workflow as text and checks that the model step is guarded on
+the `ANTHROPIC_API_KEY` secret and that the `DEGRADED:` line is present; a
+live run with a real secret is the one check it cannot make. `bash tools/tests/kit-ci.tests.sh` holds the kit files and their
+installed copies identical.
 
 ## check-fronts
 
@@ -202,6 +257,53 @@ check: the root does not exist, `fronts/` is not a folder, or a folder cannot
 be read. Tests: `tests/check-fronts.tests.sh`. A `.ps1` twin is deferred
 until a Windows operator exists; there, run the `.py` with Python 3.
 
+## dod-check
+
+`bash <workspace>/tools/dod-check.sh <ticket path>` reads one ticket's
+`## Definition of Done` checklist and fails it when a line is not settled.
+mission-flow Phase 7 runs it before the PR is drafted and does not open the PR
+on exit 1; epic-flow's landing step runs it on the child's ticket before the
+squash. One line per failure, `<file>:<line>: <title>: <reason>`, then
+`DOD: <k> of <n> settled` as the last line (n is 9 today). Exit 0 all settled,
+1 at least one is not, 2 unreadable: a missing ticket or template, or a ticket
+with no `## Definition of Done` section (a ticket from before the checklist;
+the flow names it and decides).
+
+The titles are the bold text of each `- [ ] **<title>**` line under the
+template's `## Definition of Done` heading
+(`framework/kit/templates/_task.template.md`), read at run time and matched
+exactly, so the list lives once: a title renamed in the template fails every
+older ticket by name, which is the signal to migrate them. A line is settled
+when the box is ticked (`[x]` or `[X]`) and the text right after the bold title
+is ` - ticked: <text>` or ` - N/A: <text>` with something after the colon. A
+line not ticked, a ticked line with no marker (`N/A.` with a period is none), a
+marker with nothing after it, and a title the ticket lacks are each one
+failure; every occurrence of a title is judged, each unsettled one is reported
+with its own line, and a title is settled only when all its occurrences are. A
+missing title is reported on the section's heading line and says what to
+write: `missing: add a "- [x] **<title>** - ticked: <evidence>" line under the
+section`. Wording of
+the template left behind an empty marker does not count as the text. The section
+runs to the next `## ` heading; a line or heading inside a code fence is not
+counted (a fence opens on three or more backticks or tildes after at most three spaces,
+closes on a bare run of the same character at least as long,
+in all three checkers); a UTF-8 BOM and CRLF are read through, and lines are split on `\n`
+only. The `DOD_TEMPLATE` environment variable points at another template and
+exists for the suite's unreadable-template and renamed-title cases only.
+
+It judges shape only: `ticked: see records` settles a line. The check proves
+the checklist was filled in, the reviewer judges whether it is true.
+
+Tests: `bash tools/tests/dod-check.tests.sh`, two settled tickets of the epic as
+fixtures under `tools/tests/fixtures/tickets/`, one break per rule on a scratch
+copy, each case asserting a whole output line and the exit status; a ticket
+with two breaks is the negative control for the count, and one case reads the
+template back for the heading and the nine items the docs promise. Four lines
+of the fixtures differ from the tickets they came from: a bare `N/A.` carried no
+reason and became `N/A: <reason>` (three lines), and a follow-up naming a test
+library that does not exist in this repository lost its path, which check-refs
+reads once the fixture is tracked.
+
 ## epic-coverage (`epic-coverage.sh` / `epic-coverage.py`)
 
 The E4 gate of epic-flow: diffs fragment-owned outputs against the
@@ -209,6 +311,62 @@ architecture's declared outputs. Exit 1 on an unclaimed remainder or an
 over-claim; undeclared claims warn. Tests: `tests/epic-coverage.tests.sh`
 (both negative controls executable). A `.ps1` twin is deferred until a
 Windows operator exists.
+
+## gauntlet
+
+`bash <workspace>/tools/gauntlet.sh <repo path>/REVIEW.md` runs the commands of
+a repository's `REVIEW.md` the way mission-flow Phase 6 requires: each in its
+check form, each exit status on the command's own line. Without an argument it
+reads `REVIEW.md` in the current directory, else at the git root. Only the
+first `## Commands` table is read, and nothing inside a fence (the fence rule under `dod-check`) or indented as code (listed as unparsed, never run, and closes the table); a second
+`## Commands` section is ignored with the line
+`second ## Commands section ignored at line <n>`, and a second table in the
+section is listed as `row unparsed`.
+
+A row's command is the first backtick span of its second cell, and the cell
+must open with it: a span inside prose (a pin row naming its tool) is not a
+command. Prose after the span is not run. A second span is not run either, and
+the run says so with `<check>: later span not run: <span>` after the status
+line, so a row that names two commands never reads as fully checked; give each
+command its own row. Each command runs with `bash -c` from the folder that
+holds the `REVIEW.md`, its output in a log under `$TMPDIR`. The script never
+repairs the table.
+
+A row is listed as `NOT RUN: <reason>` and not run when:
+
+- **absent**: the cell starts with `absent`.
+- **no command**: the cell does not open with a backtick span.
+- **row unparsed**: the cell count differs from the header's, or the row
+  belongs to a second table.
+- **needs `<x>`**: the span holds a `<placeholder>` or `[MOD]` that the
+  environment does not supply. `GAUNTLET_<NAME>` supplies it, the name
+  upper-cased with each run of non-alphanumerics folded to one `_`:
+  `<path to mmdc>` is `GAUNTLET_PATH_TO_MMDC`, `[MOD]` is `GAUNTLET_MOD`.
+
+A supplied value is substituted into the span as given and run unquoted, so
+never run the gauntlet on a `REVIEW.md` you do not trust: a pull request's
+table in CI is that pull request's commands.
+
+Output, in order: `running: <check>` on stderr before each runnable row;
+`<check>: rc=<n>` as each finishes; for a failing row, `  log: <path>` and the
+last 20 lines of its log indented four spaces (the folder is kept only when a
+row failed); `<check>: NOT RUN: <reason>` for each row not run; then
+`GAUNTLET: <n> ran, <p> passed, <f> failed, <s> not run`. A check name is free
+text and may hold a colon; read a status line by its ` rc=`, not by splitting
+on the colon.
+
+| Exit | Meaning | Line |
+|---|---|---|
+| 0 | at least one row ran and none failed | the summary |
+| 1 | a row failed | the summary, after the failing row's status line |
+| 2 | no row ran, no `## Commands` table, or an unreadable file | `GAUNTLET: nothing ran`, `GAUNTLET: no ## Commands table in <file>`, `GAUNTLET: cannot read <file>` |
+
+A run where nothing ran exits 2 rather than 0, so a table whose every row was
+skipped never reads as a pass.
+
+Tests: `bash tools/tests/gauntlet.tests.sh`, a scratch `REVIEW.md` per case
+under `$TMPDIR`, each case asserting a whole output line and the exit status;
+the failed count has an exit-3 row as its negative control.
 
 ## leak-guard
 
@@ -219,6 +377,46 @@ tracker write. The deny-list is `leak-guard.terms.txt`. What it scans, what it
 refuses and how to tune the list: `framework/leak-guard.md`. Scripts:
 `tools/leak-guard.sh` (needs `jq`) and `tools/leak-guard.ps1`. Wire it with the
 `settings.local.json` block below; nothing is enabled by default.
+
+## record-check
+
+`bash <workspace>/tools/record-check.sh <record path> [--kind implementer|reviewer|principles|research] [--stances all|<list>]`
+reads one sub-agent record and fails it when it breaks
+`framework/kit/_record-schema.md`. mission-flow Phase 4 (merge-back) and
+Phase 5 (the backstop) run it before a record is read. One line per failure,
+`<file>:<line>: <rule>`, then `RECORD-CHECK CLEAN: <file> (<kind>)` or
+`RECORD-CHECK FAILED: <n> problem(s) in <file> (<kind>)`. Exit 0 clean, 1 a rule
+failed, 2 unreadable or unparsable (a missing file, no frontmatter, an unknown
+`--kind`). It judges shape only: a PASS that names the wrong `file:line` passes.
+
+The rules are the schema's sections and lines named for each kind (the
+principles kind is the schema's "The principles record": Findings, Verdict,
+Notes for orchestrator); the script's constants are tested against the schema's
+fences and the review template's stance headings. What the schema leaves open
+is settled here: a note after `complete - ` is within the status enum, so is
+`failed - <reason>`, and `done` is not; a PASS is evidenced by a `path:NN` (the
+path holds a letter), a backtick span or `rc=<n>`; a heading or sweep line
+inside a code fence is not counted (the fence rule under `dod-check`); a UTF-8 BOM, CRLF
+line endings and quotes round a frontmatter value are read through, and lines
+are split on `\n` only, so a lone CR is not a line break. An implementer
+record needs its own sections but may carry `## Findings` or
+`## Notes for orchestrator`, and the order of its sections is not checked; a reviewer record's stance order and the `## Pre-mortem` placement
+are.
+
+The kind is inferred when `--kind` is absent: a `## Sweep` section means
+implementer, any of the four stance headings means reviewer, `## Sources` means research, else principles.
+A record that dropped its sweep or its stances therefore infers as principles,
+so the flow names the kind: `--kind implementer` for an implement record,
+`--kind reviewer` for a correctness reviewer's and `--kind principles` for the
+principles pass, a specialty lens and a security lens, and `--kind research` for a research or explore record. A reviewer record is checked with every stance heading unless
+`--stances` names the ones its brief assigned (`operator,skeptic`, say), and
+each one missing is reported.
+
+Tests: `bash tools/tests/record-check.tests.sh`, the three real records of the
+sweep and stance work as fixtures under `tools/tests/fixtures/records/`, one
+break per rule on a scratch copy, each case asserting a whole output line and
+the exit status; a record with two breaks is the negative control for the
+count. A `.ps1` twin is deferred until a Windows operator exists.
 
 ## status-after-pipe-guard and front-context
 
@@ -289,6 +487,43 @@ that day, and each conversion lowers the number for good. A front whose own
 tests already hold a value class keeps that idiom. Tests:
 `tools/tests/token-lint.tests.sh`, 14 cases with negative controls both ways.
 
+## verify-web
+
+The browser harness from `framework/design-standard.md`, "The gates":
+`framework/kit/verify/web/` holds a Playwright config and three specs (axe,
+snapshots, contrast) that read one `verify.config.json`, and `run.sh`, which
+runs contrast first and then axe and the snapshots. It is installed on the app
+at `app/verify/web/` (the app itself stays standard library only; its
+`app/package.json` is private and holds the two pinned dev dependencies,
+`@playwright/test` and `@axe-core/playwright`, and `npm run verify:web` calls
+the runner). Install with `npm install` in `tools/app`; the suite ran green
+under node 20.11.1 and under Homebrew's node 26.7.0.
+
+- `app/verify/web/verify.config.json` is the app's DESIGN.md table as pairs: 27
+  of them over the roles, the state tints, `--bg` on `--done` and the eight
+  call-sign slots, in both themes. `--line` is decorative and is not a pair.
+  The contrast spec reproduces the table's own figures (`ink` on `bg`,
+  14.82:1 light and 15.10:1 dark).
+- The harness opens the app's unauthenticated page (`/`, the "Not connected"
+  state): it does not sign in, so the views behind the token are not covered.
+- With no launchable browser `run.sh` prints `DEGRADED: playwright unavailable
+  - axe and snapshots skipped` and exits 0 when contrast passed; with no
+  `@playwright/test` installed it is `NOT RUN` (exit 2). Baselines and
+  Playwright's output go outside the repository (`VERIFY_WEB_SNAPSHOTS`,
+  `VERIFY_WEB_OUT`).
+
+Tests: `bash tools/tests/verify-web.tests.sh`. It starts the app on a scratch
+port with its state in a scratch folder, and runs contrast green, red with one
+pair planted at its background's value (the red names the pair), green again
+after the restore, the 4.5:1 and 3:1 boundaries (4.5003 passes and 4.4900
+fails), the absent-browser path, and one real-browser run (axe and two
+baselines at 390 light and dark, then a compare run). Axe and the snapshot
+comparison each get a negative control on a scratch page. It prints
+`verify-web tests: N passed, M failed`, and `CANNOT VERIFY` (exit 2) when
+`@playwright/test` or a chromium is missing, since an absent run alone proves
+nothing. The kit's files and the installed copies are held identical by
+`tools/tests/kit-ci.tests.sh`, not by this suite.
+
 ## mods/mission-fleet
 
 The console fleet: a Claude Code mod, packaged as a plugin, that adds
@@ -308,6 +543,9 @@ that supports mods.
 Tests: `claude plugin test tools/mods/mission-fleet` (the tests in
 `controller`, `guards`, `loops` and `register`; the run prints the count).
 The test run does not type-check; `check-mod-types` does.
+If the runner refuses with a stale rollout-switch message while the mod
+runs in the session, run it with `DISABLE_TELEMETRY=1` in front; and never put
+`--debug` before `plugin test`, the CLI reads the rest of the line as a prompt.
 
 ## check-mod-types
 
@@ -348,6 +586,9 @@ tools/mods/spend-recorder`. Calls made before it loaded are not recorded.
 
 Tests: `claude plugin test tools/mods/spend-recorder` (10 tests on the ledger at
 the time of writing; the run prints the count).
+If the runner refuses with a stale rollout-switch message while the mod
+runs in the session, run it with `DISABLE_TELEMETRY=1` in front; and never put
+`--debug` before `plugin test`, the CLI reads the rest of the line as a prompt.
 
 ## app
 

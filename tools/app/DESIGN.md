@@ -152,7 +152,7 @@ discoverable).
 
 ## Quality bar
 
-- Contrast: every pair above at 4.5:1 or more in both themes, recomputed when a value changes.
+- Contrast: every pair above at 4.5:1 or more in both themes, recomputed when a value changes. `verify/web/verify.config.json` owns the pair list and is what recomputes the ratios (`npm run verify:web`).
 - Shipping sizes: 320, 390 and 1280 px wide.
 - Themes: light and dark, following the system setting unless the founder picks Light or Dark in the menu (Theme choice).
 - Offline: no http(s) load other than the app's own origin (CSP `default-src 'self'`).

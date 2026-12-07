@@ -1,0 +1,13 @@
+{
+  "name": "mission-control-app",
+  "private": true,
+  "description": "The app serves with Node's standard library only. These dev dependencies exist for the browser harness in verify/web (npm run verify:web).",
+  "scripts": {
+    "verify:web": "bash verify/web/run.sh"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.13.0",
+    "@playwright/test": "1.64.0",
+    "playwright-core": "1.64.0"
+  }
+}

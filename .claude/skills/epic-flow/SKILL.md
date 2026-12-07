@@ -54,7 +54,15 @@ answers:
   and locks itself at E6. The one thing `--auto` cannot settle is a genuine
   fork, a choice failing the five conditions in "Autonomy" below, which stops
   with the options and the evidence exactly as it would without the flag
-  (`_command/learning/02`: auto waives the pauses, not the design judgment).
+  (`_command/learning/02`: auto waives the pauses, not the design judgment
+  at epic scale).
+- **How the lock and the flag reach a child is E7 step 3's overrides.**
+  Either lock passes every child's plan gate; `--auto` rides along only when
+  this epic was invoked with it. Under a tree locked by the founder's word
+  without the flag, a child's forks follow the rubric in "Autonomy" below:
+  settled only under `--decide minor`, otherwise they stop. A genuine fork
+  during E0 to E5 stays the founder's, so this skill's `--auto` is stricter
+  there by design.
 - **A face locked by a parent run counts as E0's lock.** When `/product-flow`
   hands over an epic whose `00-face.md` its blueprint gate approved, E0 is
   not redrafted or re-asked: E1 to E5 are drafted against the code earlier
@@ -95,12 +103,20 @@ key, filled at E6), `outputs` (**owned deliverables, never merely touched
 files** - kinds: schema | route | file | artifact | job), `size`, `squash`
 (commit hash), `decide_log`.
 
+The stage documents are the plan's sections at epic altitude
+(`framework/kit/templates/_plan.template.md`); the stage headings below name
+which. Each document is titled `# <EPIC-ID> E<n> - <stage> (the plan's
+<section>)`, e.g. `# MC-7 E0 - Face (the plan's Face)`, and `60-tree-lock.md` is
+titled as the lock, outside the shape. The plan's Decisions taken and Lesson
+candidates are E8 step 6's two lists of those names. The full mapping is in
+`framework/epic-flow-as-built.md`, The plan shape.
+
 ## The stages
 
-### E0 - Face (inline; gate: founder locks the face)
+### E0 - Face (produces: the plan's Face, in `00-face.md`) (inline; gate: founder locks the face)
 
-`00-face.md`: the outcome, explicit non-goals, and OUTCOME-LEVEL acceptance -
-evidence-typed exactly like Phase-2 criteria, stated against the terminal
+`00-face.md`, the plan's Face at epic altitude: the outcome, explicit non-goals, and OUTCOME-LEVEL acceptance -
+evidence-typed exactly like mission-flow Phase 1's Face criteria, against the terminal
 artifact a user consumes. The epic-level terminal assertion is declared here.
 One page; correcting a face costs a paragraph, which is why it is the first
 gate.
@@ -123,9 +139,9 @@ mistake in miniature. Port conflicts resolve by the viewer's own free-port
 scan; the URL lands in `00-face.md`'s header line so a resumed session finds
 the running window before starting a second one.
 
-### E1 - Current-state audit (dispatched, read-only; no gate)
+### E1 - Current-state audit (produces: the plan's Evidence, in `10-current-state.md`) (dispatched, read-only; no gate)
 
-`10-current-state.md`: what exists, as evidence - the code and infra actually
+`10-current-state.md`, the plan's Evidence at epic altitude: what exists, as evidence - the code and infra actually
 touched (default agent: a read-only explorer), real telemetry, one resolved
 data-path identifier, the blast radius from `_map.md`, and the
 ALREADY-DELIVERED SCAN at epic scale (`git log origin/<base> --grep` per
@@ -139,9 +155,12 @@ runs `/design-adopt --front <the epic's front>` and records the as-built
 contract and its gaps here; the plan is then made against a written design,
 not a remembered one.
 
-### E2 - Lo-fi architecture (dispatched + inline judgment; gate: founder settles each fork)
+### E2 - Lo-fi architecture (produces: the plan's Approaches and the decision, in `20-architecture.md`) (dispatched + inline judgment; gate: founder settles each fork)
 
-`20-architecture.md`, diagram-first, boundary-level only:
+`20-architecture.md`, the plan's Approaches and the decision at epic altitude (the
+reuse-first gate names the approaches, each settled fork is the decision, recorded
+via `/adr`; no `## Approaches` heading is added, and `## Declared outputs` below
+stays the gate's input), diagram-first, boundary-level only:
 
 - every component boundary justified against single-responsibility;
 - every edge names its CONTRACT - interface, not internals - with dependency
@@ -161,9 +180,10 @@ not a remembered one.
 - genuine forks presented to the founder one by one, each settled fork
   recorded via `/adr`.
 
-### E3 - Fragmentation (inline; no gate - E4/E6 gate it)
+### E3 - Fragmentation (produces: the plan's Plan, in `30-fragments/`) (inline; no gate - E4/E6 gate it)
 
-One brief per fragment, cut by SOLID: one responsibility each (SRP); fragment
+One brief per fragment - the plan's Plan at epic altitude, one step per brief, the
+brief's `state` (its own vocabulary, above) playing the step's state - cut by SOLID: one responsibility each (SRP); fragment
 boundaries are interface boundaries - consumers depend on a fragment's
 declared contract (ISP); prefer fragments that EXTEND existing modules over
 rewriting shared cores (OCP - also what keeps merge-backs conflict-free);
@@ -172,7 +192,7 @@ mechanically at E4). Briefs are LO-FI: scope, declared outputs, evidence-typed
 acceptance, a telemetry criterion for any new user-critical path. Hi-fi design
 is JIT inside each child's own Phase 1, never up front.
 
-### E4 - Coverage (script; GATE: exit 0 required)
+### E4 - Coverage (produces: the plan's Plan, as the Plan's mechanical check, in `40-coverage.md`) (script; GATE: exit 0 required)
 
 Run `tools/epic-coverage.sh <epic-folder>`. It diffs the union of fragment
 `outputs:` against E2's `## Declared outputs` and writes `40-coverage.md`.
@@ -182,18 +202,22 @@ advance).** A remainder gets a fragment BEFORE E5, never as a follow-up. The
 gate re-runs whenever the tree changes, and again at E8 against SHIPPED
 artifacts.
 
-### E5 - Sequencing & risk (inline; no gate)
+### E5 - Sequencing & risk (produces: the plan's Test plan and Pre-mortem, in `50-sequence.md`) (inline; no gate)
 
-`50-sequence.md`: the dependency graph, lane order, and per-fragment spend
+`50-sequence.md`, the plan's Test plan at epic altitude and its Pre-mortem: the dependency graph, lane order, and per-fragment spend
 estimates from `/spend`'s observed history by size class - no history means
 "no baseline" and only the runaway FACTOR (default x3), never an invented
 absolute. **The walking skeleton is the first lane:** one thin slice through
 every boundary proves production-execution reality before the bulk is built;
-riskiest interface first thereafter.
+riskiest interface first thereafter. The skeleton is the Test plan's altitude
+statement. The Pre-mortem is the risks the sequence answers, each written in the
+plan template's shape (the incident as if it happened, the fragment or lane it
+names, the change to the order), riskiest-first the usual change made; the
+runaway factor stays under the spend estimate and is not the pre-mortem.
 
 ### E6 - Tree lock (inline; GATE: the founder locks the tree)
 
-Every brief meets the Phase-2 floor before the founder is asked - the lock is
+Every brief meets the Phase 1 Face floor before the founder is asked - the lock is
 informed, not hopeful. File the children in the tracker (`--parent <EPIC-ID>`
 per child; child type derived from the epic), set the founder or the named
 owner as assignee on the epic and on every child at filing (an unassigned set
@@ -207,7 +231,9 @@ E5's order.
 **The epic branch first.** The first execution step creates
 `epic/<key>-<slug>` off the spoke base (or `--base`) under full Phase-3
 discipline - `--no-track`, the upstream read back and proven, the dirty-tree
-protocol - then pushes it with `-u`. The epic grant EXPLICITLY includes push
+protocol, all run by
+`bash <workspace>/tools/branch.sh epic/<key>-<slug> --base <base> --repo <repo path>`
+- then pushes it with `-u`. The epic grant EXPLICITLY includes push
 authority to this branch and to it alone; the deploy base is excluded as
 everywhere else. Every squash below is followed by a push of the epic branch,
 which is what makes the CI watch real.
@@ -237,15 +263,18 @@ record it in `00-face.md` as `shape: feature` or `shape: batch`:
 3. **Transition the child's ticket to its in-progress state** in the turn
    the run starts - the tracker is the live view, and a comment on a Backlog
    ticket is not a state. Then **run the child as a full `/mission-flow`**
-   with three overrides, stated in its Phase 0: `--parent <EPIC-ID>`,
-   `--base <epic-branch>`, and
-   Phase 7 REPLACED - no child PR. Phase 2 uses the epic-child pointer mode
+   with four overrides, stated in its Phase 0: `--parent <EPIC-ID>`,
+   `--base <epic-branch>`, Phase 7 REPLACED - no child PR, and the lock's
+   pass of the plan gate; plus `--auto` when the epic was invoked with it.
+   Phase 2 uses the epic-child pointer mode
    (the child's ticket.md points at the brief; criteria and outputs live
    once, in the brief). Phase 6 runs in full - verification never amortizes
    across children - and serializes on the shared stack.
-4. **Land the child:** squash-merge its branch onto the epic branch as ONE
-   commit - `<type>(<key>): <brief title>`, body a condensed Summary / Root
-   cause / Fix with NO instance paths - then set the brief's
+4. **Land the child:** run `bash <workspace>/tools/dod-check.sh <ticket path>`
+   on the child's ticket first and land nothing on exit 1 (exit 2 means the
+   ticket has no checklist or cannot be read: name that, the run decides), then squash-merge its
+   branch onto the epic branch as ONE commit - `<type>(<key>): <brief title>`,
+   body a condensed Summary / Root cause / Fix with NO instance paths - then set the brief's
    `state: squashed` + `squash: <hash>`, and push the epic branch. Landing is
    the runner's own step under the lock, never a question: a child that
    passed its Phase 6 squashes, pushes, and the next child starts in the same
@@ -309,10 +338,11 @@ remainder). Six steps, in order:
    declared terminal assertion and paste the literal output. The epic-level
    acceptance criteria settle here the way a ticket's DoD settles at
    Phase 7 - each line evidenced or N/A with a reason.
-4. **The epic PR.** `<base> <- epic/<key>-<slug>`, body per the design: epic
-   summary, the commit-by-ticket index table (one commit = one reviewed
-   ticket - the review index), test plan (per-child Phase 6 + this close's
-   proofs), blast radius. Where the front declares a compliance profile, the
+4. **The epic PR.** `<base> <- epic/<key>-<slug>`, body in the kit's PR
+   template shape (`framework/kit/ci/PULL_REQUEST_TEMPLATE.md`, as Phase 7
+   drafts it) with the commit-by-ticket index table (one commit = one
+   reviewed ticket - the review index) as a block under Fix, the test plan
+   from each child's Phase 6 plus this close's proofs, and the blast radius. Where the front declares a compliance profile, the
    epic PR is the evidence surface and the per-child review records back it.
    Watch to checks-green per the standard semantics. Merging stays with the
    founder - and the founder's merge is the trigger for the CHILD BATCH
@@ -323,7 +353,8 @@ remainder). Six steps, in order:
    `superseded`); the folder keeps the audit trail, the as-built doc keeps
    the rationale that still matters.
 6. **The tally and the report.** Spend per child from the records; decisions
-   taken (deviations, stops, minor-decision log, /adr proposals); lesson
+   taken (deviations, stops, the minor-decision log and each child's
+   plan.md Decisions taken, /adr proposals); lesson
    candidates appended durably per child; zero untracked loose ends - the
    epic ends owning nothing unnamed.
 
@@ -340,27 +371,37 @@ authored migration is a schema choice, unless it implements a data model a
 parent gate already approved, which is settled by the request - a departure
 from that model is still a fork; config only if reversible, not
 product-visible, and touching no secret/infra surface). Each minor decision is
-plumbed three ways, mechanically:
+plumbed three ways, mechanically, in shapes mission-flow owns ("When the flow
+stops"), so the line and the entry read the same at both altitudes:
 
-- **The real-time line**, as the decision is taken:
-  `DECIDE minor · <fragment-id> · <the choice> · passes all five` - one line
-  in the orchestrator's output, so the founder watching the run sees it land.
-- **The `decide_log` entry**, appended to the fragment's brief frontmatter:
+- **The real-time line**, one line in the orchestrator's output as the
+  decision is taken, so the founder watching the run sees it land, in
+  mission-flow's shape with the minor suffix:
+  `DECIDE · <key> · <the choice> · over <the alternative> · minor, passes all five`.
+- **The record.** The epic's own decisions (E2 to E6, and the runner's)
+  keep the `decide_log` entry, appended to the fragment's brief frontmatter:
   `{at: <ISO time>, chose: <the choice>, over: <the alternative>, why-minor:
-  <which conditions were closest>, evidence: <record or file:line>}`.
+  <which conditions were closest>, evidence: <record or file:line>}`. A
+  child's decisions, minor or `--auto`-settled, live in that child's plan.md
+  Decisions taken, in mission-flow's fields.
 - **The E8 enumeration**: the close report lists every entry from every
-  brief, and each becomes a one-line `/adr` proposal - filed only on the
-  founder's yes, never self-approved.
+  brief and every child's plan.md, and each becomes a one-line `/adr`
+  proposal - filed only on the founder's yes, never self-approved.
 
 This rubric IS the definition of a trivial fork for every child under the
-run - one vocabulary, not two. Anything failing it stops.
+run - one vocabulary, not two. Anything failing it stops, except under an
+`--auto` epic, whose children get mission-flow's `--auto` through E7 step 3;
+E8 enumerates their settled forks beside the `decide_log` entries.
 
 **What stops a locked run, and what does not.** The run stops only on
 mission-flow's own triggers ("When the flow stops": critical misalignment, a
-blocking impediment), a fork failing the rubric above, the E4 gate failing
-after a re-plan, a semantic conflict between lanes, a red CI the one re-entry
-did not clear, and any action outside the grant: the base merge, a production
-write, a deploy. Nothing else is a stop, and in particular none of these:
+blocking impediment), a fork failing the rubric above (under `--auto`, a
+child's critical misalignments and forks resolve as mission-flow's `--auto`
+column says; the blocking table and a genuine fork during E0 to E5 still
+stop), the E4 gate failing after a re-plan, a semantic conflict between
+lanes, a red CI the one re-entry did not clear, and any action outside the
+grant: the base merge, a production write, a deploy. Nothing else is a stop,
+and in particular none of these:
 
 - a child finishing or landing - the next child starts in the same turn;
 - a summary of what was just done, or a reflection on it;

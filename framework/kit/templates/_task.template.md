@@ -21,6 +21,12 @@ External tracker (tracker: jira | github)? Delete Context/Acceptance/Out-of-scop
 below, replace with a one-line pointer:  > Tracked in: JIRA <KEY> - <url>
 and KEEP the Definition of Done checklist - the folder is the local artifact
 home + the enforcement gate, never a mirror of the external ticket.
+
+A plan beside this file (plan.md, from _plan.template.md)? The plan owns the
+acceptance criteria and the terminal assertion: replace Context / Acceptance
+criteria / Terminal assertion / Out of scope with the one line  > Plan: ./plan.md
+and KEEP the Definition of Done checklist. An external tracker's pointer and
+the plan's pointer stand side by side when both apply.
 -->
 
 ## Context
@@ -38,6 +44,9 @@ consumes - declared at ticket time, executed at Phase 6>
 
 Each line satisfied with evidence, or marked N/A with a reason, before `done`.
 An instance may bind a sharper version in `_command/CONSTITUTION.local.md`.
+`bash tools/dod-check.sh <ticket.md>` reads a settled line as
+`- [x] **<title>** - ticked: <evidence>` or `- [x] **<title>** - N/A: <reason>`:
+the box is ticked for N/A too, and `N/A.` with a period is neither marker.
 
 - [ ] **Real path, end to end** - no stub/mock on the critical path; every
   external boundary got one live integration pass against a non-production
@@ -76,7 +85,7 @@ An instance may bind a sharper version in `_command/CONSTITUTION.local.md`.
   read in Phase 1; a comp and the six-state matrix row existed before the
   first UI commit; the rendered views match them at the shipping sizes and
   themes; no new raw value outside the token files; no new axe violation.
-  N/A with a reason for tickets that change nothing a user sees.
+  ` - N/A: <reason>` for tickets that change nothing a user sees.
 - [ ] **No guess worn as a finding** - root cause shown with literal evidence;
   assumptions labelled; the outward artifacts (commit, PR, tracker) read as an
   engineer authored them, zero process vocabulary.

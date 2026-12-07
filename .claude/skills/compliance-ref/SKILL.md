@@ -61,8 +61,8 @@ data this skill writes into `_command/portfolio/<front>/_front.md`, never in
 - **Quality profile keys**: `tokens_source`, `perf_budgets`,
   `a11y_contract`, `telemetry_idiom`, `docs_surface`. Readers are live in
   mission-flow: Phase 1 records the project's own patterns as the primary
-  reference (the profile is override/tie-break, order: project -> front
-  siblings -> profile), Phase 5 runs the conformance lens, Phase 6 verifies
+  reference (the profile is override/tie-break, order: project, its
+  `REVIEW.md` where one exists -> front siblings -> profile), Phase 5 runs the conformance lens, Phase 6 verifies
   declared budgets and the a11y contract for touched surfaces.
 - **A secret never enters a profile.** A profile names mechanisms and
   surfaces, never values or credentials.

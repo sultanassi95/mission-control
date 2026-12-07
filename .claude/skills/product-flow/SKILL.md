@@ -121,10 +121,10 @@ recorded with its options, the recommended branch is taken, and the fork goes
 into the next gate pack, where the founder can overturn it at the cost of a
 redraft, not a rebuild.
 
-**After the blueprint gate,** the run stops only on epic-flow's list (a real fork failing
-its rubric, a blocker, a red CI the one re-entry did not clear, an action
-outside the grant), plus two of its own: a kill criterion tripped, and the
-spend ledger crossing three quarters of the envelope. Nothing else is a stop:
+**After the blueprint gate,** the run stops only on epic-flow's list
+("What stops a locked run" in `.claude/skills/epic-flow/SKILL.md`), plus
+two of its own: a kill criterion tripped, and the spend ledger crossing
+three quarters of the envelope. Nothing else is a stop:
 not a phase ending, not an epic landing, not a summary, not the plan restated,
 not a question the folder answers. Between epics the output is one line,
 `LANDED EPIC <key> · <PR> · next <key>`. Epics stack: each one branches from

@@ -117,3 +117,6 @@ The rules above that can be checked mechanically are checked mechanically
 - **Contrast.** Each front's token file lists its text and fill pairs, and a
   test computes their ratios against 4.5:1 for text and 3:1 for large text and
   UI parts.
+
+The last three gates ship as `framework/kit/verify/web/`; its README holds the
+mechanics.

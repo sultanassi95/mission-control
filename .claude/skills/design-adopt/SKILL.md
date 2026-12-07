@@ -34,11 +34,9 @@ flowchart LR
 /design-adopt --front <f> [--project <p>] [--change "<token or component change>"]
 ```
 
-**Scope guard.** `--front` is required, and the skill reads and writes only
-that front's repo, in a worktree off its recorded base branch when another
-checkout is in use (inside the front's folder, never at the top of `fronts/`:
-`framework/task-board.md`, front placement). When a delivery flow calls it, it
-inherits that flow's front and never widens it.
+**Scope guard.** `--front` is required and the skill touches only that front's
+repo, never widening a calling flow's front (`framework/task-board.md`, front
+placement).
 
 ## Adopt mode
 
@@ -58,7 +56,11 @@ inherits that flow's front and never widens it.
    outside the token files, with `tools/token-lint.sh` or, where the repo has
    its own test idiom, a test in that idiom. Cross-check the count with the
    second counter before recording it. Show the ratchet red with one value
-   added and green after removing it.
+   added and green after removing it. Wire the other three gates the same
+   day: copy `framework/kit/verify/web/` into the front's browser test path,
+   fill its `verify.config.json` from the DESIGN.md (views, sizes, themes,
+   the token file and every contrast pair), and record the first baselines
+   outside the repository.
 5. **Gaps.** Each undesigned state, missing scale, inaccessible pair or
    hand-rolled control becomes a one-line ticket candidate with its source
    (the standard's principle or the WCAG criterion), handed to `/triage`.

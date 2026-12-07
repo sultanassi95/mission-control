@@ -1,0 +1,184 @@
+{
+  "baseURL": "http://127.0.0.1:4777",
+  "views": [
+    {
+      "name": "home",
+      "path": "/",
+      "ready": "#tabs"
+    }
+  ],
+  "sizes": [
+    320,
+    390,
+    1280
+  ],
+  "themes": [
+    "light",
+    "dark"
+  ],
+  "tokens": "../../tokens.json",
+  "pairs": [
+    {
+      "name": "ink on bg",
+      "fg": "ink",
+      "bg": "bg",
+      "class": "text"
+    },
+    {
+      "name": "ink-soft on surface",
+      "fg": "ink-soft",
+      "bg": "surface",
+      "class": "text"
+    },
+    {
+      "name": "ink-faint on surface",
+      "fg": "ink-faint",
+      "bg": "surface",
+      "class": "text"
+    },
+    {
+      "name": "accent on bg",
+      "fg": "accent",
+      "bg": "bg",
+      "class": "text"
+    },
+    {
+      "name": "accent-ink on accent",
+      "fg": "accent-ink",
+      "bg": "accent",
+      "class": "text"
+    },
+    {
+      "name": "run on run-tint",
+      "fg": "run",
+      "bg": "run-tint",
+      "class": "text"
+    },
+    {
+      "name": "wait on wait-tint",
+      "fg": "wait",
+      "bg": "wait-tint",
+      "class": "text"
+    },
+    {
+      "name": "fail on fail-tint",
+      "fg": "fail",
+      "bg": "fail-tint",
+      "class": "text"
+    },
+    {
+      "name": "done on done-tint",
+      "fg": "done",
+      "bg": "done-tint",
+      "class": "text"
+    },
+    {
+      "name": "idle on idle-tint",
+      "fg": "idle",
+      "bg": "idle-tint",
+      "class": "text"
+    },
+    {
+      "name": "bg on done (go button text)",
+      "fg": "bg",
+      "bg": "done",
+      "class": "text"
+    },
+    {
+      "name": "bg on slot-1 (chip text)",
+      "fg": "bg",
+      "bg": "slot-1",
+      "class": "text"
+    },
+    {
+      "name": "bg on slot-2 (chip text)",
+      "fg": "bg",
+      "bg": "slot-2",
+      "class": "text"
+    },
+    {
+      "name": "bg on slot-3 (chip text)",
+      "fg": "bg",
+      "bg": "slot-3",
+      "class": "text"
+    },
+    {
+      "name": "bg on slot-4 (chip text)",
+      "fg": "bg",
+      "bg": "slot-4",
+      "class": "text"
+    },
+    {
+      "name": "bg on slot-5 (chip text)",
+      "fg": "bg",
+      "bg": "slot-5",
+      "class": "text"
+    },
+    {
+      "name": "bg on slot-6 (chip text)",
+      "fg": "bg",
+      "bg": "slot-6",
+      "class": "text"
+    },
+    {
+      "name": "bg on slot-7 (chip text)",
+      "fg": "bg",
+      "bg": "slot-7",
+      "class": "text"
+    },
+    {
+      "name": "bg on slot-8 (chip text)",
+      "fg": "bg",
+      "bg": "slot-8",
+      "class": "text"
+    },
+    {
+      "name": "slot-1 on surface (outlined chip text)",
+      "fg": "slot-1",
+      "bg": "surface",
+      "class": "text"
+    },
+    {
+      "name": "slot-2 on surface (outlined chip text)",
+      "fg": "slot-2",
+      "bg": "surface",
+      "class": "text"
+    },
+    {
+      "name": "slot-3 on surface (outlined chip text)",
+      "fg": "slot-3",
+      "bg": "surface",
+      "class": "text"
+    },
+    {
+      "name": "slot-4 on surface (outlined chip text)",
+      "fg": "slot-4",
+      "bg": "surface",
+      "class": "text"
+    },
+    {
+      "name": "slot-5 on surface (outlined chip text)",
+      "fg": "slot-5",
+      "bg": "surface",
+      "class": "text"
+    },
+    {
+      "name": "slot-6 on surface (outlined chip text)",
+      "fg": "slot-6",
+      "bg": "surface",
+      "class": "text"
+    },
+    {
+      "name": "slot-7 on surface (outlined chip text)",
+      "fg": "slot-7",
+      "bg": "surface",
+      "class": "text"
+    },
+    {
+      "name": "slot-8 on surface (outlined chip text)",
+      "fg": "slot-8",
+      "bg": "surface",
+      "class": "text"
+    }
+  ]
+}

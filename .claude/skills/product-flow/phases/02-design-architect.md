@@ -29,7 +29,13 @@ requirement, and the proof stays on the founder's machine.
 **The design pack:** the identity and its deciding sentence, the key screens
 in every state of their matrix, the proof (local, opened on the founder's
 machine), the review's findings and what was fixed, the forks taken since the
-bet, and what is still unvalidated with real users.
+bet, and what is still unvalidated with real users. The last item reads
+`product/11-usability-test-plan.md`: it names which of the plan's tasks were
+tested and which remain untested, quoting the plan's status with its
+numbers. It reads `run` only when the Result carries the participant count and
+the three measures as numbers; otherwise it treats the plan as `planned`. A
+`skipped` plan is quoted with its reason. A plan at `planned` or `skipped`
+leaves every task untested.
 
 **The design gate.** The founder reviews the designed product. A yes lets
 Architect build on it; named changes are made, then the run continues

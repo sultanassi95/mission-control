@@ -34,7 +34,9 @@ flowchart LR
 label: sourced with a date, [UNVERIFIED], proto-persona, untested, draft.>
 
 **What the bet still rests on, untested:** <the value and usability risks and
-anything unverified, stated plainly>
+anything unverified, stated plainly. For usability, cite
+`11-usability-test-plan.md`'s status with its Result's numbers, not the word
+alone; a plan at `planned` or `skipped` is untested>
 
 ## Forks taken since the last gate
 
@@ -47,6 +49,8 @@ anything unverified, stated plainly>
 | Criterion | Status | Evidence |
 |---|---|---|
 | <from the brief> | <clear / at risk / tripped> | <link> |
+
+<!-- A criterion whose test did not run is `at risk`, never `clear`. -->
 
 ## Spend
 

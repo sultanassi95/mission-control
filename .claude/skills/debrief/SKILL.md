@@ -104,9 +104,10 @@ Invoke `/learn-from-session`. It scans the session, runs every candidate
 through its 8-rule critique gate, and routes survivors to the right store
 (session memory vs `_command/learning/`). Before it runs, gather the day's
 DURABLE candidates: each mission-flow run appends its lesson-candidate
-one-liners to its ticket's evidence log (the chat report does not survive
-compaction), so read the evidence logs of today's touched ticket folders and
-feed those candidates into the same critique gate - they get no special
+one-liners to its plan's Lesson candidates section, `plan.md` in the ticket
+folder (the chat report does not survive compaction), so read the plans of
+today's touched ticket folders, and the evidence log of a ticket that
+predates the plan, and feed those candidates into the same critique gate - they get no special
 treatment and die by default if the gate rejects them. The debrief is not
 complete until it has run and reported.
 

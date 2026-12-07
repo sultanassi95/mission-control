@@ -3,8 +3,10 @@
 ```mermaid
 flowchart LR
   D["doctrine/<br/>principles · discipline · deviations"] --> OS["the operating system<br/>(CONSTITUTION's governance floor)"]
-  T["templates/<br/>16: front · spoke · board · map · machine · register · progress · ticket · design · product"] --> SK["LIFTOFF · /new-front · /log-deviation · /debrief"]
+  T["templates/<br/>19: front · spoke · board · map · machine · register · progress · ticket · plan · review · design · product · usability"] --> SK["LIFTOFF · /new-front · /log-deviation · /debrief"]
   A["_adr.template.md · _record-schema.md"] --> SK2["/adr · sub-agent records · /spend"]
+  C["ci/<br/>PULL_REQUEST_TEMPLATE.md · claude-review.yml · claude-review-cap.sh"] --> R["an owned repository<br/>(installed by /new-front)"]
+  V["verify/web/<br/>contrast · axe · snapshots · run.sh"] --> U["a UI front's browser tests<br/>(wired by /design-adopt)"]
 ```
 
 Not a product, not a bootstrap - this folder is the framework's own
@@ -35,10 +37,27 @@ the templates the skills instantiate.
 | `_deviations-register.md.template` | `/log-deviation` | a project's `deviations.md` |
 | `_progress.md.template` | `/debrief` (first touch of a project) | a project's `progress.md` |
 | `_task.template.md` | `/triage`, `/mission-flow` Phase 2 | a ticket folder's `ticket.md` - criteria that name their evidence type, the declared terminal assertion, the Definition-of-Done checklist |
+| `_plan.template.md` | `/mission-flow` Phase 1 (an epic child's too, inside `/epic-flow` E7) | a ticket folder's `plan.md` - face, evidence, approaches, plan, test plan, pre-mortem, decisions taken, lesson candidates; one shape for every size of work, and the owner of the ticket's criteria and terminal assertion |
+| `_review.template.md` | written by hand until `/standards-adopt` derives it; read by `/mission-flow` Phases 4, 5 and 6 where one exists | `REVIEW.md` at that repository's root - the check commands, idioms and review questions the repository holds itself to, each entry sourced to a `file:line` in its own code (`framework/engineering-standard.md`) |
 | `_epic-fragment.template.md` | `/epic-flow` E3 | one fragment brief inside an epic's `30-fragments/` - the state machine an epic run reads between children |
 | `_design.template.md` | a UI front's first design-shaped ticket; `/mission-flow` Phase 1 | an app's `DESIGN.md` - identity, tokens, components, the six-state matrix, platform, quality bar (`framework/design-standard.md`) |
 | `_product-brief.template.md` | `/product-flow` Phase 0 | a product's one-page frame - problem, who has it, the job, the success metric, constraints, kill criteria, non-goals; read first on resume |
 | `_gate-pack.template.md` | `/product-flow` at each of its five gates | one decision on one page - the recommendation, the evidence with its labels, forks taken, kill criteria, spend, what the gate grants, founder actions needed now and to start now |
+| `_usability-test-plan.template.md` | `/product-flow` Discover | `product/11-usability-test-plan.md` - tasks, participants, the measure, the kill criterion, the result when run |
+
+## ci/ - what an owned repository installs
+
+| File | What it does, where it installs |
+|---|---|
+| `PULL_REQUEST_TEMPLATE.md` | the house PR body: what changed, why, how it was proven, what it leaves; `/new-front` copies it to `.github/PULL_REQUEST_TEMPLATE.md` so a PR opened by hand pre-fills it; `tools/tests/kit-ci.tests.sh` keeps this repository's copy identical |
+| `claude-review.yml` | the pull request reviewer: summoned by a comment that mentions `@claude` from an owner, member or collaborator, reads the repository's `REVIEW.md` as its criteria, posts comments only; capped by size before any model call; inert with one `DEGRADED:` line until the owner adds the `ANTHROPIC_API_KEY` secret. `/new-front` copies it to `.github/workflows/`; `tools/tests/kit-ci.tests.sh` keeps the copy identical |
+| `claude-review-cap.sh` | the reviewer's size cap, host-neutral: `<files> <lines>` in, exit 0 under the caps, 3 over (prints the skip comment), 2 usage; the caps are the workflow's `MAX_FILES` and `MAX_DIFF_LINES`. `/new-front` copies it to `.github/`; proven by `tools/tests/claude-review-cap.tests.sh`; kept identical by `tools/tests/kit-ci.tests.sh` |
+
+## verify/ - what a UI front installs for the design standard's gates
+
+| Folder | What it does, where it installs |
+|---|---|
+| `web/` | the browser harness: `playwright.config.mjs`, `axe.spec.mjs`, `snapshot.spec.mjs` and `contrast.spec.mjs`, all reading one `verify.config.json` the front fills from its DESIGN.md (views, sizes, themes, token file, contrast pairs); `run.sh` runs contrast, then axe and the snapshots, or prints `DEGRADED: playwright unavailable - axe and snapshots skipped` when no browser can launch. `/design-adopt` step 4 has a front copy the folder into its browser test path and record the first baselines outside the repository; proven on `tools/app/verify/web` by `tools/tests/verify-web.tests.sh`, which also holds the installed copy identical. Its README names the three gates |
 
 ## Root files
 

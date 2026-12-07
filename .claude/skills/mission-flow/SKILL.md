@@ -3,15 +3,15 @@ name: mission-flow
 description: >-
   The standard playbook for turning a bug, task, or enhancement into a
   checks-green PR on any front. Runs the fixed sequence, Phase 0 to 8: classify,
-  investigate (systematic debugging OR brainstorming), ticket, branch,
+  investigate and plan (systematic debugging OR brainstorming), ticket, branch,
   phase-commits, code review with fixes, local verification gauntlet, PR,
   link back and capture what the ticket taught about the front. Works with
   Jira, GitHub Issues, or no tracker at all. Runs
-  autonomously end to end within the invocation's scope, stopping only on
-  critical misalignment or a blocking impediment. Use whenever the founder
-  types /mission-flow - with or without flags - and gives a description of
-  a defect / task / enhancement plus a tracker reference (or says
-  trackerless).
+  autonomously end to end within the invocation's scope, stopping only at
+  the plan gate, on critical misalignment or on a blocking impediment. Use
+  whenever the founder types /mission-flow - with or without flags - and
+  gives a description of a defect / task / enhancement plus a tracker
+  reference (or says trackerless).
 ---
 
 # Mission Flow
@@ -42,10 +42,17 @@ skip a phase, never reorder, never invent new phases.
   invocation: before creating the ticket, and before creating the PR. Off
   by default. Reach for it when the task is genuinely underspecified and
   you want to see the draft before it lands, not as routine practice.
-- **`--full-auto` (optional flag; alias: `--auto`).** Accepted and has no
-  effect: autonomous execution is the default. Retained so existing
-  invocations keep parsing. It does not affect the triggers in "When the
-  flow stops", which apply regardless of any flag.
+- **`--auto` (optional flag; alias: `--full-auto`).** Fully autonomous
+  unless blocked. Every genuine fork is settled by the orchestrator and
+  logged: written into the plan's Decisions taken with the alternative and
+  the reason, and surfaced the three other ways "When the flow stops" lists.
+  The plan gate passes at every size with the choice stated, and the run
+  stops only on the blocking-impediment table. `--auto` changes the
+  critical-misalignment table's last column and never the blocking table.
+  `--confirm` keeps its two gates and may be combined with it. An epic
+  child runs as `--auto` when its epic was invoked with `--auto`; under a
+  lock given without it, the child's forks follow epic-flow's rubric, and
+  the lock still passes the plan gate.
 - **`--inline` (optional flag).** Runs every phase in one context, the way this
   flow worked before it delegated. Reach for it to compare cost on the same
   ticket, or when a ticket is too small for a dispatch to pay for itself. It
@@ -78,25 +85,41 @@ sign-off, and it does not check in at phase boundaries. Autonomy is the
 default, not a flag. A ticket draft the flow is confident in gets created; a
 PR body the flow is confident in gets opened.
 
-It stops for exactly two reasons.
+It stops for two reasons, and once more at the plan gate on M and L work
+without `--auto`, outside an epic. No flag waives the blocking impediments;
+the critical misalignments resolve under `--auto` as their last column says.
 
 **Critical misalignment** - what is about to ship diverges from what was
 asked. STOP, name which of the four it contradicts, present the choice, and
-wait. The triggers are exhaustive:
+wait. Under `--auto` the run does not stop here: each row resolves as its
+last column says. The triggers are exhaustive:
 
-| Trigger | What it contradicts |
-|---|---|
-| Evidence shows the requested mechanism is unsafe or will not achieve the goal | the prompt |
-| A genuine design fork the request does not settle: a data-model or schema choice, a cross-cutting behaviour matrix (Phase 1) | the plan |
-| The ticket's acceptance criteria cannot be satisfied as written | the given ticket |
-| Scope found mid-flow materially exceeds what was described | the idea for the ticket |
-| The base branch already contains the work (Phase 1's delivered-probe hit) | the idea for the ticket |
-| An irreversible or outward-facing action is required that this invocation does not cover: a merge, a production write, a message to a third party | the prompt |
+| Trigger | What it contradicts | Under `--auto` |
+|---|---|---|
+| Evidence shows the requested mechanism is unsafe or will not achieve the goal | the prompt | the evidence-backed alternative that achieves the goal ships, logged; with no alternative that achieves the goal, it is a blocking impediment, reported |
+| A genuine design fork the request does not settle: a data-model or schema choice, a cross-cutting behaviour matrix (Phase 1) | the plan | the orchestrator settles it, logged with the alternative and the reason |
+| The ticket's acceptance criteria cannot be satisfied as written | the given ticket | the plan's Face criterion is amended as a logged deviation, the verdict re-runs against the amended criterion, and the PR body and the ticket name the original criterion word for word with the follow-up item's id |
+| Scope found mid-flow materially exceeds what was described | the idea for the ticket | the described scope ships when it stands as a whole vertical slice without the excess, logged, the excess filed; when it cannot, this is a blocking impediment, reported |
+| The base branch already contains the work (Phase 1's delivered-probe hit) | the idea for the ticket | the run ends with the delivering commits named: an end, not a wait |
+
+Each resolution that ships under `--auto` is logged four ways, because a
+choice that lives only in a file nobody opens is a choice nobody reviewed:
+in the plan's Decisions taken; as one line in the run's output when it is
+taken; in the PR body's Root cause or Approach section (on a repository's
+own template, its nearest section; an epic child has no PR of its own: the
+epic's close lists it); and in the Phase 8 report, as a one-line `/adr`
+proposal. This skill owns both shapes, and epic-flow uses them. A Decisions
+taken entry carries the choice, the alternative, the reason and the
+evidence pointer. The line is
+`DECIDE · <key> · <the choice> · over <the alternative>`, and a decision
+settled under epic-flow's `--decide minor` rubric appends
+` · minor, passes all five`.
 
 **A blocking impediment** - the flow cannot proceed at all. STOP and report.
 These report an obstacle rather than asking to proceed, so no flag waives
-them. The founder may unblock or waive one after it is reported, which is
-their call on a reported obstacle, never a gate the flow opens on its own:
+them, `--auto` included. The founder may unblock or waive one after it is
+reported, which is their call on a reported obstacle, never a gate the flow
+opens on its own:
 
 | Phase | Impediment |
 |---|---|
@@ -105,13 +128,36 @@ their call on a reported obstacle, never a gate the flow opens on its own:
 | 3 | the working tree is dirty (the stop-with-inventory), or the ticket branch cannot be cleanly created |
 | 6 | the local stack genuinely cannot be brought up |
 | any | a phase's gate fails |
+| any | an irreversible or outward-facing action is required that this invocation does not cover: a merge, a production write, a deploy, a message to a third party |
 
 A missing or over-cap record and a failed dispatch are instances of "a
 phase's gate fails" - covered, not additions. Anything not on these two lists
-is not a reason to stop. A phase boundary is
+or at the plan gate below is not a reason to stop. A phase boundary is
 not a check-in, a draft is not a submission, and a decision the request
 already settled is not re-opened. `--confirm` adds back the two ticket and PR
 gates for one invocation without changing either list.
+
+**The plan gate** - after Phase 1 and before Phase 2, by the size on the
+plan's face:
+
+| Run | At the plan gate |
+|---|---|
+| M or L, without `--auto`, outside an epic | the plan is presented in one message (the approaches with what each trades off, the recommendation, the pre-mortem's one line) and the run waits for the founder's word |
+| S | passes, the choice stated in one line |
+| any size under `--auto` | passes, the choice stated in one line |
+| an epic child | passes at every size: the pass is one of the overrides its epic's E7 hands it (`.claude/skills/epic-flow/SKILL.md`) |
+
+Passing `--auto` is the founder's delegation, for this invocation only, of
+the plan's approval and of each fork the misalignment table resolves; the
+four-way log is the founder's review of that delegation, and every `/adr`
+stays founder-approved. The founder's word approves an M or L plan run
+without `--auto`; the invocation itself approves an S plan; an epic child's
+plan is approved by its epic's lock. Approval sets the plan's
+`status: approved`. A plan the founder sends back is revised and presented
+again, once per revision, until approved. While an M or L plan waits for the
+word, the gate message names the plan's scratchpad path, and a resumed
+session reads it from there before anything else; Phase 2 moves it as usual
+once approved.
 
 ## The execution surface - one session task per phase
 
@@ -138,9 +184,9 @@ where this flow complies with it instead of describing it.
 
 | Phase | Disposition | Routing (`roles.md`) | Why |
 |---|---|---|---|
-| 0 classify | inline | - | one decision, reads nothing |
-| 1 investigate | **dispatched** | mid · high (bug) / mid · medium (task) | the largest reading surface in the flow |
-| 2 ticket | inline | - | the ticket is the plan, and holding the plan is what the orchestrator is for |
+| 0 classify | inline | - | one decision, reads the description and the surfaces it names |
+| 1 investigate | **hybrid** | mid · high (bug) / mid · medium (task) | the investigator is dispatched (the largest reading surface); the plan is written inline, the judgment only the orchestrator holds |
+| 2 ticket | inline | - | drafted from the plan the orchestrator already holds |
 | 3 branch | **never delegated** | - | a git write, and hard rule 8's upstream check lives here |
 | 4 implement | **dispatched**, one per logical unit | mid · high; frontier for load-bearing logic | mechanical once the approach is settled |
 | 5 review | **dispatched** | per Phase 5's own sizing ladder | already the pattern; that ladder is the single source for reviewer count and tier |
@@ -196,14 +242,16 @@ in the format `framework/kit/_record-schema.md` specifies, filename included.
 entire mechanism by which its context stays small, and skipping it turns a
 dispatch into a detour that costs more than doing the work inline.
 
-**Phase 1 dispatches before that folder exists.** The ticket folder is created in
-Phase 2, and on the trackerless path the `<ID>` in its name is not even assigned
-until then, so a Phase-1 record has nowhere to land. It goes to the session
-scratchpad, which is where temp artifacts belong anyway, and Phase 2 moves it
-into `records/` as it creates the folder - and VERIFIES the move landed: a
-Phase-1 record absent from `records/` at that point stops the phase, because
-the ticket about to be drafted is built on it. Any phase dispatched before Phase 2
-follows the same route.
+**Phase 1 dispatches before that folder exists.** The ticket folder is created
+in Phase 2, and on the trackerless path the `<ID>` in its name is not even
+assigned until then, so a Phase-1 record has nowhere to land. It goes to the
+session scratchpad, which is where temp artifacts belong anyway, and so does
+the `plan.md` Phase 1 writes beside it. Phase 2 moves both as it creates the
+folder, the record into `records/` and the plan to the folder's root, and
+VERIFIES both landed: a dispatched Phase-1 record or the plan absent at that
+point stops the phase (an `--inline` run produces no record; its plan must
+still land), because the ticket about to be drafted is built on them. Any phase
+dispatched before Phase 2 follows the same route.
 
 The rules that make a record safe to integrate from live in
 `_record-schema.md`, because they bind every skill that dispatches and not just
@@ -224,9 +272,10 @@ keeping an investigating agent write-free costs, and it is cheap.
 **A record over cap, or absent, stops the phase.** Check the line count before
 integrating anything. The remedy is re-decomposition, never a bigger cap: an
 over-cap record means the brief was scoped too wide, and accepting it hands the
-orchestrator the second context this whole arrangement exists to avoid. Note the
-honest limit - nothing mechanical enforces the cap, so it holds only while the
-orchestrator actually checks.
+orchestrator the second context this whole arrangement exists to avoid.
+`tools/record-check.sh` fails a record past the cap and Phase 4 runs it before a
+record is read, so the cap is checked mechanically; the remedy stays
+re-decomposition.
 
 **A dispatch that returns `status: failed` also stops the phase.** Read the
 reason, then choose: re-dispatch with an agent type that has the missing
@@ -286,8 +335,10 @@ agent.** That is detection rather than prevention, and it is the last line.
 
 **The identity header.** Sub-agents inherit neither `CONSTITUTION.md` nor the
 project `CLAUDE.md`, so every dispatch leads with a header: front, repo, trust,
-path, current branch, the git rule, the IO contract, and one platform line from
-`_command/machine.local.md`. Compose it ONCE per invocation from the spoke and
+path, current branch, the git rule, the IO contract, one platform line from
+`_command/machine.local.md`, and the repository's `REVIEW.md` where one exists
+(the shape is `framework/kit/templates/_review.template.md`) or the line
+`no REVIEW.md in this repository`. Compose it ONCE per invocation from the spoke and
 reuse it for every dispatch in that flow - assembling it per dispatch is how a
 field ends up blank. A spoke with blank required fields is not dispatch-ready:
 the flow stops there rather than dispatching an agent that is acting as nobody.
@@ -355,11 +406,22 @@ estimate.
 
 ## Phase 0 - Classify the work
 
-> **Skills in play:** routes to `superpowers:systematic-debugging` (bug) or
+> **Skills in play (examples; the Phase 0 enumeration is the roster for this run):**
+> routes to `superpowers:systematic-debugging` (bug) or
 > `superpowers:brainstorming` (task/enhancement); epic-sized exits to
 > `/epic-flow`; `/triage` upstream shares this vocabulary. The UI-shaped call
 > below decides whether Phases 1 and 5 bring in `/design-adopt`,
 > `/design-new --comp` and `/design-review --mode diff`.
+
+**Enumerate first.** Before classifying, list what is installed that bears on
+the surface the ticket touches: the skills (project and plugin skills, as the
+session lists them) and the connected servers (the session's server list), and
+what was looked for and not found. Name only what bears on
+the surface, never the whole list. A skill or server the flow remembers but
+the session does not list is absent, and an absent one is said, never assumed.
+The announcement carries the result in the one-line shape
+`consulted: <skills, servers>; absent: <what was looked for and not found|none>`;
+the absent half is always written, `none` when nothing looked for was missing.
 
 Classify with the same five-kind vocabulary `/triage` uses at intake - one
 classification language from inbox to PR. Pick one:
@@ -400,21 +462,36 @@ Phases 1 and 5, and they act only on the front and project this invocation
 names: a design skill never reads another front's repo as a reference, a
 pilot or a test bed.
 
+**Size, risk class and altitude, every class that stays in the flow.** They
+become the plan's frontmatter. **Size** is S, M or L, judged from the
+description and the surface it touches: S fits one sitting and one unit, M is
+several units or one shared surface, L crosses a boundary another team or
+repository owns and is usually the epic-sized exit. **Risk class** is any of
+auth, external-input, data-path, deploy-path, or none, from the surfaces the
+description names. **Altitude** is unit, integration or e2e, with one line of
+why. The whole announcement is one line, so a misroute is contestable:
+"<class>: <rationale> · UI-shaped: <yes|no> · size: <S|M|L> · risk:
+<classes|none> · altitude: <unit|integration|e2e> - <why> · consulted:
+<skills, servers>; absent: <what was looked for and not found|none>".
+
 **Reclassification.** Phase-1 evidence that flips the class (a "task" that is
 really a defect; a "bug" that is really an undecided product behaviour)
 re-enters this phase: announce the new classification with its rationale and
 continue on the SAME ticket - one issue = one ticket, however many
 classifications it takes (`_command/learning/04`). The Phase-1 discipline
-switches with it; work already done remains evidence.
+switches with it; work already done remains evidence. Phase-1 evidence that
+moves size, risk class or altitude re-announces it the same way.
 
-## Phase 1 - Investigate (produces: root cause OR agreed approach)
+## Phase 1 - Investigate (produces: plan.md)
 
-> **Skills in play:** `superpowers:systematic-debugging` (bug path) ·
+> **Skills in play (examples; the Phase 0 enumeration is the roster for this run):**
+> `superpowers:systematic-debugging` (bug path) ·
 > `superpowers:brainstorming` (task path) · `feature-dev:code-explorer` for
 > task-path reading (the bug path dispatches the Bash-carrying investigate
 > row) · `/map-front`'s `_map.md` read for blast radius · for UI-shaped
 > work, `/design-adopt` (no DESIGN.md yet) and `/design-new --comp` (a new
-> view or pattern).
+> view or pattern) · `framework/kit/templates/_plan.template.md`, the shape
+> the phase's deliverable takes.
 
 **Step zero, both paths: read the front before deciding anything
 (`_command/learning/26`).** Open the front's hub, the repo's spoke and the
@@ -430,133 +507,143 @@ as a finding; when it happens, date the existing note instead of adding one.
 
 **First move, both paths: is this already delivered? (the ORCHESTRATOR runs
 this inline, before any dispatch - one command that can end the flow should
-not cost a dispatch.)** Before investigating, search the base branch's history for the ticket key and the feature's terms -
+not cost a dispatch.)** Before investigating, search the base branch's
+history for the ticket key and the feature's terms -
 `git log origin/<base> --grep=<key|terms>` - plus one targeted look at the
 surface itself. On two real epics, 3 of 8 tickets were already delivered
 before work started, caught only by exactly this probe. One command, and it
 kills a whole flow's spend. A hit is a stop-with-evidence: present the
-delivering commit(s); the founder decides whether anything remains.
+delivering commit(s); the founder decides whether anything remains (under
+`--auto`, the run ends there with the commits named).
 
-**Dispatched.** One investigator, whose record is what Phase 2 builds the
-ticket from - typed by what the path needs, per the dispatch-safety table:
-the BUG path's duties run commands (telemetry pulls, repro, data-path probes),
-so its default is the investigate row - `Bash`, no `Edit`/`Write`; the TASK
-path's reading-and-mapping default is a read-only explorer
-(`feature-dev:code-explorer` where available), escalated to the investigate
-row only when its probes genuinely need a shell. A read-only agent cannot run
-the phase's commands, so it is never the bug path's default. Split into two
-investigators only when a ticket has
-genuinely independent sub-questions.
+**Dispatched.** One investigator, whose record answers the Evidence checklist
+below and so feeds the plan's Evidence section - typed by what the path
+needs, per the dispatch-safety table: the BUG path's duties run commands
+(telemetry pulls, repro, data-path probes), so its default is the investigate
+row - `Bash`, no `Edit`/`Write`; the TASK path's reading-and-mapping default
+is a read-only explorer (`feature-dev:code-explorer` where available),
+escalated to the investigate row only when its probes genuinely need a shell.
+A read-only agent cannot run the phase's commands, so it is never the bug
+path's default. Split into two investigators only when a ticket has genuinely
+independent sub-questions. The investigator's record is checked with
+`bash <workspace>/tools/record-check.sh <record path> --kind research`
+(`<workspace>` is this repository's root, where `tools/` lives) before it is
+read, the way Phase 4 checks an implementer's.
 
-**For bugs (via systematic debugging):** reproduce, gather evidence at
-every component boundary, trace to the root cause, paste literal proof.
-**NO fixes yet - the Iron Law.**
+- **For bugs (via systematic debugging):** reproduce, gather evidence at
+  every component boundary, trace to the root cause, paste literal proof.
+  **NO fixes yet - the Iron Law.**
+- **For tasks/enhancements (via a brainstorming discipline, dispatched):**
+  the flow is autonomous, so there is nobody to "align with" mid-run and the
+  text does not pretend otherwise. The investigator returns the candidate
+  approaches it sees (what's in scope, what's not) and the open forks; the
+  orchestrator weighs them and decides. A genuine fork - a data-model or
+  schema choice, an unsafe or unsettled mechanism, product-visible behaviour
+  the request does not settle - routes to the misalignment stop. A trivial
+  fork is settled by the orchestrator, with the choice and its rationale
+  written into the plan's Decisions taken.
 
-**Real telemetry first (deployed fronts).** When the front runs a deployed
-backend with an observability surface - prod logs (CloudWatch / App Runner /
-etc.), an error tracker, or metrics - pull the ACTUAL server error and its
-frequency + latency signature as PRIMARY evidence before theorizing from
-source. The literal error usually names the failing layer in one query and
-refutes the plausible-but-wrong guess (a status-guard theory died this way on
-a real ticket: the guards were fine; the real cause was `raw-body: request aborted`
-500s from instance saturation, visible only in the logs + metrics). Confirm
-read access up front (it may need an interactive cloud login the founder runs);
-keep any confidential payloads in the session scratch, never in `_command/`.
+### Evidence - the checklist the investigator answers
 
-**Data-path work gets the two probes (`_command/learning/06`, `/08`).** When
-the ticket touches a data path, trace from the CODE to the concrete inputs -
-the manifest, config, or query that names them - and resolve ONE real
-identifier end to end before building on anything (a bucket listing is a hint,
-not the input set; a whole benchmark was once built on files the app never
-reads). And before any bulk retrieval or mutation, run it against exactly ONE
-item and inspect the payload - a wrong pointer or schema assumption is almost
-always wrong for the entire set.
+The record answers each item, or says in one line why it does not apply.
 
-**UI-shaped tickets are designed before they are built (both paths,
-`framework/design-standard.md`).** A ticket is UI-shaped when it adds or
-changes something a user sees: a view, a component, a state, copy, layout.
-For those, Phase 1 reads the front's DESIGN.md beside the spoke (a UI front
-without one runs `/design-adopt --front <this front>` first, in this ticket,
-before any change), and the approach carries a comp of each touched view plus
-its row of the six-state matrix: empty, loading, error, long content,
-direction, narrow. `/design-new --comp <view>` draws it at the
-design-direction row of `framework/roles.md`, never the implementer at
-Phase 4; an implementer handed no comp is handed a layout decision it was not
-briefed for. A design fork the DESIGN.md does not settle - a new view
-pattern, a new component, a change to the identity - routes to the
-misalignment stop like any other genuine fork.
+- **Real telemetry first (deployed fronts).** Confirm read access (an
+  interactive login is the founder's to run), then pull the ACTUAL prod error,
+  frequency and latency from logs, error tracker or metrics before theorizing
+  from source; payloads stay in the session scratch. Lived: a status-guard
+  theory died to `raw-body: request aborted` 500s.
+- **Data paths get the two probes (`_command/learning/06`, `/08`).** Resolve
+  ONE real identifier end to end, from the code to the manifest, config or
+  query naming the inputs (a benchmark was once built on files the app never
+  reads); run any bulk retrieval or mutation on ONE item first and inspect it.
+- **The requested mechanism, against ground truth (`_command/learning/02`).** A
+  fix directive is a hypothesis: honor the GOAL, check the mechanism against
+  real capacity, config and schema. Lived: "raise concurrency 8 -> 32" was
+  unsafe and ineffective.
+- **The existing pattern per touched surface (source first, all 13 layers).**
+  Reference order: (1) this project's patterns, with its `REVIEW.md` as their
+  written form where one exists; (2) sibling projects on the front; (3) the
+  front's declared quality profile as override and tie-break. Deviating is a
+  decision the plan states.
+- **Cross-cutting behaviour.** A fix that grows into a MATRIX (status x role, a
+  permission surface): audit the current behaviour from the gating code and,
+  where its dispatch row allows, the running UI, present current-versus-target,
+  and stop for the per-cell sign-off: the misalignment stop, not a new one.
+  Lived: "closed cases are read-only" grew into a controls-leak pass.
+- **Production-execution reality.** Reachability (a VPC-private datastore
+  changes by a migration on the deploy path), where it runs (scheduler, worker,
+  deploy path), what exists (secrets, roles, network, hooks; read `infra/` and
+  the spoke). Lived: a prod backfill shipped as an unrunnable laptop script.
+- **Blast radius (mapped fronts).** A surface on an INBOUND edge of the front's
+  `_map.md` is a breaking-risk change: name the dependents, and each gets its
+  own task per `framework/task-board.md`, or the founder accepts the risk in
+  writing.
+- **UI-shaped: designed before built (`framework/design-standard.md`).** Does
+  the front have a DESIGN.md? Which views does the ticket touch? Which of the
+  six-state matrix states (empty, loading, error, long content, direction,
+  narrow) apply to each? The comps come from the orchestrator (the plan,
+  below), never from the Phase 4 implementer.
 
-**For tasks/enhancements (via a brainstorming discipline, dispatched):** the
-flow is autonomous, so there is nobody to "align with" mid-run and the text
-does not pretend otherwise. The investigator returns a PROPOSED approach
-(what's in scope, what's not, one or two concrete design choices) plus an
-explicit list of open forks. A genuine fork - a data-model or schema choice,
-an unsafe or unsettled mechanism, product-visible behaviour the request does
-not settle - routes to the misalignment stop. A trivial fork is settled by
-the orchestrator, with the choice and its rationale written into the record.
+The orchestrator copies the answers into the plan's Evidence section: what
+exists, the delivered probe's result, the data path resolved once, the existing
+pattern per surface, and on the bug path, the root cause with its literal
+proof, the repro, expected and actual. Answers that bind the work itself (how
+it runs in prod, a task per dependent, the views to comp) become Plan steps.
 
-**Verify the requested mechanism against ground truth (both paths).** A
-literal fix directive is a hypothesis about mechanism, not a settled design:
-honor the GOAL, and check the mechanism against the system's real numbers and
-shape (capacity, config, schema) before adopting it as the approach. On a real
-ticket that said "raise concurrency 8 -> 32", the arithmetic showed the
-instruction was both unsafe and ineffective, and the evidence-backed
-alternative is what shipped (`_command/learning/02`).
+### The plan - written inline by the orchestrator
 
-**Record the project's existing pattern (both paths - source first, all 13
-layers).** For every surface the ticket touches - UI components and tokens, UX
-interaction idiom, logging/metric idiom, API shape - the investigator records
-what THIS project already does, as part of the approach. The reference order
-for any design choice: (1) this project's existing patterns; (2) sibling
-projects on the front, when this project is new or the surface is novel;
-(3) the front's declared quality profile as override and tie-break. Deviating
-from the reference is a decision the ticket must state, never a default the
-diff quietly takes.
+The orchestrator writes `plan.md` from
+`framework/kit/templates/_plan.template.md` into the session scratchpad,
+beside the Phase-1 record; Phase 2 moves both (the record protocol above). It
+is never dispatched: the approaches and the decision between them are
+judgment that only the orchestrator holds across the ticket and the front.
+The shape is the template's; these are the judgment rules it does not carry.
 
-**Cross-cutting behaviour change (audit before you proceed).** When a ticket
-expands from a point fix into a change across a MATRIX - every status x role, a
-whole permission surface, controls that must match state - the design fork is
-not one choice, it is the entire target matrix. That is critical misalignment
-with the plan: stop and settle it. Never carry a fix forward autonomously when
-its correct end-state is still an undecided product decision. First AUDIT the
-actual current behaviour from real evidence (read the gating code; drive the
-running UI), present a current-state-vs-target matrix, and get the founder's
-per-cell sign-off. THEN implement the agreed matrix. (Lived: a narrow "closed
-cases are read-only" fix the founder expanded into a full controls-leak pass
-across every case status x viewer role.)
+- **Face:** size, risk class and altitude from Phase 0 go in the frontmatter.
+  An epic child's Face points at its fragment brief for the criteria and
+  outputs instead of restating them.
+  - **Verifiable criteria** - each acceptance criterion names its evidence
+    type, one of the types the template lists, as it is written. Phase 5's
+    per-criterion verdicts are mechanical only when the criterion said up front
+    what satisfies it; "works correctly" can never earn a `met`.
+  - **The terminal assertion** - one line naming the command that proves the
+    artifact the user consumes. Declared here, executed at Phase 6, which owns
+    the swap rule.
+  - **Parent output claims** - when the parent declares an output list (an epic
+    implementing a plan phase), name which outputs THIS ticket claims: a phase
+    split across tickets silently drops what no ticket claimed
+    (`_command/learning/17`).
+  - **Telemetry for new critical paths** - a new user-critical path names its
+    log line, metric or alarm as a criterion, in the project's own idiom: nine
+    production alarms once shipped that had never notified anyone
+    (`_command/learning/16`).
+- **Approaches** each say what they trade off and end `Recommended: <n>`;
+  **Plan** steps carry an owner and a state.
+- **Test plan:** the planted bug is the one assertion that will be broken on
+  purpose to prove its red, which Phase 4 then does.
+- **Pre-mortem:** one paragraph written as if the work already failed, then the
+  line in the plan it names and the change made.
+- **Decisions taken** and **Lesson candidates** start as "none" and fill
+  through the run: Decisions taken as forks settle (each trivial fork with the
+  alternative and the reason; a genuine fork still routes to the misalignment
+  stop), Lesson candidates at Phase 8.
+- **UI-shaped:** the ORCHESTRATOR dispatches
+  `/design-adopt --front <this front>` where there is no DESIGN.md and
+  `/design-new --comp <view>` per touched view, at the design-direction row of
+  `framework/roles.md`, before plan.md is final, and records their Plan steps
+  as `done`. A design fork the DESIGN.md does not settle routes to the
+  misalignment stop.
 
-**Production-execution reality (decide HOW it runs in prod, at ticket time).**
-Before settling the approach, establish how the change will actually execute in
-the DEPLOYED environment, not just locally - the runtime path and its
-constraints. A solution that works on the laptop but cannot run in prod is a
-planning defect, and the cheapest place to catch it is here, not in review or
-after merge. If the work touches prod data, infra, a job, or anything beyond a
-pure code change, name the execution mechanism in the ticket and design to it:
-- **Reachability:** is the prod datastore VPC-private (reachable only in-VPC),
-  behind a bastion, or public? A one-off prod data change on a VPC-private RDS
-  is a data MIGRATION run by the migrate-on-deploy mechanism, never a laptop
-  `npm run` script that has no route to it.
-- **Where it runs:** a job runs where the scheduler/worker runs; a migration
-  runs via the deploy path; a backfill uses the project's established in-VPC
-  path. Match the design to that, not to local convenience.
-- **What exists:** the secrets, roles, network, and deploy hooks the change
-  will rely on. If you don't know the deployed topology, read the infra
-  (`infra/`, the spoke, machine profile) BEFORE choosing the design.
-The failure this prevents: shipping a prod backfill as an unrunnable laptop
-script because the ticket never asked "how does this reach prod?"
+Deliverable: plan.md, every section filled or saying in one line why it does not apply.
 
-**Blast radius (mapped fronts):** if the project's front has a
-`_map.md`, read it. A change touching a surface on any INBOUND edge is a
-**breaking-risk change**: name the impacted dependents in the ticket,
-and per the cross-front pattern (`framework/task-board.md`) each
-affected project gets its own task - or the founder explicitly accepts
-the risk, in writing, in the ticket.
-
-Deliverable: a paragraph the Phase-2 ticket description can be built on.
+**Then the plan gate.** Before Phase 2 the plan passes the plan gate in
+"When the flow stops", which is where its `status:` moves from `draft` to
+`approved` (the values `framework/kit/templates/_plan.template.md` lists).
 
 ## Phase 2 - Ticket (produces: a tracked unit of work, In Progress)
 
-> **Skills in play:** none - the template, the tracker API, and the
+> **Skills in play (by design; the Phase 0 enumeration adds nothing here):**
+> none - the template, the tracker API, and the
 > leak-guard hook are the floor. Bolting a skill on here for its own sake is
 > the two-controls-one-job anti-pattern.
 
@@ -632,57 +719,67 @@ _command/portfolio/<front>/[<project>/]tasks/<ID>-<slug>/ticket.md
 where `<ID>` is the tracker key (`ACME-113`, `#214`) or the native task id
 (`T-NNN`). See `framework/task-board.md` for the folder layout.
 
+**Move the plan in.** `plan.md` moves from the scratchpad into the folder,
+beside `ticket.md`, verified per the record protocol, and Phase 2 fills its
+`ticket:` frontmatter as it moves it: on the trackerless and new-Jira paths the
+key does not exist before this phase. When the folder already holds a `plan.md`
+(the already-tracked, EXTEND path), the old one is kept beside it as
+`plan-superseded-<YYYY-MM-DD>.md` with `status: superseded`, and its Decisions
+taken are carried into the new plan, never overwritten. `ticket.md` carries
+`> Plan: ./plan.md` directly under its tracker pointer, or as its first line
+where there is none, and that pointer replaces its Context, Acceptance criteria,
+Terminal assertion and Out of scope (the plan's Non-goals own it), as
+`_task.template.md`'s header comment says. The Definition of Done checklist and
+the evidence log stay.
+
 With an external tracker, replace Context / Acceptance criteria /
 Out-of-scope with the one-line pointer `> Tracked in: JIRA <KEY> - <url>`
 and **keep the Definition of Done checklist**. An EPIC CHILD (a `--parent`
 naming an epic that carries a fragment brief) points at the BRIEF instead -
-`> Tracked in: the epic brief - <path>` - and carries only the checklist and
-the evidence log: criteria and outputs live once, in the brief, whose
-`ticket:` field carries this child's key (one fact, one layer). The remote issue is where
+`> Tracked in: the epic brief - <path>`, with the plan line under it - and
+carries only the checklist and the evidence log: criteria and outputs live
+once, in the brief, whose `ticket:` field carries this child's key (one fact,
+one layer). The remote issue is where
 the work is tracked; this folder is where the work is measured, and the
 checklist is the only thing that makes the integration-truth floor
 enforceable per ticket rather than remembered. A ticket folder without
 `ticket.md` leaves that floor unenforced for that ticket, which is the
 common way a front ends up with tasks and no checklist at all.
 
-Draft with:
+Draft the tracker's issue (Jira, GitHub, the native board's body) FROM the
+plan; the content rules for criteria, the terminal assertion, parent output
+claims and telemetry are the Face's, in Phase 1, and are not restated here:
 - **Specific title** - a Conventional-Commits-friendly imperative that
   mirrors the eventual PR title.
-- **Comprehensive description** - context / evidence / repro / expected /
-  actual / proposed fix / test plan / acceptance criteria / out-of-scope /
-  references, plus a **rollout/execution mechanism** whenever the work runs in
-  or against prod (how it deploys and runs there - migration, job, backfill
-  path - per the Phase-1 production-execution check). No placeholders. (See
-  `framework/learning-seed/11-delivery-hygiene.md`.)
-
-- **Verifiable criteria** - each acceptance criterion names its evidence type
-  as it is written: a test, a command output, a `file:line`, or
-  `runtime - Phase 6`. Phase 5's per-criterion verdicts are mechanical only
-  when the criterion said up front what satisfies it; "works correctly" can
-  never earn a `met`.
-- **The terminal assertion** - one line naming the command that proves the
-  artifact the user consumes. Declared here, executed at Phase 6; a better one
-  discovered later is a logged deviation, never a silent swap.
-- **Parent output claims** - when the parent declares an output list (an epic
-  implementing a plan phase), name which of those outputs THIS ticket claims.
-  A phase split across tickets silently drops whatever no ticket claimed
-  (`_command/learning/17`); the claim line makes the remainder a visible diff.
-- **Telemetry for new critical paths** - a new user-critical path names its
-  log line / metric / alarm as an acceptance criterion, phrased in the
-  project's own idiom. Nine production alarms once shipped that had never
-  delivered a single notification (`_command/learning/16`); observability is
-  written down here or it does not exist.
+- **Comprehensive description** - the context of the ask; the Face's outcome,
+  criteria, terminal assertion, parent output claims and non-goals; the
+  Evidence, with the root cause, repro, expected and actual on the bug path;
+  the recommended approach; the test plan; references; plus a
+  **rollout/execution mechanism** whenever the work runs in or against prod
+  (the Plan steps that carry the production-execution answer). No placeholders.
+  (See `framework/learning-seed/11-delivery-hygiene.md`.)
 
 Create it. Under `--confirm`, present the drafted title and description
 first and wait for an explicit go.
 
 ## Phase 3 - Branch
 
-> **Skills in play:** none - doctrine executed inline by the orchestrator; a
+> **Skills in play (by design; the Phase 0 enumeration adds nothing here):**
+> none - doctrine executed inline by the orchestrator; a
 > git write is never delegated.
 
 **Never delegated.** This phase writes to git, and the upstream check below is
 hard rule 8.
+
+`bash <workspace>/tools/branch.sh <name> --base <base> --repo <repo path>` runs
+these four lines and prints the proof line or stops with the inventory (the
+workspace is this repository's root; the front's repo is never `.` there, so
+`--repo` is required). The lines stay here because the Controller guard's
+coverage test reads them, not the script. Its exits: 0 is the proof line; 1, 2
+and 3 (git refused, a usage or remote fault, a dirty tree) are the blocking
+impediment, so stop and report the lines it printed, nothing having changed;
+4 (the upstream names the base) is the correction the `--no-track` entry below
+describes.
 
 From the repo root:
 
@@ -714,18 +811,21 @@ git rev-parse --abbrev-ref '@{upstream}'  # must NOT name the base branch
   the upstream names before leaving this phase.
 - `base-branch` comes from the repo's spoke
   (`_command/portfolio/<front>/[<project>/]<project>.md`) if one exists;
-  fallback = `origin/main`. An explicit `--base <branch>` (or a
+  fallback = `main` (`branch.sh` takes a plain branch name and prefixes
+  `origin/` itself). An explicit `--base <branch>` (or a
   spoke-recorded `integration_branch`) overrides both. Native-board tickets: fill the task's
   `branch:` field and set state `in-progress` now.
-- `<type>` matches the intended commit prefix (`fix`, `feat`, `chore`,
-  `refactor`, `docs`, `test`).
-- `<key>` is the ticket key / issue number / WL id, lowercased;
-  `<kebab-slug>` is a short-hand of the summary. Example:
+- The enforceable naming rule is the script's name check (`tools/branch.sh`,
+  `NAME_RE`): `<type>/<key>-<kebab-slug>`, where `<type>` is the intended
+  commit prefix (`fix`, `feat`, `chore`, `refactor`, `docs`, `test`; `epic`
+  is epic-flow's only use), `<key>` the lowercased ticket key or issue number
+  and `<kebab-slug>` a short-hand of the summary. Example:
   `feat/tick-214-forward-invite-params`.
 
 ## Phase 4 - Implement (produces: 1-N phase commits, all green in isolation)
 
-> **Skills in play:** `superpowers:test-driven-development` ·
+> **Skills in play (examples; the Phase 0 enumeration is the roster for this run):**
+> `superpowers:test-driven-development` ·
 > `superpowers:using-git-worktrees` (the CLI-native EnterWorktree/ExitWorktree
 > tools are the mechanism) · `/log-deviation` before any unit's merge.
 > **Denied here:** `commit-commands:commit` - it appends the AI-attribution
@@ -745,14 +845,31 @@ own (`framework/task-board.md`, front placement). A Controller staffed by
 directory, and for a project's console, or a front's with one repo, that
 directory is the repo itself.
 
+The implement brief carries `REVIEW.md`'s commands, in check form, and its
+idioms where the header names one, so an implementer never guesses the house
+idiom; without one, the brief names the manifests it read instead. It also
+carries plan.md's Test plan, and the red it must prove is the plan's planted
+bug, the named assertion. The brief carries the schema's sweep questions
+(`framework/kit/_record-schema.md`, The sweep) and the record answers them as
+that section defines, ending with its NOT VERIFIED line.
+
 The orchestrator merges each unit's branch back into the ticket branch as its
-record arrives - fast-forward when one unit ran - because Phase 5's diff and
-Phase 7's push both read the ticket branch, and a commit that never lands there
-is a commit nothing reviews. Merge-back conflicts have a protocol: a trivial
-conflict (imports, adjacent additions at a shared anchor) the orchestrator may
-resolve, noting it in the tally; a semantic conflict re-dispatches the LATER
-unit rebased onto the updated ticket branch in a fresh worktree - the
-orchestrator integrates from records, it does not write code. The commit rules below bind the agent, and the
+record arrives carrying the sweep block (`framework/kit/_record-schema.md`, The
+sweep) - fast-forward when one unit ran - because Phase 5's diff and Phase 7's
+push both read the ticket branch, and a commit that never lands there is a
+commit nothing reviews. Each record runs through
+`bash <workspace>/tools/record-check.sh <record path> --kind implementer`
+(`<workspace>` is this repository's root, where `tools/` lives)
+before it is read, one line per broken rule with its line number. A record
+without the block, or with a PASS that carries neither a file:line nor a
+command's output (a GAP by the schema's definition, so the record is wrong, not
+read as one), goes back to its implementer once, for that line alone; a second
+record with it fails the gate. An exit 2 means the record is unparsable and goes
+back as such. Merge-back conflicts have a protocol: a trivial conflict (imports,
+adjacent additions at a shared anchor) the orchestrator may resolve, noting it
+in the tally; a semantic conflict re-dispatches the LATER unit rebased onto the
+updated ticket branch in a fresh worktree - the orchestrator integrates from
+records, it does not write code. The commit rules below bind the agent, and the
 orchestrator verifies every tree afterwards.
 
 **Bugs (TDD-shaped):**
@@ -824,7 +941,8 @@ recorded, never silently absorbed.
 
 ## Phase 5 - Code review
 
-> **Skills in play:** `/code-review --fix` (sized by the ladder) ·
+> **Skills in play (examples; the Phase 0 enumeration is the roster for this run):**
+> `/code-review --fix` (sized by the ladder) ·
 > `superpowers:receiving-code-review` (findings verified, never blindly
 > applied) · `/simplify` for the polish commit · `/security-review` on the
 > risk-class trigger · the named lenses (silent-failure, test-coverage,
@@ -832,10 +950,16 @@ recorded, never silently absorbed.
 > never the stock full-toolset agents against a live tree · `/design-review
 > --mode diff` as the design lens on UI-shaped tickets.
 
-Two checks gate this phase, and `--auto` waives neither: the ticket's
-acceptance criteria are verified before any reviewer is dispatched, and the
+Three checks gate this phase, and `--auto` waives none: the ticket's
+acceptance criteria are verified before any reviewer is dispatched, the
 diff gets a distinct engineering-principles pass alongside the correctness
-review.
+review, and an implement record that reached this phase without the sweep block
+goes back to its implementer once, bounded like a not met verdict, for the
+block alone; a second record without it fails the gate.
+The same `record-check.sh` check runs on the records this phase reads, with
+`--kind reviewer --stances <the assigned set>` for a reviewer record and
+`--kind principles` for the principles pass, a specialty lens and a security
+lens.
 
 ### Verify the acceptance criteria first
 
@@ -850,7 +974,9 @@ the ticket and the diff, and a sub-agent cannot close a ticket in any case
 tier · medium, `framework/roles.md`) only when the diff exceeds ~1500 lines or
 the ticket carries more than ~8 criteria.
 
-Report every criterion on its own line, with exactly one verdict:
+The criteria are the plan's Face rows (an epic child's, its fragment
+brief's), and the terminal assertion is the plan's. Report every criterion on
+its own line, with exactly one verdict:
 
 | Verdict | What it requires |
 |---|---|
@@ -865,9 +991,14 @@ Anything settleable by reading the diff is settled now, and a criterion marked
 carried into the Phase 6 run list and ticked at the Phase 7 Definition of Done
 settle, so it cannot evaporate on the way to the PR.
 
-A `not met` verdict is not a new kind of stop. It is the "acceptance criteria
-cannot be satisfied as written" trigger in "When the flow stops", found earlier
-and cheaper: name the criterion, present the choice, and wait. Do NOT dispatch
+A `not met` verdict is not a new kind of stop. When more work can close it,
+the run re-enters Phase 4 once, bounded, the way Phase 7 allows one re-entry
+for a red caused by the diff, and the verdicts run again; a criterion still
+not met after that is a phase's gate failing. Only when evidence shows the
+criterion cannot be met as written is it the "acceptance criteria cannot be
+satisfied as written" trigger in "When the flow stops", found earlier and
+cheaper: name the criterion, present the choice, and wait; under `--auto`,
+that row's last column resolves it instead. Do NOT dispatch
 reviewers at a diff that does not satisfy its own ticket, and do not waive this
 gate for `--auto` or `--spend lean`.
 
@@ -886,6 +1017,37 @@ because it runs inline; say so rather than leaving it uncounted.
 Run your code-review skill with fixes applied (`/code-review --fix` where
 available; absent a review skill, dispatch one focused reviewer sub-agent
 per the sizing table below).
+
+Every reviewer brief carries `REVIEW.md`'s idioms and review questions where
+the header names one, and the diff is judged against those idioms; its
+questions feed the matching stance below and never replace a risk-triggered one.
+Without a `REVIEW.md`, the Phase 1 reference order and the conformance lens
+below stand on their own.
+
+**The four stances.** The correctness batch reads the diff through the four
+stances `framework/kit/templates/_review.template.md` names, each its own
+pass: the operator at 2am, the attacker, the next maintainer and the skeptic.
+What each asks is the template's own bullets under its four `###` stances, and
+the repository's `REVIEW.md` questions where one exists. The sizing table below
+picks the band, by lines or by kind of change, and the band picks the carrier:
+the table's first band, one reviewer carries all four stances in one record;
+its second band, two correctness reviewers take two each, the first the
+operator and the skeptic, the second the attacker and the next maintainer, each
+writing only its two headings, while a specialty lens the table names keeps its
+own record beside them; its third band, one reviewer per stance, four, plus any specialty
+lens the table names. Each stance is a section in the record (the reviewer
+record in `framework/kit/_record-schema.md`) holding only what that stance
+saw: a finding appears once, under the stance that found it, and a stance with
+nothing to add writes the one line the reviewer record's shape asks for. A
+reviewer record missing a stance heading it carries, or the pre-mortem, goes
+back once for that section, bounded like a not met verdict; a second record
+without it fails the gate. A specialty lens the table names (silent-failure,
+test coverage, type design) keeps its own record, as the principles pass and a
+risk-triggered lens do; the stances ride the correctness reviewers only.
+
+**The pre-mortem over the diff.** Every correctness reviewer record carries
+one paragraph after its findings, the pre-mortem the reviewer record's shape
+defines: the incident this change causes, written as if it already happened.
 
 **Default sizing (conservative - the founder pays for every reviewer):**
 
@@ -919,10 +1081,14 @@ toolsets, which the dispatch-safety table forbids for reviewers - so dispatch
 the LENS (its prompt and rubric) on a weak-tool agent with the pre-generated
 diff file, never the stock agent against a live tree.
 
-**Risk class trumps line count.** A diff touching authn/z, secrets handling,
-parsing of external input, or an exposed network boundary gets one
-security-lens pass regardless of size (a security-review skill where
-installed; a dispatched security lens otherwise). Sixty lines of auth change
+**Risk class trumps line count.** It is read from the plan's `risk:`. Auth or
+external-input (authn/z, secrets handling, parsing of external input, an
+exposed network boundary), named there or touched by the diff, gets one
+security-lens pass regardless of size (a security-review skill where installed;
+a dispatched security lens otherwise), run beside the attacker stance and never
+replaced by it; data-path and deploy-path add the Phase
+6 checks that carry those names, the bulk-completeness reconcile and the
+deploy-path checks. Sixty lines of auth change
 carry a different failure mode than six hundred lines of UI. Where the front
 declares a compliance profile (the compliance-ref skill), the trigger list
 widens to its control families - access control, encryption, audit logging,
@@ -935,8 +1101,9 @@ project it lands in? One-off styling beside an existing component, a novel
 interaction where a house pattern exists, a silent new code path where the
 project has a logging/metric idiom - findings, each naming the CONCRETE
 counterpart (the component, the pattern, the idiom) it bypassed, same evidence
-bar as the principles pass. The reference order is Phase 1's: this project,
-then its front's siblings, then the declared quality profile.
+bar as the principles pass. The reference order is Phase 1's: this project
+(its `REVIEW.md` where one exists), then its front's siblings, then the
+declared quality profile.
 
 **Design lens (UI-shaped tickets), run by `/design-review --mode diff`.**
 One pass against the comp, the front's
@@ -993,7 +1160,8 @@ loop. Review fixes are code too.
 
 ## Phase 6 - Verify locally (produces: literal green terminal output)
 
-> **Skills in play:** `superpowers:verification-before-completion` · `/run`
+> **Skills in play (examples; the Phase 0 enumeration is the roster for this run):**
+> `superpowers:verification-before-completion` · `/run`
 > (drive the real app) · Playwright MCP for the browser path · the
 > chrome-devtools skills when the ticket is UI perf/a11y-facing · the
 > declared compliance/quality profiles' checks.
@@ -1006,7 +1174,16 @@ declares (re-read the spoke's gotchas and the project's CLAUDE.md at this
 point, not from memory: the gauntlet is where documented environment traps
 bite, and one session paid three of them twice), with every command composed
 for THIS machine - shell dialect and
-tool availability per `_command/machine.local.md`:
+tool availability per `_command/machine.local.md`. The gauntlet's commands are
+`REVIEW.md`'s `## Commands` where the repository has one, run in their check
+form; `bash <workspace>/tools/gauntlet.sh <repo path>/REVIEW.md` (`<workspace>`
+is this repository's root, where `tools/` lives) runs that table, each exit
+status on the command's own line, and lists the rows it did not run. Exit 1 is a
+red row: nothing is pushed, and the failing row's log is read before anything
+else. Exit 2 is a table that could not run (no rows ran, no table, an unreadable
+file): report it as a check that did not run, never as a pass. Each `NOT RUN`
+row is named in the Phase 8 report with its reason. Without one, say so in one line and compose them from the repository's
+manifests, in this shape:
 
 ```
 [version-manager use <pinned-version>]   # if pinned
@@ -1048,8 +1225,8 @@ duplicate check with no caller over 7,739 rows, a worker never registered in
 its module, a queue URL no deploy path ever set, a query that threw on every
 call after two reviews read it.
 
-**The terminal assertion is the one the ticket declared.** Phase 2 wrote it
-into ticket.md; Phase 6 executes that pre-committed command, and the
+**The terminal assertion is the one the ticket declared.** Phase 1 wrote it
+into the plan's Face; Phase 6 executes that pre-committed command, and the
 orchestrator runs it itself. Choosing the proof after seeing the
 implementation invites choosing what passes; a better assertion discovered
 now is adopted as a LOGGED deviation, never a silent swap. Acceptance one
@@ -1057,7 +1234,8 @@ layer down is not the end - the artifact a human actually consumes is the one
 that must answer (`_command/learning/16`).
 
 **Bulk completeness is reconciled, never inferred.** When the change moves,
-creates, or transforms N artifacts: probe ONE item before the bulk run (a
+creates, or transforms N artifacts, or the plan's risk class names data-path:
+probe ONE item before the bulk run (a
 wrong pointer or schema assumption is almost always wrong for the whole set),
 then reconcile the count - and at least one item's bytes - against the source
 of truth after it. A bulk tool's exit 0 means the process ended, not that the
@@ -1065,7 +1243,8 @@ work is complete: a sync once exited 0 having transferred 65% of its objects
 (`_command/learning/08`).
 
 **Deploy-path changes get deploy-path checks.** When the diff touches
-workflows, `infra/`, or config/secret-hydration surfaces, the gauntlet
+workflows, `infra/`, or config/secret-hydration surfaces, or the plan's risk
+class names deploy-path, the gauntlet
 includes the deploy path's own dry checks - the validate script, `cdk diff`
 or the stack's equivalent, a lint of the changed workflow - BEFORE the PR
 exists. Like telemetry reads, these may need cloud access - confirm it up
@@ -1135,7 +1314,8 @@ real bug it surfaced.
 
 ## Phase 7 - Push + PR
 
-> **Skills in play:** the `gh` CLI · the Monitor tool for the bounded checks
+> **Skills in play (examples; the Phase 0 enumeration is the roster for this run):**
+> the `gh` CLI · the Monitor tool for the bounded checks
 > watch · the leak-guard hook on the PR body. **Denied here:**
 > `commit-commands:commit-push-pr` (the banned trailer, and three gated
 > actions fused into one call) and `superpowers:finishing-a-development-branch`
@@ -1156,8 +1336,10 @@ a comment on the remote ticket: the remote description belongs to its
 reporter and is edited only when it is yours or on explicit request; findings,
 a stale premise and verified criteria go in a comment, where the record of
 what was found sits beside the statement of intent instead of overwriting it.
-The criteria table is part of the reconcile: if the acceptance criteria changed
-after Phase 5's verdicts were produced - scope
+The reconcile covers plan.md's Face and Decisions taken alongside ticket.md,
+and the criteria table it reconciles is the plan's (an epic child's, its
+brief's): if the acceptance
+criteria changed after Phase 5's verdicts were produced - scope
 moved by a logged deviation, an approach change - the CHANGED rows get fresh
 verdicts before the PR opens. Skip only when nothing changed, and say so in
 one line. A ticket or PR
@@ -1168,14 +1350,15 @@ deliverable, not just stale prose. This applies on every run.
 - Confirm `gh auth status` is on the account that owns the target repo;
   switch with `gh auth switch --user <account>` if needed (record the
   account mapping in the repo's spoke).
-- Draft the PR body mirroring the ticket description shape:
-  **Summary / Root cause / Fix / Blast radius / Test plan / Out of
-  scope / References.** (Blast radius: the impacted dependents from
-  `_map.md`, or "none - no mapped surface touched"; omit the section for
-  unmapped fronts.)
-  Include the closing keyword your tracker links on
-  (`Closes #<n>` for GitHub Issues; the ticket key for Jira integration;
-  the WL id for trackerless).
+- Draft the PR body in the kit's PR template shape,
+  `framework/kit/ci/PULL_REQUEST_TEMPLATE.md` (installed on owned fronts by
+  `/new-front`, so a PR opened by hand pre-fills it). The body carries the
+  sections the template names, with Root cause read as Approach for new work.
+  Blast radius comes from the front's `_map.md`, `none - no shared surface
+  touched` where the map shows nothing; an unmapped front deletes the section.
+  The closing keyword the tracker links on goes in References (`Closes #<n>`
+  for GitHub Issues, the ticket key for Jira, the `T-NNN` id for trackerless). A
+  repository that ships its own PR template keeps it: the flow fills that one.
 - Title: identical Conventional-Commits shape to the primary commit
   (`<type>(<key>): <lowercase description>`).
 
@@ -1192,7 +1375,14 @@ evidence that satisfies it (the literal output, the query, the request and
 response - Phase 6 produced most of it), or marked `N/A` with the reason it
 does not apply. A line left blank is an open ticket, not a finished one, and
 `Real path, end to end` in particular stays unticked while any `[STUB]`
-remains.
+remains. Then run `bash <workspace>/tools/dod-check.sh <ticket path>` (`<workspace>`
+is this repository's root, where `tools/` lives) before the
+PR is drafted: each line must be ticked `- [x]` and carry ` - ticked: <evidence>`
+or ` - N/A: <reason>` after its bold title. Exit 0 means every item is settled;
+on exit 1 do not open the PR, fix the lines it names; exit 2 means the ticket
+has no checklist or cannot be read, so name that in the report and decide. The
+check proves the shape of the checklist, never that the evidence is true; the
+review reads that.
 
 This is the step that makes the checklist enforceable instead of decorative.
 Writing the file at Phase 2 and never reading it back leaves the whole floor
@@ -1223,7 +1413,8 @@ checks configured reports exactly that in one line.
 
 ## Phase 8 - Link back + capture (produces: two-way traceability, current front context)
 
-> **Skills in play:** `/spend` (reads the tally's records) · `/debrief`
+> **Skills in play (examples; the Phase 0 enumeration is the roster for this run):**
+> `/spend` (reads the tally's records) · `/debrief`
 > (consumes the lesson candidates) · `/learn-from-session` ->
 > `/promote-learnings` (the loop) · `/adr` per settled fork · `/as-built` at
 > an epic's close.
@@ -1315,8 +1506,8 @@ Confidential fronts stay pointers-only: nothing employer-owned enters
 - **Lesson candidates:** unvetted one-liners with an evidence pointer,
   consumed by `/debrief`'s learn-from-session step. The report line alone is
   terminal output and does not survive compaction, so the SAME candidates are
-  APPENDED to the ticket's evidence log as they are reported - the file is the
-  durable half of the buffer, and the debrief reads the day's touched ticket
+  APPENDED to plan.md's Lesson candidates section as they are reported - the
+  durable half of the buffer; the debrief reads the day's touched ticket
   folders. This writes to NO lesson store - candidates die by default if the
   debrief's critique rejects them.
 - **Decisions taken:** deviations logged (register ids), stops taken and how
@@ -1340,11 +1531,14 @@ checks conclude green (or the founder closes the loop) - not at the moment the
 PR opens: a red caused by this diff is still this ticket's work, and it gets
 exactly ONE bounded re-entry into the Phase 4-6 loop. Next task = re-ask. This skill is the
 explicit carve-out from the standing "no git writes unasked" default; the
-carve-out is exactly as wide as one invocation.
+carve-out is exactly as wide as one invocation. It covers git writes and,
+under `--auto`, the plan's approval and the forks the misalignment table
+resolves, for this invocation only.
 
 ## The deny-list, consolidated (and why)
 
-The rosters above are also a boundary. Denied outright, with the reason -
+The rosters above are examples the Phase 0 enumeration completes; this list
+is the boundary neither crosses. Denied outright, with the reason -
 because the convenient built-in is sometimes the wrong tool:
 
 - `commit-commands:commit` and `commit-commands:commit-push-pr` - both append
@@ -1362,15 +1556,15 @@ dispatches with the diff file; the stock agents never touch a live tree.
 "None" is a valid roster entry (Phases 2 and 3 carry it): a phase whose floor
 is a template, an API, and a hook does not get a skill bolted on for its own
 sake. The team-demo deck's skills-in-play strips mirror these rosters; when a
-roster changes, the deck changes in the same ticket.
+roster's skills change, the deck changes in the same ticket.
 
 ## Ordering rules
 
 - Do NOT skip phases; do NOT reorder.
 - Do NOT batch phase commits into a single commit "to save time" - commit
   hygiene is the deliverable.
-- Do NOT invent a stop. The two lists in "When the flow stops" are
-  exhaustive; a phase boundary is not a check-in.
+- Do NOT invent a stop. The two lists and the plan gate in "When the flow
+  stops" are exhaustive; a phase boundary is not a check-in.
 - Under `--confirm`, do NOT infer approval from a "yes" said three messages
   earlier - approval is per-gate, in-moment.
 - If any phase's gate fails, STOP and report; do not paper over it.
