@@ -20,7 +20,8 @@ changes should never reach you silently.
   least as long as the opening run, so an info string does not close it, three
   backticks do not close four, and at most three spaces may lead the marker (a
   tab or a fourth space makes the line not a fence); a CRLF closing line closes
-  it in all three.
+  it in all three, and `gauntlet.sh` reads a table row only after at most three
+  spaces, so a row indented as code is never run.
   The record-check suite checks the constants against the
   principles fence and the review template's stance headings, each proven red by
   deleting one entry on a scratch copy. The task template gives the marker

@@ -318,7 +318,7 @@ Windows operator exists.
 a repository's `REVIEW.md` the way mission-flow Phase 6 requires: each in its
 check form, each exit status on the command's own line. Without an argument it
 reads `REVIEW.md` in the current directory, else at the git root. Only the
-first `## Commands` table is read, and nothing inside a fence (the fence rule under `dod-check`); a second
+first `## Commands` table is read, and nothing inside a fence (the fence rule under `dod-check`) or indented as code (a row after four spaces or a tab); a second
 `## Commands` section is ignored with the line
 `second ## Commands section ignored at line <n>`, and a second table in the
 section is listed as `row unparsed`.

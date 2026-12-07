@@ -163,6 +163,17 @@ t "a second header row in one section is unparsed, not a row" 0 "H2: NOT RUN: ro
 t "the rows under a second header are not run" 0 "sneaky: NOT RUN: row unparsed" -- "$BASH" "$GA" "$W/hdr2.md"
 t "only the first table of the section ran" 0 "GAUNTLET: 1 ran, 1 passed, 0 failed, 2 not run" -- "$BASH" "$GA" "$W/hdr2.md"
 
+# --- a row led by four spaces or a tab is indented code to a renderer: not a row, never run, never counted
+rv "$W/row-four-spaces.md" '| A | `true` | s |' '    | B | `false` | s |'
+t "a row after four spaces is not run and not counted" 0 "GAUNTLET: 1 ran, 1 passed, 0 failed, 0 not run" -- "$BASH" "$GA" "$W/row-four-spaces.md"
+tn "a row after four spaces prints no status line" 0 "B: rc=1" -- "$BASH" "$GA" "$W/row-four-spaces.md"
+rv "$W/row-tab.md" '| A | `true` | s |' "$(printf '\t| B | `false` | s |')"
+t "a tab-led row is not run and not counted" 0 "GAUNTLET: 1 ran, 1 passed, 0 failed, 0 not run" -- "$BASH" "$GA" "$W/row-tab.md"
+tn "a tab-led row prints no status line" 0 "B: rc=1" -- "$BASH" "$GA" "$W/row-tab.md"
+rv "$W/row-one-space.md" '| A | `true` | s |' ' | B | `true` | s |'
+t "a row after one space is a row" 0 "GAUNTLET: 2 ran, 2 passed, 0 failed, 0 not run" -- "$BASH" "$GA" "$W/row-one-space.md"
+t "a row after one space prints its status line" 0 "B: rc=0" -- "$BASH" "$GA" "$W/row-one-space.md"
+
 # --- every runnable row fails and a placeholder row is also listed: exit 1, not 2
 rv "$W/allfail.md" '| A | `exit 3` | s |' '| B | `false` | s |' '| P | `echo <x>` | s |'
 t "all runnable rows failing beside a placeholder row exits 1" 1 "GAUNTLET: 2 ran, 0 passed, 2 failed, 1 not run" -- "$BASH" "$GA" "$W/allfail.md"

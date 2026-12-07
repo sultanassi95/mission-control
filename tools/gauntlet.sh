@@ -36,8 +36,8 @@ parse_rows() {
       } else insec = 0
       next }
     !insec { next }
-    $0 !~ /^[ \t]*\|/ { tbl = 0; next }
-    /^[ \t]*\|[ \t:|-]+$/ { next }
+    $0 !~ /^ ? ? ?\|/ { tbl = 0; next }
+    /^ ? ? ?\|[ \t:|-]+$/ { next }
     { n = split($0, c, "|"); cols = n - 2; name = trim(c[2])
       if (!hdr) { hdr = cols; tbl = 1; next }
       if (!tbl) { tbl = 1; second = 1
