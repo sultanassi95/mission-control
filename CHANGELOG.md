@@ -6,7 +6,16 @@ changes should never reach you silently.
 
 ## Unreleased (pre-publish)
 
-- 2026-12-07 (latest): the browser harness a UI front installs (MC-201). The
+- 2026-12-07 (latest): `/plan` writes the plan in a plain session (MC-203).
+  Mission-flow wrote a plan only inside a ticket, so work with no ticket yet had
+  nowhere to put its evidence and its decision except chat. `/plan <what>` now
+  fills the plan template in one session with no flow, ticket or branch: the
+  size is stated or judged, the evidence comes from the repository (a read-only
+  explorer for M and L), and the judgment sections follow mission-flow's inline
+  plan rules. It writes `ticket: none` to the front's `plans/` folder, a
+  convention `framework/task-board.md` names beside `product/`, and a later
+  ticket's plan.md cites the file under Evidence.
+- 2026-12-07: the browser harness a UI front installs (MC-201). The
   design standard promised axe, visual baselines and a contrast test, and gave
   a front nothing to install. `framework/kit/verify/web/` now holds a
   Playwright config and three specs, all reading one `verify.config.json`

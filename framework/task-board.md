@@ -27,6 +27,7 @@ _command/portfolio/<front>/
 ├─ _front.md                    hub
 ├─ <projectA>/
 │  ├─ <projectA>.md             spoke
+│  ├─ plans/                    plain-session plans from /plan (see Plain-session plans)
 │  └─ tasks/                    _board.md + one FOLDER per ticket (see below)
 └─ <projectB>/
    ├─ <projectB>.md
@@ -39,6 +40,7 @@ _command/portfolio/<front>/
 _command/portfolio/<front>/
 ├─ _front.md
 ├─ <project>.md
+├─ plans/                       plain-session plans from /plan (see Plain-session plans)
 └─ tasks/
 ```
 
@@ -275,6 +277,27 @@ portfolio/<front>/
     ledger.md          spend against the --budget envelope
   tasks/<EPIC-ID>-<slug>/   the release plan's epics
 ```
+
+## Plain-session plans - `plans/`
+
+`/plan` keeps a plan written before any ticket exists in
+`_command/portfolio/<front>/[<project>/]plans/<YYYY-MM-DD>-<slug>.md`, beside
+the front's hub (under the project's housing directory on a multi-project
+front):
+
+```
+portfolio/<front>/[<project>/]
+  _front.md            the hub
+  plans/
+    2026-12-07-<slug>.md   from _plan.template.md, `ticket: none`
+  tasks/<ID>-<slug>/       a later ticket's folder; its plan.md cites the file above
+```
+
+The skill `/plan` is the writer; a ticket's plan.md is the reader, citing the
+file by path under Evidence. Where a ticket's own plan lives is an open
+decision of the founder's (the next-level plan page's D2); until it lands, a
+ticket's plan stays in its task folder, and `plans/` under `_command/` is the
+instance's place for a plan with no ticket.
 
 ## The board file (the view)
 

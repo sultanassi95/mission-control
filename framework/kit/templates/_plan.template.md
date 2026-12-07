@@ -14,6 +14,12 @@ This file instantiates as tasks/<ID>-<slug>/plan.md, beside ticket.md. One shape
 for every size of work: a small ticket fills each section in a line. The
 sections are never deleted; a section that does not apply says why in one line.
 
+A plan written in a plain session by `/plan`, with no ticket yet, reads
+`ticket: none` and lives where `framework/task-board.md`'s "Plain-session plans"
+section says. A ticket opened later cites that file by path under its own
+plan.md's Evidence ("What exists"), so the plan is found from the ticket and not
+only from the folder.
+
 The plan owns the acceptance criteria and the terminal assertion. A ticket.md
 with a plan beside it replaces its Context, Acceptance criteria and Terminal
 assertion with the one line `> Plan: ./plan.md` and keeps the Definition of Done

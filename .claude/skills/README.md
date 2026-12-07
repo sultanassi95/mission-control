@@ -18,7 +18,7 @@ flowchart LR
   P["/preflight · /spend<br/>on demand"] -.- DAY
 ```
 
-Twenty-eight skills, six groups - each maps to a ritual a real engineering
+Twenty-nine skills, six groups - each maps to a ritual a real engineering
 lead already runs. None overlaps another's job. The portfolio-wide ones
 take `--front <name>` / `--project <name>` scope flags: unscoped keeps
 the whole-portfolio default; scoped invocations read and write only that
@@ -68,6 +68,7 @@ default):
 | | `debrief` | Roll up progress, rewrite the pointer, surface founder-gated items, capture lessons | every evening |
 | | `retro` | Shipped / live / stuck per front, scoreboard, week-scale lessons, next week locked | Fridays |
 | **Delivery** | `mission-flow` | One ticket to a checks-green PR: the fixed playbook, Phase 0 to 8 (Jira, GitHub Issues, or the native task board) | per work item |
+| | `plan` | One plan in a plain session, from the plan template: size, evidence from the repo (a read-only explorer for M and L), approaches and the decision, test plan, pre-mortem; written to the front's `plans/`, no ticket, no branch, no git | before a ticket exists, when a thought needs a plan |
 | | `product-flow` | A product from an idea to launch: frame, research, define, design, architect, then each epic via epic-flow, verify, deploy, beta, launch; five founder gates, at irreversibility, money and the design; `--learn` weeks later | an idea, a vision or a problem to build for |
 | | `fleet` | Flight's fleet, run with `/console`: staff kept-alive Controllers, any number per front or project, call and retune it, keep the poll of the questions and to-dos it leaves you, stand it down; the Mission Control App drives the same. Needs the `mission-fleet` mod loaded | when work runs on several fronts at once |
 | | `share` | Shares one file on this Mac with the Mission Control App so it opens from the phone (`--list`, `--revoke <path>`); nothing is shared by default | to read a report, research or a screenshot on the phone |
