@@ -6,7 +6,25 @@ changes should never reach you silently.
 
 ## Unreleased (pre-publish)
 
-- 2026-12-07 (latest): the fleet guard treats `tools/branch.sh` as the git switch it
+- 2026-12-07 (latest): `tools/gauntlet.sh` runs REVIEW.md's commands in check
+  form and captures each exit status on its own line (MC-210). Phase 6 said the
+  commands run in their check form and each status is read off the command's own
+  line, but nothing ran the table as a set, so a skipped row left no trace.
+  `bash <workspace>/tools/gauntlet.sh <repo path>/REVIEW.md` reads the first
+  `## Commands` table (nothing inside a fenced block), runs the span that opens
+  each row's command cell with `bash -c` from the folder holding the file, names
+  each row on stderr as it starts and prints `<check>: rc=<n>` as it finishes,
+  with the log path and the last 20 lines of a failing row's output. A row it
+  does not run is listed with its reason, and a second span in a command cell
+  is reported as not run, so a row that names two commands never reads as fully
+  checked. The last line is `GAUNTLET: <n> ran, <p> passed, <f> failed, <s> not
+  run`; the exit is 0 only when a row ran and none failed, and 2 when no row
+  did, so a table that fails to parse never reads as a pass. The row classes,
+  the `GAUNTLET_<NAME>` placeholders and the output lines are in `tools/README.md`
+  under `gauntlet`. REVIEW.md's two multi-command rows are split into one
+  command per row. mission-flow Phase 6 names the script; tests in
+  `tools/tests/gauntlet.tests.sh`, with a negative control for the failed count.
+- 2026-12-07: the fleet guard treats `tools/branch.sh` as the git switch it
   runs (MC-209). The guard read git and gh words and nothing else, so
   `bash tools/branch.sh <name> --repo <path>` passed the check that refuses
   `git fetch` and `git switch -c` to a back-room agent and pins a Controller's

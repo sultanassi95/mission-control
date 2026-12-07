@@ -1156,7 +1156,9 @@ bite, and one session paid three of them twice), with every command composed
 for THIS machine - shell dialect and
 tool availability per `_command/machine.local.md`. The gauntlet's commands are
 `REVIEW.md`'s `## Commands` where the repository has one, run in their check
-form. Without one, say so in one line and compose them from the repository's
+form; `bash <workspace>/tools/gauntlet.sh <repo path>/REVIEW.md` runs that
+table, each exit status on the command's own line, and lists the rows it did
+not run. Without one, say so in one line and compose them from the repository's
 manifests, in this shape:
 
 ```

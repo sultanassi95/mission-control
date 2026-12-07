@@ -263,6 +263,62 @@ over-claim; undeclared claims warn. Tests: `tests/epic-coverage.tests.sh`
 (both negative controls executable). A `.ps1` twin is deferred until a
 Windows operator exists.
 
+## gauntlet
+
+`bash <workspace>/tools/gauntlet.sh <repo path>/REVIEW.md` runs the commands of
+a repository's `REVIEW.md` the way mission-flow Phase 6 requires: each in its
+check form, each exit status on the command's own line. Without an argument it
+reads `REVIEW.md` in the current directory, else at the git root. Only the
+first `## Commands` table is read, and nothing inside a fenced block; a second
+`## Commands` section is ignored with the line
+`second ## Commands section ignored at line <n>`, and a second table in the
+section is listed as `row unparsed`.
+
+A row's command is the first backtick span of its second cell, and the cell
+must open with it: a span inside prose (a pin row naming its tool) is not a
+command. Prose after the span is not run. A second span is not run either, and
+the run says so with `<check>: later span not run: <span>` after the status
+line, so a row that names two commands never reads as fully checked; give each
+command its own row. Each command runs with `bash -c` from the folder that
+holds the `REVIEW.md`, its output in a log under `$TMPDIR`. The script never
+repairs the table.
+
+A row is listed as `NOT RUN: <reason>` and not run when:
+
+- **absent**: the cell starts with `absent`.
+- **no command**: the cell does not open with a backtick span.
+- **row unparsed**: the cell count differs from the header's, or the row
+  belongs to a second table.
+- **needs `<x>`**: the span holds a `<placeholder>` or `[MOD]` that the
+  environment does not supply. `GAUNTLET_<NAME>` supplies it, the name
+  upper-cased with each run of non-alphanumerics folded to one `_`:
+  `<path to mmdc>` is `GAUNTLET_PATH_TO_MMDC`, `[MOD]` is `GAUNTLET_MOD`.
+
+A supplied value is substituted into the span as given and run unquoted, so
+never run the gauntlet on a `REVIEW.md` you do not trust: a pull request's
+table in CI is that pull request's commands.
+
+Output, in order: `running: <check>` on stderr before each runnable row;
+`<check>: rc=<n>` as each finishes; for a failing row, `  log: <path>` and the
+last 20 lines of its log indented four spaces (the folder is kept only when a
+row failed); `<check>: NOT RUN: <reason>` for each row not run; then
+`GAUNTLET: <n> ran, <p> passed, <f> failed, <s> not run`. A check name is free
+text and may hold a colon; read a status line by its ` rc=`, not by splitting
+on the colon.
+
+| Exit | Meaning | Line |
+|---|---|---|
+| 0 | at least one row ran and none failed | the summary |
+| 1 | a row failed | the summary, after the failing row's status line |
+| 2 | no row ran, no `## Commands` table, or an unreadable file | `GAUNTLET: nothing ran`, `GAUNTLET: no ## Commands table in <file>`, `GAUNTLET: cannot read <file>` |
+
+A run where nothing ran exits 2 rather than 0, so a table whose every row was
+skipped never reads as a pass.
+
+Tests: `bash tools/tests/gauntlet.tests.sh`, a scratch `REVIEW.md` per case
+under `$TMPDIR`, each case asserting a whole output line and the exit status;
+the failed count has an exit-3 row as its negative control.
+
 ## leak-guard
 
 The mechanical tier for outward artifacts: a `PreToolUse` hook that blocks

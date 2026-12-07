@@ -27,8 +27,9 @@ file:line; an absent tool names the manifest checked.
 | Tests, shell | `bash tools/tests/<name>.tests.sh`, one file per tool | tools/tests/leak-guard.tests.sh:4 |
 | Tests, docs viewer | `MC_MMDC=<path to mmdc> bash tools/tests/docs-viewer-degraded.tests.sh`; exits 2 without it | tools/tests/docs-viewer-degraded.tests.sh:13 |
 | Tests, skills | `bun test tools/tests/skill-coverage.test.ts`, from the repository root | tools/tests/skill-coverage.test.ts:1 |
-| Tests, app | `node --test tools/tests/app-badge.tests.mjs`, or `node --test tools/tests/app-*.tests.mjs` for all | tools/tests/app-badge.tests.mjs:3 |
-| Tests, mods | `DISABLE_TELEMETRY=1 claude plugin test tools/mods/mission-fleet`, and the same for `tools/mods/spend-recorder` | tools/README.md:308-313, tools/README.md:352-356 |
+| Tests, app | `node --test tools/tests/app-*.tests.mjs`; one file: node --test tools/tests/app-badge.tests.mjs | tools/tests/app-badge.tests.mjs:3 |
+| Tests, mod mission-fleet | `DISABLE_TELEMETRY=1 claude plugin test tools/mods/mission-fleet` | tools/README.md:454 |
+| Tests, mod spend-recorder | `DISABLE_TELEMETRY=1 claude plugin test tools/mods/spend-recorder` | tools/README.md:498 |
 
 ## Idioms
 
