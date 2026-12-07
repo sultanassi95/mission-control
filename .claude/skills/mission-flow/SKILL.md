@@ -846,15 +846,20 @@ that section defines, ending with its NOT VERIFIED line.
 
 The orchestrator merges each unit's branch back into the ticket branch as its
 record arrives carrying the sweep block (`framework/kit/_record-schema.md`, The
-sweep); a record without it goes back to its implementer once, for the block
-alone, and a PASS without a file:line or a command's output is read as a GAP -
-fast-forward when one unit ran - because Phase 5's diff and
-Phase 7's push both read the ticket branch, and a commit that never lands there
-is a commit nothing reviews. Merge-back conflicts have a protocol: a trivial
-conflict (imports, adjacent additions at a shared anchor) the orchestrator may
-resolve, noting it in the tally; a semantic conflict re-dispatches the LATER
-unit rebased onto the updated ticket branch in a fresh worktree - the
-orchestrator integrates from records, it does not write code. The commit rules below bind the agent, and the
+sweep) - fast-forward when one unit ran - because Phase 5's diff and Phase 7's
+push both read the ticket branch, and a commit that never lands there is a
+commit nothing reviews. Each record runs through
+`bash <workspace>/tools/record-check.sh <record path> --kind implementer`
+before it is read, one line per broken rule with its line number. A record
+without the block, or with a PASS that carries neither a file:line nor a
+command's output (a GAP by the schema's definition, so the record is wrong, not
+read as one), goes back to its implementer once, for that line alone; a second
+record with it fails the gate. An exit 2 means the record is unparsable and goes
+back as such. Merge-back conflicts have a protocol: a trivial conflict (imports,
+adjacent additions at a shared anchor) the orchestrator may resolve, noting it
+in the tally; a semantic conflict re-dispatches the LATER unit rebased onto the
+updated ticket branch in a fresh worktree - the orchestrator integrates from
+records, it does not write code. The commit rules below bind the agent, and the
 orchestrator verifies every tree afterwards.
 
 **Bugs (TDD-shaped):**
@@ -941,6 +946,9 @@ diff gets a distinct engineering-principles pass alongside the correctness
 review, and an implement record that reached this phase without the sweep block
 goes back to its implementer once, bounded like a not met verdict, for the
 block alone; a second record without it fails the gate.
+The same `record-check.sh` check runs on the records this phase reads, with
+`--kind reviewer --stances <the assigned set>` for a reviewer record and
+`--kind principles` for the principles pass.
 
 ### Verify the acceptance criteria first
 

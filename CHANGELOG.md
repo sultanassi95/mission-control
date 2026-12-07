@@ -6,7 +6,36 @@ changes should never reach you silently.
 
 ## Unreleased (pre-publish)
 
-- 2026-12-07 (latest): `tools/gauntlet.sh` runs REVIEW.md's commands in check
+- 2026-12-07 (latest): `tools/record-check.sh` fails a sub-agent record that
+  breaks the schema (MC-211). The sweep gate in Phase 4 and Phase 5 and the
+  stance sections of a reviewer's record were read by whoever merged the
+  record, so a record missing one passed whenever nobody noticed.
+  `bash <workspace>/tools/record-check.sh <record path> --kind implementer`
+  reads the record and prints one `<file>:<line>: <rule>` line per failure:
+  over 150 lines, a missing frontmatter field, a status outside `complete`,
+  `partial - <reason>` and `brief refuted - <claim>`, a date that is not
+  `YYYY-MM-DD`, an implementer record without its sections or the five sweep
+  lines, a verdict outside the four, a PASS with neither a `file:line` nor a
+  command's output, no closing `NOT VERIFIED:` line, a reviewer record missing a
+  stance heading, with the stances out of order, or whose `## Pre-mortem` does
+  not sit between the stances and `## Verdict`, or one that carries
+  `## Sources`. The last line is `RECORD-CHECK CLEAN` or `RECORD-CHECK FAILED:
+  <n> problem(s)`; the exit is 0, 1, or 2 for a record it cannot read. The
+  schema gains a section, The implementer record: `## Summary`, `## Commits`,
+  `## Evidence`, `## Sweep`, `## Decisions` and `## Open`, the sections the
+  implement brief already asked for; Findings, Sources and Notes for
+  orchestrator remain the research or explore shape. A reviewer record is
+  checked with every stance heading unless `--stances` names the ones its brief
+  assigned, and the flow passes `--kind` for each record it checks, since a
+  record that lost its stance headings would otherwise read as the principles
+  pass. Phase 4 now sends a PASS without evidence back once, like a record
+  without the sweep, instead of reading it as a GAP. The rules are the schema's;
+  `tools/README.md` under `record-check` holds the usage and what the schema
+  leaves open; mission-flow Phases 4 and 5 name the script; tests in
+  `tools/tests/record-check.tests.sh` over the epic's own records as fixtures,
+  with a negative control for the count and a case that checks the script's
+  constants against the schema's fences.
+- 2026-12-07: `tools/gauntlet.sh` runs REVIEW.md's commands in check
   form and captures each exit status on its own line (MC-210). Phase 6 said the
   commands run in their check form and each status is read off the command's own
   line, but nothing ran the table as a set, so a skipped row left no trace.

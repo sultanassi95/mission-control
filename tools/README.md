@@ -34,6 +34,7 @@ flowchart LR
 | `check-ignores` | the paths that must be gitignored are, and the ones that ship still can | `.sh` + `.py`, `.ps1` |
 | `check-fronts` | each front's folder holds its repos, and no worktree sits at the top of `fronts/` | `.sh` + `.py` |
 | `epic-coverage` | the E4 gate of epic-flow | `.sh`, `.py` |
+| `record-check` | a sub-agent record keeps the schema: the line cap, the fields, the sweep or the stances | `.sh` + `.py` |
 | `status-after-pipe-guard`, `front-context` | settings hooks | `.sh` |
 | `token-lint` | the design-token ratchet | `.sh`, `.py` |
 | `mods/mission-fleet` | the console fleet, a Claude Code plugin | TypeScript |
@@ -328,6 +329,43 @@ tracker write. The deny-list is `leak-guard.terms.txt`. What it scans, what it
 refuses and how to tune the list: `framework/leak-guard.md`. Scripts:
 `tools/leak-guard.sh` (needs `jq`) and `tools/leak-guard.ps1`. Wire it with the
 `settings.local.json` block below; nothing is enabled by default.
+
+## record-check
+
+`bash <workspace>/tools/record-check.sh <record path> [--kind implementer|reviewer|principles] [--stances all|<list>]`
+reads one sub-agent record and fails it when it breaks
+`framework/kit/_record-schema.md`. mission-flow Phase 4 (merge-back) and
+Phase 5 (the backstop) run it before a record is read. One line per failure,
+`<file>:<line>: <rule>`, then `RECORD-CHECK CLEAN: <file> (<kind>)` or
+`RECORD-CHECK FAILED: <n> problem(s) in <file> (<kind>)`. Exit 0 clean, 1 a rule
+failed, 2 unreadable or unparsable (a missing file, no frontmatter, an unknown
+`--kind`). It judges shape only: a PASS that names the wrong `file:line` passes.
+
+The rules are the schema's sections and lines named for each kind; the script's
+constants are tested against the schema's fences. What the schema leaves open
+is settled here: a note after `complete - ` is within the status enum and
+`done` is not; a PASS is evidenced by a `path:NN` (the path holds a letter), a
+backtick span or `rc=<n>`; a heading or sweep line inside a code fence is not
+counted; a UTF-8 BOM, CRLF line endings and quotes round a frontmatter value
+are read through. An implementer record needs its own sections but may carry
+`## Findings` or `## Notes for orchestrator`, and the order of its sections is
+not checked; a reviewer record's stance order and the `## Pre-mortem` placement
+are.
+
+The kind is inferred when `--kind` is absent: a `## Sweep` section means
+implementer, any of the four stance headings means reviewer, else principles.
+A record that dropped its sweep or its stances therefore infers as principles,
+so the flow names the kind: `--kind implementer` for an implement record,
+`--kind reviewer` for a correctness reviewer's and `--kind principles` for the
+principles pass. A reviewer record is checked with every stance heading unless
+`--stances` names the ones its brief assigned (`operator,skeptic`, say), and
+each one missing is reported.
+
+Tests: `bash tools/tests/record-check.tests.sh`, the three real records of the
+sweep and stance work as fixtures under `tools/tests/fixtures/records/`, one
+break per rule on a scratch copy, each case asserting a whole output line and
+the exit status; a record with two breaks is the negative control for the
+count. A `.ps1` twin is deferred until a Windows operator exists.
 
 ## status-after-pipe-guard and front-context
 

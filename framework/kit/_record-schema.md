@@ -61,6 +61,10 @@ status: <complete | partial - reason | brief refuted - the claim, and the eviden
 takes the shape in The reviewer record, below, and has no Sources section>
 ```
 
+The `## Findings`, `## Sources` and `## Notes for orchestrator` sections are
+the shape of a research or explore record; implementer and reviewer records
+take the two shapes below, and an implementer record does not need those three.
+
 **Rules:** one job per agent · minimum context in · no side effects outside scope · if a task needs more than ~2 prior records as input, re-decompose. The parent integrates from records, never from raw sub-agent context.
 
 **Two rules that keep a record a summary rather than a second context:**
@@ -95,6 +99,30 @@ The block closes with `NOT VERIFIED: <what, and why>`, or `NOT VERIFIED: none`.
 - coverage: <PASS|PARTIAL|GAP|N/A> - <evidence>
 
 NOT VERIFIED: <what, and why | none>
+```
+
+## The implementer record
+
+An implementer's record keeps the common frontmatter and takes the sections
+the implement brief asks for, so the parent reads what was done, what proves it
+and what is left.
+
+```markdown
+---
+<frontmatter as every record>
+---
+## Summary
+<what was built, named by path: the files, the branch>
+## Commits
+- <hash> <subject>   (`none` when the unit made no commit)
+## Evidence
+<the commands' literal output, every exit status on the command's own line>
+## Sweep
+<the block in The sweep, above>
+## Decisions
+<brief refutations and choices, each with the pointer to its evidence>
+## Open
+<gaps, [UNVERIFIED] items, anything the orchestrator must settle>
 ```
 
 ## The reviewer record
