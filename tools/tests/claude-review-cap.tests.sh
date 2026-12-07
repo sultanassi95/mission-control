@@ -111,6 +111,13 @@ t "NEGATIVE CONTROL: the wide copy fails the github_token check" 1 \
   grep -Eq '^ *github_token: \$\{\{ github.token \}\}' "$W/wide.yml"
 t "NEGATIVE CONTROL: the wide copy fails the scrub check" 1 \
   grep -Eq '^ *CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"' "$W/wide.yml"
+t "the model's allow-list holds no writing shell command (comments go through the inline tool)" 1 \
+  grep -Eq -- '--allowedTools.*Bash\(gh pr (comment|review|merge|edit|close)' "$KITWF"
+sed 's/--allowedTools "/--allowedTools "Bash(gh pr comment:*),/' "$KITWF" > "$W/writing-shell.yml"
+t "the break applied: the writing-shell copy allows gh pr comment" 0 \
+  grep -Eq -- '--allowedTools.*Bash\(gh pr comment' "$W/writing-shell.yml"
+t "NEGATIVE CONTROL: the writing-shell copy fails the allow-list check" 0 \
+  grep -Eq -- '--allowedTools.*Bash\(gh pr (comment|review|merge|edit|close)' "$W/writing-shell.yml"
 sed "/DEGRADED: ANTHROPIC_API_KEY unavailable/d" "$KITWF" > "$W/silent.yml"
 t "NEGATIVE CONTROL: a workflow that dropped the DEGRADED line fails the DEGRADED check" 1 \
   grep -q 'DEGRADED: ANTHROPIC_API_KEY unavailable - review skipped' "$W/silent.yml"
