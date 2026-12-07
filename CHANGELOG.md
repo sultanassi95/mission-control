@@ -6,7 +6,17 @@ changes should never reach you silently.
 
 ## Unreleased (pre-publish)
 
-- 2026-12-07 (latest): `/mission-flow` Phase 0 enumerates the installed skills
+- 2026-12-07 (latest): the implement brief carries a sweep and Phase 5
+  integrates only a record that answers it (MC-205). Quality was asked of a
+  unit at review, after it was expensive to change. The record schema gains
+  `The sweep`, and implementer records end with `## Sweep`: conventions,
+  security and logging, reuse, purity and coverage, each answered PASS, PARTIAL,
+  GAP or N/A with a file:line or a command's output (a PASS with neither is a
+  GAP), closing with `NOT VERIFIED: <what, and why>` or `NOT VERIFIED: none`.
+  Phase 4's brief carries the questions and its merge-back takes a record only
+  with the block; Phase 5 is the backstop and sends a record that reached it
+  without the block back to its implementer once.
+- 2026-12-07: `/mission-flow` Phase 0 enumerates the installed skills
   and connected servers before it classifies (MC-204). A run reached for the
   executors it remembered, not the ones installed, so an installed plugin went
   unused and an absent one was assumed. Phase 0 gains an "Enumerate first" step

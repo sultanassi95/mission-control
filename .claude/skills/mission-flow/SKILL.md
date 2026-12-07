@@ -833,10 +833,15 @@ The implement brief carries `REVIEW.md`'s commands, in check form, and its
 idioms where the header names one, so an implementer never guesses the house
 idiom; without one, the brief names the manifests it read instead. It also
 carries plan.md's Test plan, and the red it must prove is the plan's planted
-bug, the named assertion.
+bug, the named assertion. The brief carries the schema's sweep questions
+(`framework/kit/_record-schema.md`, The sweep) and the record answers them as
+that section defines, ending with its NOT VERIFIED line.
 
 The orchestrator merges each unit's branch back into the ticket branch as its
-record arrives - fast-forward when one unit ran - because Phase 5's diff and
+record arrives carrying the sweep block (`framework/kit/_record-schema.md`, The
+sweep); a record without it goes back to its implementer once, for the block
+alone, and a PASS without a file:line or a command's output is read as a GAP -
+fast-forward when one unit ran - because Phase 5's diff and
 Phase 7's push both read the ticket branch, and a commit that never lands there
 is a commit nothing reviews. Merge-back conflicts have a protocol: a trivial
 conflict (imports, adjacent additions at a shared anchor) the orchestrator may
@@ -923,10 +928,12 @@ recorded, never silently absorbed.
 > never the stock full-toolset agents against a live tree · `/design-review
 > --mode diff` as the design lens on UI-shaped tickets.
 
-Two checks gate this phase, and `--auto` waives neither: the ticket's
-acceptance criteria are verified before any reviewer is dispatched, and the
+Three checks gate this phase, and `--auto` waives none: the ticket's
+acceptance criteria are verified before any reviewer is dispatched, the
 diff gets a distinct engineering-principles pass alongside the correctness
-review.
+review, and an implement record that reached this phase without the sweep block
+goes back to its implementer once, bounded like a not met verdict, for the
+block alone; a second record without it fails the gate.
 
 ### Verify the acceptance criteria first
 

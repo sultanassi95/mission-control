@@ -55,6 +55,9 @@ status: <complete | partial - reason | brief refuted - the claim, and the eviden
 
 ## Notes for orchestrator
 <assumptions made, gaps, anything flagged [UNVERIFIED]>
+
+## Sweep
+<implementer records only: the block in The sweep, below>
 ```
 
 **Rules:** one job per agent · minimum context in · no side effects outside scope · if a task needs more than ~2 prior records as input, re-decompose. The parent integrates from records, never from raw sub-agent context.
@@ -63,3 +66,32 @@ status: <complete | partial - reason | brief refuted - the claim, and the eviden
 
 - **Cap it at 150 lines.** A record past that is not a summary of the work, it is the work again, and the parent's context pays for it twice. A phase that cannot report inside the cap was scoped too wide.
 - **Point, do not characterise.** Name artifacts by path - the diff, the output file, the failing test - rather than describing them. "A whole-file prefilter was added for performance" carries none of the detail that made such a change wrong once; the diff path does. A record that characterises an artifact without giving its path goes back to the agent rather than being integrated.
+
+## The sweep
+
+An implementer record ends with `## Sweep`, answered after the code is
+written and before the record is returned, while a fix is still cheap. The
+brief carries the questions; each gets one verdict and one line of evidence:
+
+- **conventions** - PASS: the repository's idioms held, `REVIEW.md`'s where one exists.
+- **security and logging** - PASS: inputs validated, secrets absent from code and logs, failures logged where the operator looks.
+- **reuse** - PASS: the counterpart the plan or a search names was used (cite it); when none exists, N/A with the search that found none.
+- **purity** - PASS: no hidden side effect, no global state added, each function does what its name says.
+- **coverage** - PASS: the plan's planted bug fired red, read by name from the output, as mission-flow Phase 4 requires (Prove the red actually fired).
+
+Verdicts: **PASS**, **PARTIAL** (the line says which part does not hold),
+**GAP**, or **N/A** (the line says why the property has no surface in this
+unit, with the file:line or command that shows it). A verdict's evidence is a
+file:line or a command's output; a PASS with neither is a GAP by definition.
+The block closes with `NOT VERIFIED: <what, and why>`, or `NOT VERIFIED: none`.
+
+```markdown
+## Sweep
+- conventions: <PASS|PARTIAL|GAP|N/A> - <evidence>
+- security and logging: <PASS|PARTIAL|GAP|N/A> - <evidence>
+- reuse: <PASS|PARTIAL|GAP|N/A> - <evidence>
+- purity: <PASS|PARTIAL|GAP|N/A> - <evidence>
+- coverage: <PASS|PARTIAL|GAP|N/A> - <evidence>
+
+NOT VERIFIED: <what, and why | none>
+```
