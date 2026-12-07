@@ -6,7 +6,23 @@ changes should never reach you silently.
 
 ## Unreleased (pre-publish)
 
-- 2026-12-07 (latest): `tools/record-check.sh` fails a sub-agent record that
+- 2026-12-07 (latest): `tools/dod-check.sh` fails a ticket whose Definition of
+  Done checklist is not settled (MC-212). Phase 7 said to resolve every line
+  before the PR and nothing refused a blank one; a bare `N/A.` with no reason
+  stood on six landed tickets of this epic. `bash <workspace>/tools/dod-check.sh
+  <ticket path>` reads the item titles from the ticket template at run time and
+  prints one `<file>:<line>: <title>: <reason>` line per item that is not ticked,
+  carries neither ` - ticked: <evidence>` nor ` - N/A: <reason>` after its bold
+  title, or is missing, then `DOD: <k> of 9 settled`; the exit is 0, 1, or 2 for
+  an unreadable file or a ticket without the section. mission-flow Phase 7 runs
+  it before the PR is drafted and does not open the PR on exit 1; epic-flow's
+  landing step runs it before the squash. The check proves the shape, the review
+  the truth. Every occurrence of a title is judged, so a stale unticked copy
+  under a settled one fails, and a missing item says what line to add.
+  `tools/README.md` under `dod-check` holds the rules; tests in
+  `tools/tests/dod-check.tests.sh` over two of the epic's own tickets, with a
+  negative control for the count and a case that reads the template back.
+- 2026-12-07: `tools/record-check.sh` fails a sub-agent record that
   breaks the schema (MC-211). The sweep gate in Phase 4 and Phase 5 and the
   stance sections of a reviewer's record were read by whoever merged the
   record, so a record missing one passed whenever nobody noticed.

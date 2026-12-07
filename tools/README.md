@@ -33,6 +33,7 @@ flowchart LR
 | `check-refs` | every repo path and link a doc names must exist | `.sh` (with `.py`), `.ps1` |
 | `check-ignores` | the paths that must be gitignored are, and the ones that ship still can | `.sh` + `.py`, `.ps1` |
 | `check-fronts` | each front's folder holds its repos, and no worktree sits at the top of `fronts/` | `.sh` + `.py` |
+| `dod-check` | a ticket's Definition of Done checklist is settled: ticked, with evidence or a reason | `.sh` + `.py` |
 | `epic-coverage` | the E4 gate of epic-flow | `.sh`, `.py` |
 | `record-check` | a sub-agent record keeps the schema: the line cap, the fields, the sweep or the stances | `.sh` + `.py` |
 | `status-after-pipe-guard`, `front-context` | settings hooks | `.sh` |
@@ -255,6 +256,52 @@ It reads only and moves nothing. Exit 0 is clean (also when there is no
 check: the root does not exist, `fronts/` is not a folder, or a folder cannot
 be read. Tests: `tests/check-fronts.tests.sh`. A `.ps1` twin is deferred
 until a Windows operator exists; there, run the `.py` with Python 3.
+
+## dod-check
+
+`bash <workspace>/tools/dod-check.sh <ticket path>` reads one ticket's
+`## Definition of Done` checklist and fails it when a line is not settled.
+mission-flow Phase 7 runs it before the PR is drafted and does not open the PR
+on exit 1; epic-flow's landing step runs it on the child's ticket before the
+squash. One line per failure, `<file>:<line>: <title>: <reason>`, then
+`DOD: <k> of <n> settled` as the last line (n is 9 today). Exit 0 all settled,
+1 at least one is not, 2 unreadable: a missing ticket or template, or a ticket
+with no `## Definition of Done` section (a ticket from before the checklist;
+the flow names it and decides).
+
+The titles are the bold text of each `- [ ] **<title>**` line under the
+template's `## Definition of Done` heading
+(`framework/kit/templates/_task.template.md`), read at run time and matched
+exactly, so the list lives once: a title renamed in the template fails every
+older ticket by name, which is the signal to migrate them. A line is settled
+when the box is ticked (`[x]` or `[X]`) and the text right after the bold title
+is ` - ticked: <text>` or ` - N/A: <text>` with something after the colon. A
+line not ticked, a ticked line with no marker (`N/A.` with a period is none), a
+marker with nothing after it, and a title the ticket lacks are each one
+failure; every occurrence of a title is judged, each unsettled one is reported
+with its own line, and a title is settled only when all its occurrences are. A
+missing title is reported on the section's heading line and says what to
+write: `missing: add a "- [x] **<title>** - ticked: <evidence>" line under the
+section`. Wording of
+the template left behind an empty marker does not count as the text. The section
+runs to the next `## ` heading; a line or heading inside a code fence is not
+counted (a fence closes only on the marker that opened it, backticks or
+tildes); a UTF-8 BOM and CRLF are read through, and lines are split on `\n`
+only. The `DOD_TEMPLATE` environment variable points at another template and
+exists for the suite's unreadable-template and renamed-title cases only.
+
+It judges shape only: `ticked: see records` settles a line. The check proves
+the checklist was filled in, the reviewer judges whether it is true.
+
+Tests: `bash tools/tests/dod-check.tests.sh`, two settled tickets of the epic as
+fixtures under `tools/tests/fixtures/tickets/`, one break per rule on a scratch
+copy, each case asserting a whole output line and the exit status; a ticket
+with two breaks is the negative control for the count, and one case reads the
+template back for the heading and the nine items the docs promise. Four lines
+of the fixtures differ from the tickets they came from: a bare `N/A.` carried no
+reason and became `N/A: <reason>` (three lines), and a follow-up naming a test
+library that does not exist in this repository lost its path, which check-refs
+reads once the fixture is tracked.
 
 ## epic-coverage (`epic-coverage.sh` / `epic-coverage.py`)
 

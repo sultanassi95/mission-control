@@ -1359,7 +1359,13 @@ evidence that satisfies it (the literal output, the query, the request and
 response - Phase 6 produced most of it), or marked `N/A` with the reason it
 does not apply. A line left blank is an open ticket, not a finished one, and
 `Real path, end to end` in particular stays unticked while any `[STUB]`
-remains.
+remains. Then run `bash <workspace>/tools/dod-check.sh <ticket path>` before the
+PR is drafted: each line must be ticked `- [x]` and carry ` - ticked: <evidence>`
+or ` - N/A: <reason>` after its bold title. Exit 0 means every item is settled;
+on exit 1 do not open the PR, fix the lines it names; exit 2 means the ticket
+has no checklist or cannot be read, so name that in the report and decide. The
+check proves the shape of the checklist, never that the evidence is true; the
+review reads that.
 
 This is the step that makes the checklist enforceable instead of decorative.
 Writing the file at Phase 2 and never reading it back leaves the whole floor

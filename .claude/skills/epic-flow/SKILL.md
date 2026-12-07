@@ -254,9 +254,11 @@ record it in `00-face.md` as `shape: feature` or `shape: batch`:
    (the child's ticket.md points at the brief; criteria and outputs live
    once, in the brief). Phase 6 runs in full - verification never amortizes
    across children - and serializes on the shared stack.
-4. **Land the child:** squash-merge its branch onto the epic branch as ONE
-   commit - `<type>(<key>): <brief title>`, body a condensed Summary / Root
-   cause / Fix with NO instance paths - then set the brief's
+4. **Land the child:** run `bash <workspace>/tools/dod-check.sh <ticket path>`
+   on the child's ticket first and land nothing on exit 1 (exit 2 means the
+   ticket has no checklist or cannot be read: name that, the run decides), then squash-merge its
+   branch onto the epic branch as ONE commit - `<type>(<key>): <brief title>`,
+   body a condensed Summary / Root cause / Fix with NO instance paths - then set the brief's
    `state: squashed` + `squash: <hash>`, and push the epic branch. Landing is
    the runner's own step under the lock, never a question: a child that
    passed its Phase 6 squashes, pushes, and the next child starts in the same
