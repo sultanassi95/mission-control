@@ -81,16 +81,16 @@ for wf in "$KITWF" "$INSTALLED"; do
   t "absent secret: $label prints the DEGRADED line" 0 \
     grep -q 'DEGRADED: ANTHROPIC_API_KEY unavailable - review skipped' "$wf"
 done
-sed "/if: env.HAS_KEY == 'true' && steps.cap.outputs.skip/d" "$KITWF" > "$W/unguarded.yml"
+sed "/if: env.HAS_KEY == 'true' && steps.cap.outputs.ok/d" "$KITWF" > "$W/unguarded.yml"
 t "the break applied: the unguarded copy no longer carries the model step's if:" 1 \
-  grep -q "steps.cap.outputs.skip" "$W/unguarded.yml"
+  grep -q "steps.cap.outputs.ok" "$W/unguarded.yml"
 t "NEGATIVE CONTROL: a workflow whose model step lost its if: fails the guard check" 1 guarded "$W/unguarded.yml"
 sed "s/HAS_KEY: \${{ secrets.ANTHROPIC_API_KEY != '' }}/HAS_KEY: \"true\"/" "$KITWF" > "$W/literal-key.yml"
 t "the break applied: the literal-key copy no longer maps HAS_KEY from the secret" 0 \
   grep -q 'HAS_KEY: "true"' "$W/literal-key.yml"
 t "NEGATIVE CONTROL: a workflow with HAS_KEY set to a literal fails the mapping check" 1 \
   grep -q 'HAS_KEY: \${{ secrets.ANTHROPIC_API_KEY != .. }}' "$W/literal-key.yml"
-sed "s/if: env.HAS_KEY == 'true' && steps.cap.outputs.skip != 'true'/if: \${{ secrets.ANTHROPIC_API_KEY != '' }}/" "$KITWF" > "$W/direct-secret.yml"
+sed "s/if: env.HAS_KEY == 'true' && steps.cap.outputs.ok == 'true'/if: \${{ secrets.ANTHROPIC_API_KEY != '' }}/" "$KITWF" > "$W/direct-secret.yml"
 t "the break applied: the direct-secret copy has an if: that reads secrets" 0 \
   grep -Eq '^ *if:.*secrets\.' "$W/direct-secret.yml"
 t "NEGATIVE CONTROL: a workflow whose if: reads the secret directly fails the no-direct-read check" 0 \
@@ -101,6 +101,13 @@ t "permissions: the action gets the workflow's own token, so no App install is n
   grep -Eq '^ *github_token: \$\{\{ github.token \}\}' "$KITWF"
 t "the model's shell is scrubbed of the key" 0 \
   grep -Eq '^ *CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"' "$KITWF"
+t "the model step runs on the cap step's positive ok, never on the absence of a skip" 0 \
+  grep -q "if: env.HAS_KEY == 'true' && steps.cap.outputs.ok == 'true'" "$KITWF"
+sed "s/steps.cap.outputs.ok == 'true'/steps.cap.outputs.skip != 'true'/" "$KITWF" > "$W/fail-open.yml"
+t "the break applied: the fail-open copy gates on the absence of a skip" 0 \
+  grep -q "steps.cap.outputs.skip != 'true'" "$W/fail-open.yml"
+t "NEGATIVE CONTROL: the fail-open copy fails the positive-ok check" 1 \
+  grep -q "if: env.HAS_KEY == 'true' && steps.cap.outputs.ok == 'true'" "$W/fail-open.yml"
 t "fork pull requests print their own DEGRADED line" 0 \
   grep -q 'DEGRADED: fork pull request - review skipped' "$KITWF"
 sed "s/^  pull-requests: write/  pull-requests: write\\

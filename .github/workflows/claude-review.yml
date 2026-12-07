@@ -25,9 +25,12 @@
 #   DEGRADED: ANTHROPIC_API_KEY unavailable - review skipped
 # and goes green, so an install made before the secret exists never shows a red
 # check. A pull request from a fork is never reviewed (the action refuses
-# them, and its secrets are not there on the review events); the job prints
+# them, and this job skips the model step before the action runs); the job
+# prints
 #   DEGRADED: fork pull request - review skipped
-# and goes green. The action works with the workflow's own token
+# and goes green. The model step runs only on the cap step's positive
+# `ok=true`, so a cap step that did not run, or failed, never reaches the
+# model. The action works with the workflow's own token
 # (github_token below), so the Claude GitHub App is not needed; a commented
 # block below swaps the key for workload identity federation (the action's
 # OIDC path) once the repository owner has set it up.
@@ -107,7 +110,7 @@ jobs:
           read -r files lines fork <<< "$counts"
           if [ "$fork" = "true" ]; then
             echo "DEGRADED: fork pull request - review skipped"
-            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "ok=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           rc=0
@@ -115,11 +118,11 @@ jobs:
             > "$RUNNER_TEMP/cap.txt" || rc=$?
           cat "$RUNNER_TEMP/cap.txt"
           case "$rc" in
-            0) echo "skip=false" >> "$GITHUB_OUTPUT" ;;
+            0) echo "ok=true" >> "$GITHUB_OUTPUT" ;;
             3)
               gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" \
                 --body-file "$RUNNER_TEMP/cap.txt"
-              echo "skip=true" >> "$GITHUB_OUTPUT"
+              echo "ok=false" >> "$GITHUB_OUTPUT"
               ;;
             *)
               echo "the cap script could not run (exit $rc)"
@@ -128,7 +131,7 @@ jobs:
           esac
 
       - name: Review the pull request
-        if: env.HAS_KEY == 'true' && steps.cap.outputs.skip != 'true'
+        if: env.HAS_KEY == 'true' && steps.cap.outputs.ok == 'true'
         uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296 (the v1 line)
         env:
           # The model's shell does not inherit the key or the token.
