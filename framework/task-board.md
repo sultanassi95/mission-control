@@ -99,6 +99,10 @@ survive the move. Inside it, from `kit/templates/_task.template.md`:
     criteria, the **Definition of Done checklist** (the integration-truth floor,
     below), evidence log for the literal verification output, out-of-scope. No
     placeholders.
+- `plan.md` - the plan (`kit/templates/_plan.template.md`): face, evidence,
+  approaches, plan, test plan, pre-mortem, decisions taken, lesson candidates;
+  it owns the acceptance criteria and the terminal assertion, which `ticket.md`
+  then points at; written before the branch, read by a human before the build.
 - The working subfolders - `scripts/ samples/ artifacts/ screenshots/` - the
   ticket's own working files. Full convention in the next section.
 
@@ -124,6 +128,7 @@ whatever its `tracker:`:
 ```
 _command/portfolio/<front>/[<project>/]tasks/<ID>-<slug>/
 ├─ ticket.md      the record + the Definition-of-Done checklist + evidence log
+├─ plan.md        the plan (kit/templates/_plan.template.md), read before the build
 ├─ records/       one per dispatched sub-agent (kit/_record-schema.md)
 ├─ scripts/       repro / verify / one-off scripts
 ├─ samples/       inputs · fixtures · datasets used to reproduce or verify

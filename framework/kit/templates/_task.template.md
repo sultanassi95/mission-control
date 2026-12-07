@@ -21,6 +21,12 @@ External tracker (tracker: jira | github)? Delete Context/Acceptance/Out-of-scop
 below, replace with a one-line pointer:  > Tracked in: JIRA <KEY> - <url>
 and KEEP the Definition of Done checklist - the folder is the local artifact
 home + the enforcement gate, never a mirror of the external ticket.
+
+A plan beside this file (plan.md, from _plan.template.md)? The plan owns the
+acceptance criteria and the terminal assertion: replace Context / Acceptance
+criteria / Terminal assertion with the one line  > Plan: ./plan.md
+and KEEP the Definition of Done checklist. An external tracker's pointer and
+the plan's pointer stand side by side when both apply.
 -->
 
 ## Context
