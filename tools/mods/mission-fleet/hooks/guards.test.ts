@@ -1308,3 +1308,73 @@ test('sharing a file with the phone is not a fleet agent\'s: the share script is
   }
   expect(shellRefusal('controller', 'cat /p/notes/share.mjsx', []) ?? '').not.toContain('/share <path>')
 })
+
+// ---- tools/branch.sh runs git (MC-209) ----
+
+const BS = (cmd: string, worktrees?: string[]) => shellRefusal('controller', cmd, [], '/s/mc', ACME, undefined, worktrees)
+
+test('MC-209 back room: tools/branch.sh is the git switch it runs, by any path, case or runner', () => {
+  expect(B('bash tools/branch.sh feat/x-1-y --repo /w')).toContain('never runs git')
+  expect(B('bash /w/x/mission-control/tools/branch.sh feat/x-1-y --repo /w')).toContain('never runs git')
+  expect(B('./tools/branch.sh feat/x-1-y --repo /w')).toContain('never runs git')
+  expect(B('env X=1 bash tools/branch.sh feat/x-1-y --repo /w')).toContain('never runs git')
+  expect(B('bash $T/branch.sh feat/x-1-y --repo /w')).toContain('never runs git')
+  // The disk is case-insensitive, so any case runs the script.
+  expect(B('bash tools/Branch.sh feat/x-1-y --repo /w')).toContain('never runs git')
+  expect(B('bash tools/BRANCH.SH feat/x-1-y --repo /w')).toContain('never runs git')
+  // A wrapper by path, or one headOf does not strip, still runs what follows it.
+  expect(B('/usr/bin/caffeinate tools/branch.sh feat/x-1-y --repo /w')).toContain('never runs git')
+  expect(B('timeout 10 bash tools/branch.sh feat/x-1-y --repo /w')).toContain('never runs git')
+  expect(B('arch -arm64 bash tools/branch.sh feat/x-1-y --repo /w')).toContain('never runs git')
+})
+
+test('MC-209 controller pin: --repo is one literal absolute path inside the console, as for git -C', () => {
+  expect(BS('bash tools/branch.sh feat/x-1-y --repo /s/other')).toContain('outside your console')
+  expect(BS('bash tools/branch.sh feat/x-1-y --repo /s/mcX')).toContain('outside your console')
+  expect(BS('bash tools/branch.sh feat/x-1-y --repo /s/mc/../other')).toContain('outside your console')
+  expect(BS('bash tools/branch.sh feat/x-1-y --repo /s/mc')).toBeUndefined()
+  expect(BS('./tools/branch.sh feat/x-1-y --repo /s/mc/.worktrees/u1')).toBeUndefined()
+  expect(BS('bash tools/branch.sh feat/x-1-y')).toContain('--repo')
+  expect(BS('bash tools/branch.sh feat/x-1-y --repo $R')).toContain('--repo')
+  expect(BS('bash tools/branch.sh feat/x-1-y --repo .')).toContain('--repo')
+  expect(BS('bash tools/branch.sh feat/x-1-y --repo /s/mc --repo /s/other')).toContain('--repo')
+  // The script rejects --repo=<path> (unknown option), so the guard does not accept that spelling either.
+  expect(BS('bash tools/branch.sh feat/x-1-y --repo=/s/mc')).toContain('--repo /s/mc')
+  expect(BS('bash tools/branch.sh feat/x-1-y --repo=/s/other')).toContain('--repo /s/mc')
+  // A registered sibling worktree counts as it does for git -C; an unregistered neighbour does not.
+  const own = (worktrees: string[]) => shellRefusal('controller', 'bash tools/branch.sh feat/x-1-y --repo /w/fronts/acme/acme-u1', [], '/w/fronts/acme/acme', ACME, undefined, worktrees)
+  expect(own(['/w/fronts/acme/acme-u1'])).toBeUndefined()
+  expect(own([])).toContain('outside your console')
+})
+
+test('MC-209 prove and shapes: --prove and --repo are read where the script reads them, and a program on stdin cannot hide the call', () => {
+  // --prove only reads, so it runs in both roles whatever --repo names.
+  expect(B('bash tools/branch.sh --prove --repo /w')).toBeUndefined()
+  expect(BS('bash tools/branch.sh --prove --repo /s/other')).toBeUndefined()
+  // --prove outside the script's own words is not the script's flag: bash's $0, or the value of --repo.
+  expect(B('bash -c "tools/branch.sh feat/x-1-y --repo /w" --prove')).toContain('never runs git')
+  expect(B('bash tools/branch.sh feat/x-1-y --repo --prove')).toContain('never runs git')
+  expect(BS('bash tools/branch.sh feat/x-1-y --repo --prove')).toContain('--repo')
+  // A quoted command line holds the script's own flags where the guard cannot read them.
+  expect(BS('bash -c "tools/branch.sh feat/x-1-y --repo /s/other" --repo /s/mc')).toBeDefined()
+  expect(BS('bash -c "tools/branch.sh feat/x-1-y --repo /s/mc"')).toBeDefined()
+  // A program fed on stdin, built in a variable, or run by find or xargs holds the call where the words cannot be read.
+  expect(B("echo 'tools/branch.sh feat/x-1-y --repo /w' | bash")).toBeDefined()
+  expect(B("bash <<'EOF'\ntools/branch.sh feat/x-1-y --repo /w\nEOF")).toBeDefined()
+  expect(B('S=tools/branch.sh; bash $S feat/x-1-y --repo /w')).toBeDefined()
+  expect(BS('S=tools/branch.sh; bash $S feat/x-1-y --repo /s/mc')).toBeDefined()
+  expect(B('find tools -name branch.sh -exec bash {} feat/x-1-y --repo /w \;')).toBeDefined()
+  expect(B('echo tools/branch.sh | xargs -I{} bash {} feat/x-1-y --repo /w')).toBeDefined()
+})
+
+test('MC-209 naming without running: reading, searching or adding the script is not running it', () => {
+  expect(B('bash tools/other.sh --repo /w')).toBeUndefined()
+  expect(B('cat tools/branch.sh')).toBeUndefined()
+  expect(B('bash -n tools/mybranch.sh')).toBeUndefined()
+  expect(B('git add tools/branch.sh && git commit -m "tools/branch.sh"')).toBeUndefined()
+  expect(B('sed -n 1,20p tools/branch.sh')).toBeUndefined()
+  expect(B('ls -l tools/branch.sh && head -5 tools/branch.sh')).toBeUndefined()
+  expect(B('cat tools/branch.sh | grep -n repo')).toBeUndefined()
+  expect(BS('grep -n x tools/branch.sh')).toBeUndefined()
+  expect(BS('cd /s/mc && git add tools/branch.sh && git commit -m x')).toBeUndefined()
+})

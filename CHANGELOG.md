@@ -6,7 +6,26 @@ changes should never reach you silently.
 
 ## Unreleased (pre-publish)
 
-- 2026-12-07 (latest): `/product-flow` Discover writes a usability test plan and
+- 2026-12-07 (latest): the fleet guard treats `tools/branch.sh` as the git switch it
+  runs (MC-209). The guard read git and gh words and nothing else, so
+  `bash tools/branch.sh <name> --repo <path>` passed the check that refuses
+  `git fetch` and `git switch -c` to a back-room agent and pins a Controller's
+  git writes to its console's directory. A command that runs the script, by a
+  path in any case, as the head or after an interpreter or a wrapper such as
+  `env`, `caffeinate` or `timeout`, is now refused in the back room with the
+  never-runs-git reason. A Controller must give one literal absolute
+  `--repo <path>`, inside its directory or in a registered sibling worktree as
+  for `git -C`; a missing, dynamic, relative, repeated or `--repo=<path>` form
+  (the script rejects it) is refused with a line naming `--repo`, and so is a
+  script named inside a quoted `bash -c` string, whose own flags the guard
+  cannot read. `--prove` only reads, so it runs in both roles, but only as the
+  script's own flag: not as `--repo`'s value, and not outside the quoted string.
+  A line that names the script and also feeds a program to an interpreter on
+  stdin or in a heredoc, builds the name in a variable, or runs it through
+  `find -exec` or `xargs` is refused, as git's own line rules do. Naming the
+  script without running it (`cat`, `grep`, `git add`) is unaffected. Tests in
+  `guards.test.ts`, the suite and the mod type check green.
+- 2026-12-07: `/product-flow` Discover writes a usability test plan and
   the design gate reads its result (MC-208). Research rated the usability risk
   but planned no test, so the risk stayed untested by design rather than by
   choice. Discover now writes `product/11-usability-test-plan.md` beside
