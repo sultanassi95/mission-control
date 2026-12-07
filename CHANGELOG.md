@@ -6,7 +6,27 @@ changes should never reach you silently.
 
 ## Unreleased (pre-publish)
 
-- 2026-12-07 (latest): `tools/dod-check.sh` fails a ticket whose Definition of
+- 2026-12-07 (latest): epic-flow's stage documents map onto the plan's sections
+  (MC-213). An epic folder read in one vocabulary (face, current state,
+  architecture, sequence) and a ticket's `plan.md` in another (Face, Evidence,
+  Approaches, Plan, Test plan, Pre-mortem), for the same questions. Each of E0
+  to E5 now says in its heading which plan section it produces and in which file,
+  in the shape of mission-flow's `Phase 1 - Investigate (produces: plan.md)`: E0
+  the Face (`00-face.md`), E1 the Evidence (`10-current-state.md`), E2 the
+  Approaches and the decision (`20-architecture.md`), E3 the Plan
+  (`30-fragments/`, the brief's `state` playing the step's state in its own
+  vocabulary), E4 the Plan's mechanical check (`40-coverage.md`), E5 the Test
+  plan and the Pre-mortem (`50-sequence.md`: the risks the sequence answers, each
+  an incident, the fragment or lane it names and the change to the order; the
+  runaway factor stays under the spend estimate). Each document is titled
+  `# <EPIC-ID> E<n> - <stage> (the plan's <section>)`. The Decisions taken and
+  the Lesson candidates are E8 step 6's two lists of those names.
+  `framework/epic-flow-as-built.md` carries the mapping as one table and
+  `framework/task-board.md`'s folder listing names the section beside each
+  document. Naming only: no stage, file or template added or renamed, E4's gate
+  and the E6 lock unchanged, and an epic already under way keeps its folder as
+  it is; the mapping binds the next one.
+- 2026-12-07: `tools/dod-check.sh` fails a ticket whose Definition of
   Done checklist is not settled (MC-212). Phase 7 said to resolve every line
   before the PR and nothing refused a blank one; a bare `N/A.` with no reason
   stood on six landed tickets of this epic. `bash <workspace>/tools/dod-check.sh

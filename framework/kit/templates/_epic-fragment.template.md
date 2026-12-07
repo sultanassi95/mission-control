@@ -10,7 +10,9 @@ squash:
 decide_log: []
 ---
 
-<!-- A fragment brief is LO-FI planning truth: scope, owned outputs,
+<!-- A brief is one step of the plan's Plan (_plan.template.md); its `state`
+is the brief's own vocabulary, not the plan step's.
+A fragment brief is LO-FI planning truth: scope, owned outputs,
 evidence-typed acceptance. Hi-fi design happens in the child's own
 mission-flow Phase 1. The child's ticket.md POINTS here and carries only the
 DoD checklist + evidence log - criteria live once, in this brief.

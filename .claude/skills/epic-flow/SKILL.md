@@ -103,11 +103,19 @@ key, filled at E6), `outputs` (**owned deliverables, never merely touched
 files** - kinds: schema | route | file | artifact | job), `size`, `squash`
 (commit hash), `decide_log`.
 
+The stage documents are the plan's sections at epic altitude
+(`framework/kit/templates/_plan.template.md`); the stage headings below name
+which. Each document is titled `# <EPIC-ID> E<n> - <stage> (the plan's
+<section>)`, e.g. `# MC-7 E0 - Face (the plan's Face)`, and `60-tree-lock.md` is
+titled as the lock, outside the shape. The plan's Decisions taken and Lesson
+candidates are E8 step 6's two lists of those names. The full mapping is in
+`framework/epic-flow-as-built.md`, The plan shape.
+
 ## The stages
 
-### E0 - Face (inline; gate: founder locks the face)
+### E0 - Face (produces: the plan's Face, in `00-face.md`) (inline; gate: founder locks the face)
 
-`00-face.md`: the outcome, explicit non-goals, and OUTCOME-LEVEL acceptance -
+`00-face.md`, the plan's Face at epic altitude: the outcome, explicit non-goals, and OUTCOME-LEVEL acceptance -
 evidence-typed exactly like mission-flow Phase 1's Face criteria, against the terminal
 artifact a user consumes. The epic-level terminal assertion is declared here.
 One page; correcting a face costs a paragraph, which is why it is the first
@@ -131,9 +139,9 @@ mistake in miniature. Port conflicts resolve by the viewer's own free-port
 scan; the URL lands in `00-face.md`'s header line so a resumed session finds
 the running window before starting a second one.
 
-### E1 - Current-state audit (dispatched, read-only; no gate)
+### E1 - Current-state audit (produces: the plan's Evidence, in `10-current-state.md`) (dispatched, read-only; no gate)
 
-`10-current-state.md`: what exists, as evidence - the code and infra actually
+`10-current-state.md`, the plan's Evidence at epic altitude: what exists, as evidence - the code and infra actually
 touched (default agent: a read-only explorer), real telemetry, one resolved
 data-path identifier, the blast radius from `_map.md`, and the
 ALREADY-DELIVERED SCAN at epic scale (`git log origin/<base> --grep` per
@@ -147,9 +155,12 @@ runs `/design-adopt --front <the epic's front>` and records the as-built
 contract and its gaps here; the plan is then made against a written design,
 not a remembered one.
 
-### E2 - Lo-fi architecture (dispatched + inline judgment; gate: founder settles each fork)
+### E2 - Lo-fi architecture (produces: the plan's Approaches and the decision, in `20-architecture.md`) (dispatched + inline judgment; gate: founder settles each fork)
 
-`20-architecture.md`, diagram-first, boundary-level only:
+`20-architecture.md`, the plan's Approaches and the decision at epic altitude (the
+reuse-first gate names the approaches, each settled fork is the decision, recorded
+via `/adr`; no `## Approaches` heading is added, and `## Declared outputs` below
+stays the gate's input), diagram-first, boundary-level only:
 
 - every component boundary justified against single-responsibility;
 - every edge names its CONTRACT - interface, not internals - with dependency
@@ -169,9 +180,10 @@ not a remembered one.
 - genuine forks presented to the founder one by one, each settled fork
   recorded via `/adr`.
 
-### E3 - Fragmentation (inline; no gate - E4/E6 gate it)
+### E3 - Fragmentation (produces: the plan's Plan, in `30-fragments/`) (inline; no gate - E4/E6 gate it)
 
-One brief per fragment, cut by SOLID: one responsibility each (SRP); fragment
+One brief per fragment - the plan's Plan at epic altitude, one step per brief, the
+brief's `state` (its own vocabulary, above) playing the step's state - cut by SOLID: one responsibility each (SRP); fragment
 boundaries are interface boundaries - consumers depend on a fragment's
 declared contract (ISP); prefer fragments that EXTEND existing modules over
 rewriting shared cores (OCP - also what keeps merge-backs conflict-free);
@@ -180,7 +192,7 @@ mechanically at E4). Briefs are LO-FI: scope, declared outputs, evidence-typed
 acceptance, a telemetry criterion for any new user-critical path. Hi-fi design
 is JIT inside each child's own Phase 1, never up front.
 
-### E4 - Coverage (script; GATE: exit 0 required)
+### E4 - Coverage (produces: the plan's Plan, as the Plan's mechanical check, in `40-coverage.md`) (script; GATE: exit 0 required)
 
 Run `tools/epic-coverage.sh <epic-folder>`. It diffs the union of fragment
 `outputs:` against E2's `## Declared outputs` and writes `40-coverage.md`.
@@ -190,14 +202,18 @@ advance).** A remainder gets a fragment BEFORE E5, never as a follow-up. The
 gate re-runs whenever the tree changes, and again at E8 against SHIPPED
 artifacts.
 
-### E5 - Sequencing & risk (inline; no gate)
+### E5 - Sequencing & risk (produces: the plan's Test plan and Pre-mortem, in `50-sequence.md`) (inline; no gate)
 
-`50-sequence.md`: the dependency graph, lane order, and per-fragment spend
+`50-sequence.md`, the plan's Test plan at epic altitude and its Pre-mortem: the dependency graph, lane order, and per-fragment spend
 estimates from `/spend`'s observed history by size class - no history means
 "no baseline" and only the runaway FACTOR (default x3), never an invented
 absolute. **The walking skeleton is the first lane:** one thin slice through
 every boundary proves production-execution reality before the bulk is built;
-riskiest interface first thereafter.
+riskiest interface first thereafter. The skeleton is the Test plan's altitude
+statement. The Pre-mortem is the risks the sequence answers, each written in the
+plan template's shape (the incident as if it happened, the fragment or lane it
+names, the change to the order), riskiest-first the usual change made; the
+runaway factor stays under the spend estimate and is not the pre-mortem.
 
 ### E6 - Tree lock (inline; GATE: the founder locks the tree)
 
