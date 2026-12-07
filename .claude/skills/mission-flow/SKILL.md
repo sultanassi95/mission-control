@@ -405,11 +405,22 @@ estimate.
 
 ## Phase 0 - Classify the work
 
-> **Skills in play:** routes to `superpowers:systematic-debugging` (bug) or
+> **Skills in play (examples; the Phase 0 enumeration is the roster for this run):**
+> routes to `superpowers:systematic-debugging` (bug) or
 > `superpowers:brainstorming` (task/enhancement); epic-sized exits to
 > `/epic-flow`; `/triage` upstream shares this vocabulary. The UI-shaped call
 > below decides whether Phases 1 and 5 bring in `/design-adopt`,
 > `/design-new --comp` and `/design-review --mode diff`.
+
+**Enumerate first.** Before classifying, list what is installed that bears on
+the surface the ticket touches: the skills (project and plugin skills, as the
+session lists them) and the connected servers (the session's server list), and
+what was looked for and not found. Name only what bears on
+the surface, never the whole list. A skill or server the flow remembers but
+the session does not list is absent, and an absent one is said, never assumed.
+The announcement carries the result in the one-line shape
+`consulted: <skills, servers>; absent: <what was looked for and not found|none>`;
+the absent half is always written, `none` when nothing looked for was missing.
 
 Classify with the same five-kind vocabulary `/triage` uses at intake - one
 classification language from inbox to PR. Pick one:
@@ -459,7 +470,8 @@ auth, external-input, data-path, deploy-path, or none, from the surfaces the
 description names. **Altitude** is unit, integration or e2e, with one line of
 why. The whole announcement is one line, so a misroute is contestable:
 "<class>: <rationale> · UI-shaped: <yes|no> · size: <S|M|L> · risk:
-<classes|none> · altitude: <unit|integration|e2e> - <why>".
+<classes|none> · altitude: <unit|integration|e2e> - <why> · consulted:
+<skills, servers>; absent: <what was looked for and not found|none>".
 
 **Reclassification.** Phase-1 evidence that flips the class (a "task" that is
 really a defect; a "bug" that is really an undecided product behaviour)
@@ -471,7 +483,8 @@ moves size, risk class or altitude re-announces it the same way.
 
 ## Phase 1 - Investigate (produces: plan.md)
 
-> **Skills in play:** `superpowers:systematic-debugging` (bug path) ·
+> **Skills in play (examples; the Phase 0 enumeration is the roster for this run):**
+> `superpowers:systematic-debugging` (bug path) ·
 > `superpowers:brainstorming` (task path) · `feature-dev:code-explorer` for
 > task-path reading (the bug path dispatches the Bash-carrying investigate
 > row) · `/map-front`'s `_map.md` read for blast radius · for UI-shaped
@@ -625,7 +638,8 @@ Deliverable: plan.md, every section filled or saying in one line why it does not
 
 ## Phase 2 - Ticket (produces: a tracked unit of work, In Progress)
 
-> **Skills in play:** none - the template, the tracker API, and the
+> **Skills in play (by design; the Phase 0 enumeration adds nothing here):**
+> none - the template, the tracker API, and the
 > leak-guard hook are the floor. Bolting a skill on here for its own sake is
 > the two-controls-one-job anti-pattern.
 
@@ -746,7 +760,8 @@ first and wait for an explicit go.
 
 ## Phase 3 - Branch
 
-> **Skills in play:** none - doctrine executed inline by the orchestrator; a
+> **Skills in play (by design; the Phase 0 enumeration adds nothing here):**
+> none - doctrine executed inline by the orchestrator; a
 > git write is never delegated.
 
 **Never delegated.** This phase writes to git, and the upstream check below is
@@ -793,7 +808,8 @@ git rev-parse --abbrev-ref '@{upstream}'  # must NOT name the base branch
 
 ## Phase 4 - Implement (produces: 1-N phase commits, all green in isolation)
 
-> **Skills in play:** `superpowers:test-driven-development` ·
+> **Skills in play (examples; the Phase 0 enumeration is the roster for this run):**
+> `superpowers:test-driven-development` ·
 > `superpowers:using-git-worktrees` (the CLI-native EnterWorktree/ExitWorktree
 > tools are the mechanism) · `/log-deviation` before any unit's merge.
 > **Denied here:** `commit-commands:commit` - it appends the AI-attribution
@@ -898,7 +914,8 @@ recorded, never silently absorbed.
 
 ## Phase 5 - Code review
 
-> **Skills in play:** `/code-review --fix` (sized by the ladder) ·
+> **Skills in play (examples; the Phase 0 enumeration is the roster for this run):**
+> `/code-review --fix` (sized by the ladder) ·
 > `superpowers:receiving-code-review` (findings verified, never blindly
 > applied) · `/simplify` for the polish commit · `/security-review` on the
 > risk-class trigger · the named lenses (silent-failure, test-coverage,
@@ -1084,7 +1101,8 @@ loop. Review fixes are code too.
 
 ## Phase 6 - Verify locally (produces: literal green terminal output)
 
-> **Skills in play:** `superpowers:verification-before-completion` · `/run`
+> **Skills in play (examples; the Phase 0 enumeration is the roster for this run):**
+> `superpowers:verification-before-completion` · `/run`
 > (drive the real app) · Playwright MCP for the browser path · the
 > chrome-devtools skills when the ticket is UI perf/a11y-facing · the
 > declared compliance/quality profiles' checks.
@@ -1231,7 +1249,8 @@ real bug it surfaced.
 
 ## Phase 7 - Push + PR
 
-> **Skills in play:** the `gh` CLI · the Monitor tool for the bounded checks
+> **Skills in play (examples; the Phase 0 enumeration is the roster for this run):**
+> the `gh` CLI · the Monitor tool for the bounded checks
 > watch · the leak-guard hook on the PR body. **Denied here:**
 > `commit-commands:commit-push-pr` (the banned trailer, and three gated
 > actions fused into one call) and `superpowers:finishing-a-development-branch`
@@ -1322,7 +1341,8 @@ checks configured reports exactly that in one line.
 
 ## Phase 8 - Link back + capture (produces: two-way traceability, current front context)
 
-> **Skills in play:** `/spend` (reads the tally's records) · `/debrief`
+> **Skills in play (examples; the Phase 0 enumeration is the roster for this run):**
+> `/spend` (reads the tally's records) · `/debrief`
 > (consumes the lesson candidates) · `/learn-from-session` ->
 > `/promote-learnings` (the loop) · `/adr` per settled fork · `/as-built` at
 > an epic's close.
@@ -1445,7 +1465,8 @@ resolves, for this invocation only.
 
 ## The deny-list, consolidated (and why)
 
-The rosters above are also a boundary. Denied outright, with the reason -
+The rosters above are examples the Phase 0 enumeration completes; this list
+is the boundary neither crosses. Denied outright, with the reason -
 because the convenient built-in is sometimes the wrong tool:
 
 - `commit-commands:commit` and `commit-commands:commit-push-pr` - both append
@@ -1463,7 +1484,7 @@ dispatches with the diff file; the stock agents never touch a live tree.
 "None" is a valid roster entry (Phases 2 and 3 carry it): a phase whose floor
 is a template, an API, and a hook does not get a skill bolted on for its own
 sake. The team-demo deck's skills-in-play strips mirror these rosters; when a
-roster changes, the deck changes in the same ticket.
+roster's skills change, the deck changes in the same ticket.
 
 ## Ordering rules
 

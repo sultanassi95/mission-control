@@ -6,7 +6,16 @@ changes should never reach you silently.
 
 ## Unreleased (pre-publish)
 
-- 2026-12-07 (latest): `/plan` writes the plan in a plain session (MC-203).
+- 2026-12-07 (latest): `/mission-flow` Phase 0 enumerates the installed skills
+  and connected servers before it classifies (MC-204). A run reached for the
+  executors it remembered, not the ones installed, so an installed plugin went
+  unused and an absent one was assumed. Phase 0 gains an "Enumerate first" step
+  that lists the skills and servers bearing on the ticket's surface, and the
+  announcement line carries `consulted: <skills, servers>; absent: <what was
+  looked for and not found>`; the nine per-phase `Skills in play` rosters keep
+  their contents and now read as examples that enumeration completes or
+  corrects, with the deny-list unchanged as the boundary.
+- 2026-12-07: `/plan` writes the plan in a plain session (MC-203).
   Mission-flow wrote a plan only inside a ticket, so work with no ticket yet had
   nowhere to put its evidence and its decision except chat. `/plan <what>` now
   fills the plan template in one session with no flow, ticket or branch: the
