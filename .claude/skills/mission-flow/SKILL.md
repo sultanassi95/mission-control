@@ -994,9 +994,33 @@ per the sizing table below).
 
 Every reviewer brief carries `REVIEW.md`'s idioms and review questions where
 the header names one, and the diff is judged against those idioms; its
-questions feed the lenses below and never replace a risk-triggered one.
+questions feed the matching stance below and never replace a risk-triggered one.
 Without a `REVIEW.md`, the Phase 1 reference order and the conformance lens
 below stand on their own.
+
+**The four stances.** The correctness batch reads the diff through the four
+stances `framework/kit/templates/_review.template.md` names, each its own
+pass: the operator at 2am, the attacker, the next maintainer and the skeptic.
+What each asks is the template's own bullets under its four `###` stances, and
+the repository's `REVIEW.md` questions where one exists. The sizing table below
+picks the band, by lines or by kind of change, and the band picks the carrier:
+the table's first band, one reviewer carries all four stances in one record;
+its second band, two reviewers take two each, the correctness reviewer the
+operator and the skeptic, the specialty reviewer the attacker and the next
+maintainer; its third band, one reviewer per stance, four, plus any specialty
+lens the table names. Each stance is a section in the record (the reviewer
+record in `framework/kit/_record-schema.md`) holding only what that stance
+saw: a finding appears once, under the stance that found it, and a stance with
+nothing to add writes the one line the reviewer record's shape asks for. A
+reviewer record missing a stance heading it carries, or the pre-mortem, goes
+back once for that section, bounded like a not met verdict; a second record
+without it fails the gate. A specialty lens the table names (silent-failure,
+test coverage, type design) keeps its own record, as the principles pass and a
+risk-triggered lens do; the stances ride the correctness reviewers only.
+
+**The pre-mortem over the diff.** Every correctness reviewer record carries
+one paragraph after its findings, the pre-mortem the reviewer record's shape
+defines: the incident this change causes, written as if it already happened.
 
 **Default sizing (conservative - the founder pays for every reviewer):**
 
@@ -1034,7 +1058,8 @@ diff file, never the stock agent against a live tree.
 external-input (authn/z, secrets handling, parsing of external input, an
 exposed network boundary), named there or touched by the diff, gets one
 security-lens pass regardless of size (a security-review skill where installed;
-a dispatched security lens otherwise); data-path and deploy-path add the Phase
+a dispatched security lens otherwise), run beside the attacker stance and never
+replaced by it; data-path and deploy-path add the Phase
 6 checks that carry those names, the bulk-completeness reconcile and the
 deploy-path checks. Sixty lines of auth change
 carry a different failure mode than six hundred lines of UI. Where the front

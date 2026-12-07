@@ -6,7 +6,22 @@ changes should never reach you silently.
 
 ## Unreleased (pre-publish)
 
-- 2026-12-07 (latest): the implement brief carries a sweep and Phase 5
+- 2026-12-07 (latest): Phase 5 reviews through the four stances, each a pass,
+  plus a pre-mortem over the diff (MC-206). Reviewers read the diff from one
+  angle each, while the review template already asks a repository to answer
+  four stances: the operator at 2am, the attacker, the next maintainer and the
+  skeptic. Phase 5's correctness batch now reads the diff through them: the
+  sizing table picks the band and the band picks the carrier (one reviewer
+  carries all four, two take two each, or one per stance plus any specialty
+  lens), and the specialty lenses keep their own records. `REVIEW.md`'s
+  questions feed the matching stance, the security lens still runs beside the
+  attacker stance and is never replaced by it, and the principles pass and
+  `--spend lean` are unchanged. The record schema gains the reviewer record:
+  `## Findings` with a `###` heading per stance, each finding once under the
+  stance that found it, then `## Pre-mortem` (the incident this change causes,
+  written as if it already happened, naming the diff line it points at),
+  `## Verdict` and `## Notes for orchestrator`.
+- 2026-12-07: the implement brief carries a sweep and Phase 5
   integrates only a record that answers it (MC-205). Quality was asked of a
   unit at review, after it was expensive to change. The record schema gains
   `The sweep`, and implementer records end with `## Sweep`: conventions,

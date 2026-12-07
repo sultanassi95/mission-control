@@ -57,7 +57,8 @@ status: <complete | partial - reason | brief refuted - the claim, and the eviden
 <assumptions made, gaps, anything flagged [UNVERIFIED]>
 
 ## Sweep
-<implementer records only: the block in The sweep, below>
+<implementer records only: the block in The sweep, below; a reviewer record
+takes the shape in The reviewer record, below, and has no Sources section>
 ```
 
 **Rules:** one job per agent · minimum context in · no side effects outside scope · if a task needs more than ~2 prior records as input, re-decompose. The parent integrates from records, never from raw sub-agent context.
@@ -95,3 +96,43 @@ The block closes with `NOT VERIFIED: <what, and why>`, or `NOT VERIFIED: none`.
 
 NOT VERIFIED: <what, and why | none>
 ```
+
+## The reviewer record
+
+A correctness reviewer's record splits `## Findings` into the stances its
+brief assigned, from the four the review template names, as `###` headings,
+not `##` sections: the orchestrator reads `## Findings` first, and the fence
+above already names it. The pre-mortem paragraph sits after the stances and
+before the verdict.
+
+```markdown
+---
+<frontmatter as every record>
+---
+## Findings
+<only the stance headings the brief assigned; all four shown>
+### The operator at 2am
+- <blocking|should-fix|nit> · <file:line> · <what> · <the fix>
+### The attacker
+- <severity> · <file:line> · <what> · <the fix>
+### The next maintainer
+- <severity> · <file:line> · <what> · <the fix>
+### The skeptic
+- <severity> · <file:line> · <what> · <the fix>
+
+## Pre-mortem
+<one paragraph: the incident this change causes, written as if it already
+happened, naming the line of the diff it points at>
+
+## Verdict
+<approve | request changes> - <one line>
+
+## Notes for orchestrator
+<assumptions, gaps, [UNVERIFIED]; a finding the diff cannot settle carries the
+one command that would confirm or refute it>
+```
+
+A finding appears once, under the stance that found it. A stance with nothing
+to add names what it checked, the question asked or the file:line read. A
+reviewer carrying two stances writes those two headings. The principles pass, a
+risk-triggered lens and a specialty lens keep their own records.
