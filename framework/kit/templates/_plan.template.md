@@ -82,7 +82,7 @@ Recommended: <n>
 
 ## Decisions taken
 
-<decision and its reason, one per line; allowed empty: write "none">
+<the choice, the alternative, the reason, the evidence pointer; one per line; allowed empty: write "none">
 
 ## Lesson candidates
 

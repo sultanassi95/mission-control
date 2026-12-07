@@ -54,7 +54,15 @@ answers:
   and locks itself at E6. The one thing `--auto` cannot settle is a genuine
   fork, a choice failing the five conditions in "Autonomy" below, which stops
   with the options and the evidence exactly as it would without the flag
-  (`_command/learning/02`: auto waives the pauses, not the design judgment).
+  (`_command/learning/02`: auto waives the pauses, not the design judgment
+  at epic scale).
+- **How the lock and the flag reach a child is E7 step 3's overrides.**
+  Either lock passes every child's plan gate; `--auto` rides along only when
+  this epic was invoked with it. Under a tree locked by the founder's word
+  without the flag, a child's forks follow the rubric in "Autonomy" below:
+  settled only under `--decide minor`, otherwise they stop. A genuine fork
+  during E0 to E5 stays the founder's, so this skill's `--auto` is stricter
+  there by design.
 - **A face locked by a parent run counts as E0's lock.** When `/product-flow`
   hands over an epic whose `00-face.md` its blueprint gate approved, E0 is
   not redrafted or re-asked: E1 to E5 are drafted against the code earlier
@@ -237,9 +245,10 @@ record it in `00-face.md` as `shape: feature` or `shape: batch`:
 3. **Transition the child's ticket to its in-progress state** in the turn
    the run starts - the tracker is the live view, and a comment on a Backlog
    ticket is not a state. Then **run the child as a full `/mission-flow`**
-   with three overrides, stated in its Phase 0: `--parent <EPIC-ID>`,
-   `--base <epic-branch>`, and
-   Phase 7 REPLACED - no child PR. Phase 2 uses the epic-child pointer mode
+   with four overrides, stated in its Phase 0: `--parent <EPIC-ID>`,
+   `--base <epic-branch>`, Phase 7 REPLACED - no child PR, and the lock's
+   pass of the plan gate; plus `--auto` when the epic was invoked with it.
+   Phase 2 uses the epic-child pointer mode
    (the child's ticket.md points at the brief; criteria and outputs live
    once, in the brief). Phase 6 runs in full - verification never amortizes
    across children - and serializes on the shared stack.
@@ -324,7 +333,8 @@ remainder). Six steps, in order:
    `superseded`); the folder keeps the audit trail, the as-built doc keeps
    the rationale that still matters.
 6. **The tally and the report.** Spend per child from the records; decisions
-   taken (deviations, stops, minor-decision log, /adr proposals); lesson
+   taken (deviations, stops, the minor-decision log and each child's
+   plan.md Decisions taken, /adr proposals); lesson
    candidates appended durably per child; zero untracked loose ends - the
    epic ends owning nothing unnamed.
 
@@ -341,27 +351,37 @@ authored migration is a schema choice, unless it implements a data model a
 parent gate already approved, which is settled by the request - a departure
 from that model is still a fork; config only if reversible, not
 product-visible, and touching no secret/infra surface). Each minor decision is
-plumbed three ways, mechanically:
+plumbed three ways, mechanically, in shapes mission-flow owns ("When the flow
+stops"), so the line and the entry read the same at both altitudes:
 
-- **The real-time line**, as the decision is taken:
-  `DECIDE minor · <fragment-id> · <the choice> · passes all five` - one line
-  in the orchestrator's output, so the founder watching the run sees it land.
-- **The `decide_log` entry**, appended to the fragment's brief frontmatter:
+- **The real-time line**, one line in the orchestrator's output as the
+  decision is taken, so the founder watching the run sees it land, in
+  mission-flow's shape with the minor suffix:
+  `DECIDE · <key> · <the choice> · over <the alternative> · minor, passes all five`.
+- **The record.** The epic's own decisions (E2 to E6, and the runner's)
+  keep the `decide_log` entry, appended to the fragment's brief frontmatter:
   `{at: <ISO time>, chose: <the choice>, over: <the alternative>, why-minor:
-  <which conditions were closest>, evidence: <record or file:line>}`.
+  <which conditions were closest>, evidence: <record or file:line>}`. A
+  child's decisions, minor or `--auto`-settled, live in that child's plan.md
+  Decisions taken, in mission-flow's fields.
 - **The E8 enumeration**: the close report lists every entry from every
-  brief, and each becomes a one-line `/adr` proposal - filed only on the
-  founder's yes, never self-approved.
+  brief and every child's plan.md, and each becomes a one-line `/adr`
+  proposal - filed only on the founder's yes, never self-approved.
 
 This rubric IS the definition of a trivial fork for every child under the
-run - one vocabulary, not two. Anything failing it stops.
+run - one vocabulary, not two. Anything failing it stops, except under an
+`--auto` epic, whose children get mission-flow's `--auto` through E7 step 3;
+E8 enumerates their settled forks beside the `decide_log` entries.
 
 **What stops a locked run, and what does not.** The run stops only on
 mission-flow's own triggers ("When the flow stops": critical misalignment, a
-blocking impediment), a fork failing the rubric above, the E4 gate failing
-after a re-plan, a semantic conflict between lanes, a red CI the one re-entry
-did not clear, and any action outside the grant: the base merge, a production
-write, a deploy. Nothing else is a stop, and in particular none of these:
+blocking impediment), a fork failing the rubric above (under `--auto`, a
+child's critical misalignments and forks resolve as mission-flow's `--auto`
+column says; the blocking table and a genuine fork during E0 to E5 still
+stop), the E4 gate failing after a re-plan, a semantic conflict between
+lanes, a red CI the one re-entry did not clear, and any action outside the
+grant: the base merge, a production write, a deploy. Nothing else is a stop,
+and in particular none of these:
 
 - a child finishing or landing - the next child starts in the same turn;
 - a summary of what was just done, or a reflection on it;

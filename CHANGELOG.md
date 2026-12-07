@@ -6,7 +6,60 @@ changes should never reach you silently.
 
 ## Unreleased (pre-publish)
 
-- 2026-12-04 (latest): a Controller's question or to-do is one item, closed
+- 2026-12-07 (latest): the plan gate by size, and `--auto` that is fully
+  autonomous unless blocked (MC-196). `/mission-flow --auto` (alias
+  `--full-auto`) was accepted and did nothing, so a genuine fork, such as a
+  schema choice or a request whose mechanism the evidence refuted, stopped
+  every run, and nothing stopped to show the approaches before building on
+  larger work. Now, with `--auto`, each critical misalignment resolves as a
+  new column of its table says and the run stops only on a blocking
+  impediment. An unsafe mechanism ships its evidence-backed alternative, or
+  becomes a blocking impediment when none achieves the goal; excess scope is
+  filed while the described scope ships, if it stands as a whole slice
+  without it; a criterion that cannot be met as written is amended as a
+  logged deviation, and the PR and the ticket quote the original. A settled
+  fork is written into the plan's Decisions taken (the choice, the
+  alternative, the reason, the evidence pointer), printed as one `DECIDE`
+  line, named in the PR body's Root cause or Approach section and proposed
+  as an `/adr` in the Phase 8 report. Passing `--auto` delegates the plan's
+  approval and those forks for that invocation only. An unmet acceptance
+  criterion that more work can close re-enters implementation once, bounded,
+  instead of counting as a criterion that cannot be met. An irreversible or
+  outward-facing action the invocation does not cover (a merge, a
+  production write, a deploy, a message to a third party) moved to the
+  blocking table, so it stops a run under every flag. Without `--auto` and
+  outside an epic, a plan sized M or L stops once after Phase 1 with its
+  approaches and recommendation and waits for a word, naming where the plan
+  sits so a resumed session finds it; S passes with the choice stated.
+  Approval sets the plan's `status: approved`. An epic's lock passes the
+  plan gate for every child at every size; a child's forks follow the epic
+  invocation's flag: under `/epic-flow --auto` every child runs as `--auto`,
+  and under a lock given without it the epic's five-condition rubric still
+  decides. A genuine fork during E0 to E5 stays the founder's either way.
+  The `DECIDE` line and the Decisions taken fields have one shape at both
+  altitudes, with a ` · minor, passes all five` suffix for a rubric-settled
+  decision.
+- 2026-12-07: Phase 1 writes the plan (MC-195). Phase 1 ended in a
+  paragraph the ticket description was built on. Phase 0 now announces size,
+  risk class and altitude beside the class; Phase 1 writes `plan.md` from
+  the kit's plan template: the investigator answers one Evidence checklist,
+  and the orchestrator writes the face, the approaches with a
+  recommendation, the plan, the test plan with its planted bug and the
+  pre-mortem. Phase 2 moves the plan into the ticket folder and points
+  `ticket.md` at it; later phases read the criteria, the risk class, the
+  terminal assertion and the lesson candidates from it, and `/debrief` and
+  `/learn-from-session` read its lesson candidates.
+- 2026-12-07: one plan shape for every size of work (MC-194). There was no
+  plan template: a ticket held its own criteria and terminal assertion. The
+  kit now ships
+  `framework/kit/templates/_plan.template.md`: face, evidence, approaches,
+  plan, test plan, pre-mortem, decisions taken and lesson candidates, with
+  size, risk class, test altitude and a status in its frontmatter. The plan
+  owns the acceptance criteria and the terminal assertion; a `ticket.md`
+  with a plan beside it points at it in one line, and an epic child's plan
+  points at its fragment brief. The task board lists `plan.md` in the ticket
+  folder.
+- 2026-12-04: a Controller's question or to-do is one item, closed
   once (MC-192). A report that listed again a decision or to-do the founder
   had answered, checked off or dismissed was matched only against open
   items, so it opened a new item with a new id, a new alert and a new ask;

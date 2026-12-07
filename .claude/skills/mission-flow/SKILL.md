@@ -7,11 +7,11 @@ description: >-
   phase-commits, code review with fixes, local verification gauntlet, PR,
   link back and capture what the ticket taught about the front. Works with
   Jira, GitHub Issues, or no tracker at all. Runs
-  autonomously end to end within the invocation's scope, stopping only on
-  critical misalignment or a blocking impediment. Use whenever the founder
-  types /mission-flow - with or without flags - and gives a description of
-  a defect / task / enhancement plus a tracker reference (or says
-  trackerless).
+  autonomously end to end within the invocation's scope, stopping only at
+  the plan gate, on critical misalignment or on a blocking impediment. Use
+  whenever the founder types /mission-flow - with or without flags - and
+  gives a description of a defect / task / enhancement plus a tracker
+  reference (or says trackerless).
 ---
 
 # Mission Flow
@@ -42,10 +42,17 @@ skip a phase, never reorder, never invent new phases.
   invocation: before creating the ticket, and before creating the PR. Off
   by default. Reach for it when the task is genuinely underspecified and
   you want to see the draft before it lands, not as routine practice.
-- **`--full-auto` (optional flag; alias: `--auto`).** Accepted and has no
-  effect: autonomous execution is the default. Retained so existing
-  invocations keep parsing. It does not affect the triggers in "When the
-  flow stops", which apply regardless of any flag.
+- **`--auto` (optional flag; alias: `--full-auto`).** Fully autonomous
+  unless blocked. Every genuine fork is settled by the orchestrator and
+  logged: written into the plan's Decisions taken with the alternative and
+  the reason, and surfaced the three other ways "When the flow stops" lists.
+  The plan gate passes at every size with the choice stated, and the run
+  stops only on the blocking-impediment table. `--auto` changes the
+  critical-misalignment table's last column and never the blocking table.
+  `--confirm` keeps its two gates and may be combined with it. An epic
+  child runs as `--auto` when its epic was invoked with `--auto`; under a
+  lock given without it, the child's forks follow epic-flow's rubric, and
+  the lock still passes the plan gate.
 - **`--inline` (optional flag).** Runs every phase in one context, the way this
   flow worked before it delegated. Reach for it to compare cost on the same
   ticket, or when a ticket is too small for a dispatch to pay for itself. It
@@ -78,25 +85,41 @@ sign-off, and it does not check in at phase boundaries. Autonomy is the
 default, not a flag. A ticket draft the flow is confident in gets created; a
 PR body the flow is confident in gets opened.
 
-It stops for exactly two reasons.
+It stops for two reasons, and once more at the plan gate on M and L work
+without `--auto`, outside an epic. No flag waives the blocking impediments;
+the critical misalignments resolve under `--auto` as their last column says.
 
 **Critical misalignment** - what is about to ship diverges from what was
 asked. STOP, name which of the four it contradicts, present the choice, and
-wait. The triggers are exhaustive:
+wait. Under `--auto` the run does not stop here: each row resolves as its
+last column says. The triggers are exhaustive:
 
-| Trigger | What it contradicts |
-|---|---|
-| Evidence shows the requested mechanism is unsafe or will not achieve the goal | the prompt |
-| A genuine design fork the request does not settle: a data-model or schema choice, a cross-cutting behaviour matrix (Phase 1) | the plan |
-| The ticket's acceptance criteria cannot be satisfied as written | the given ticket |
-| Scope found mid-flow materially exceeds what was described | the idea for the ticket |
-| The base branch already contains the work (Phase 1's delivered-probe hit) | the idea for the ticket |
-| An irreversible or outward-facing action is required that this invocation does not cover: a merge, a production write, a message to a third party | the prompt |
+| Trigger | What it contradicts | Under `--auto` |
+|---|---|---|
+| Evidence shows the requested mechanism is unsafe or will not achieve the goal | the prompt | the evidence-backed alternative that achieves the goal ships, logged; with no alternative that achieves the goal, it is a blocking impediment, reported |
+| A genuine design fork the request does not settle: a data-model or schema choice, a cross-cutting behaviour matrix (Phase 1) | the plan | the orchestrator settles it, logged with the alternative and the reason |
+| The ticket's acceptance criteria cannot be satisfied as written | the given ticket | the plan's Face criterion is amended as a logged deviation, the verdict re-runs against the amended criterion, and the PR body and the ticket name the original criterion word for word with the follow-up item's id |
+| Scope found mid-flow materially exceeds what was described | the idea for the ticket | the described scope ships when it stands as a whole vertical slice without the excess, logged, the excess filed; when it cannot, this is a blocking impediment, reported |
+| The base branch already contains the work (Phase 1's delivered-probe hit) | the idea for the ticket | the run ends with the delivering commits named: an end, not a wait |
+
+Each resolution that ships under `--auto` is logged four ways, because a
+choice that lives only in a file nobody opens is a choice nobody reviewed:
+in the plan's Decisions taken; as one line in the run's output when it is
+taken; in the PR body's Root cause or Approach section (on a repository's
+own template, its nearest section; an epic child has no PR of its own: the
+epic's close lists it); and in the Phase 8 report, as a one-line `/adr`
+proposal. This skill owns both shapes, and epic-flow uses them. A Decisions
+taken entry carries the choice, the alternative, the reason and the
+evidence pointer. The line is
+`DECIDE · <key> · <the choice> · over <the alternative>`, and a decision
+settled under epic-flow's `--decide minor` rubric appends
+` · minor, passes all five`.
 
 **A blocking impediment** - the flow cannot proceed at all. STOP and report.
 These report an obstacle rather than asking to proceed, so no flag waives
-them. The founder may unblock or waive one after it is reported, which is
-their call on a reported obstacle, never a gate the flow opens on its own:
+them, `--auto` included. The founder may unblock or waive one after it is
+reported, which is their call on a reported obstacle, never a gate the flow
+opens on its own:
 
 | Phase | Impediment |
 |---|---|
@@ -105,13 +128,36 @@ their call on a reported obstacle, never a gate the flow opens on its own:
 | 3 | the working tree is dirty (the stop-with-inventory), or the ticket branch cannot be cleanly created |
 | 6 | the local stack genuinely cannot be brought up |
 | any | a phase's gate fails |
+| any | an irreversible or outward-facing action is required that this invocation does not cover: a merge, a production write, a deploy, a message to a third party |
 
 A missing or over-cap record and a failed dispatch are instances of "a
 phase's gate fails" - covered, not additions. Anything not on these two lists
-is not a reason to stop. A phase boundary is
+or at the plan gate below is not a reason to stop. A phase boundary is
 not a check-in, a draft is not a submission, and a decision the request
 already settled is not re-opened. `--confirm` adds back the two ticket and PR
 gates for one invocation without changing either list.
+
+**The plan gate** - after Phase 1 and before Phase 2, by the size on the
+plan's face:
+
+| Run | At the plan gate |
+|---|---|
+| M or L, without `--auto`, outside an epic | the plan is presented in one message (the approaches with what each trades off, the recommendation, the pre-mortem's one line) and the run waits for the founder's word |
+| S | passes, the choice stated in one line |
+| any size under `--auto` | passes, the choice stated in one line |
+| an epic child | passes at every size: the pass is one of the overrides its epic's E7 hands it (`.claude/skills/epic-flow/SKILL.md`) |
+
+Passing `--auto` is the founder's delegation, for this invocation only, of
+the plan's approval and of each fork the misalignment table resolves; the
+four-way log is the founder's review of that delegation, and every `/adr`
+stays founder-approved. The founder's word approves an M or L plan run
+without `--auto`; the invocation itself approves an S plan; an epic child's
+plan is approved by its epic's lock. Approval sets the plan's
+`status: approved`. A plan the founder sends back is revised and presented
+again, once per revision, until approved. While an M or L plan waits for the
+word, the gate message names the plan's scratchpad path, and a resumed
+session reads it from there before anything else; Phase 2 moves it as usual
+once approved.
 
 ## The execution surface - one session task per phase
 
@@ -453,7 +499,8 @@ history for the ticket key and the feature's terms -
 surface itself. On two real epics, 3 of 8 tickets were already delivered
 before work started, caught only by exactly this probe. One command, and it
 kills a whole flow's spend. A hit is a stop-with-evidence: present the
-delivering commit(s); the founder decides whether anything remains.
+delivering commit(s); the founder decides whether anything remains (under
+`--auto`, the run ends there with the commits named).
 
 **Dispatched.** One investigator, whose record answers the Evidence checklist
 below and so feeds the plan's Evidence section - typed by what the path
@@ -571,6 +618,10 @@ The shape is the template's; these are the judgment rules it does not carry.
   misalignment stop.
 
 Deliverable: plan.md, every section filled or saying in one line why it does not apply.
+
+**Then the plan gate.** Before Phase 2 the plan passes the plan gate in
+"When the flow stops", which is where its `status:` moves from `draft` to
+`approved` (the values `framework/kit/templates/_plan.template.md` lists).
 
 ## Phase 2 - Ticket (produces: a tracked unit of work, In Progress)
 
@@ -890,9 +941,14 @@ Anything settleable by reading the diff is settled now, and a criterion marked
 carried into the Phase 6 run list and ticked at the Phase 7 Definition of Done
 settle, so it cannot evaporate on the way to the PR.
 
-A `not met` verdict is not a new kind of stop. It is the "acceptance criteria
-cannot be satisfied as written" trigger in "When the flow stops", found earlier
-and cheaper: name the criterion, present the choice, and wait. Do NOT dispatch
+A `not met` verdict is not a new kind of stop. When more work can close it,
+the run re-enters Phase 4 once, bounded, the way Phase 7 allows one re-entry
+for a red caused by the diff, and the verdicts run again; a criterion still
+not met after that is a phase's gate failing. Only when evidence shows the
+criterion cannot be met as written is it the "acceptance criteria cannot be
+satisfied as written" trigger in "When the flow stops", found earlier and
+cheaper: name the criterion, present the choice, and wait; under `--auto`,
+that row's last column resolves it instead. Do NOT dispatch
 reviewers at a diff that does not satisfy its own ticket, and do not waive this
 gate for `--auto` or `--spend lean`.
 
@@ -1383,7 +1439,9 @@ checks conclude green (or the founder closes the loop) - not at the moment the
 PR opens: a red caused by this diff is still this ticket's work, and it gets
 exactly ONE bounded re-entry into the Phase 4-6 loop. Next task = re-ask. This skill is the
 explicit carve-out from the standing "no git writes unasked" default; the
-carve-out is exactly as wide as one invocation.
+carve-out is exactly as wide as one invocation. It covers git writes and,
+under `--auto`, the plan's approval and the forks the misalignment table
+resolves, for this invocation only.
 
 ## The deny-list, consolidated (and why)
 
@@ -1412,8 +1470,8 @@ roster changes, the deck changes in the same ticket.
 - Do NOT skip phases; do NOT reorder.
 - Do NOT batch phase commits into a single commit "to save time" - commit
   hygiene is the deliverable.
-- Do NOT invent a stop. The two lists in "When the flow stops" are
-  exhaustive; a phase boundary is not a check-in.
+- Do NOT invent a stop. The two lists and the plan gate in "When the flow
+  stops" are exhaustive; a phase boundary is not a check-in.
 - Under `--confirm`, do NOT infer approval from a "yes" said three messages
   earlier - approval is per-gate, in-moment.
 - If any phase's gate fails, STOP and report; do not paper over it.

@@ -55,7 +55,8 @@ is the state machine - a cold session resumes any epic by reading it.
   authored migrations included). Each decision: a real-time line, a
   `decide_log` entry in the brief, an E8 enumeration with founder-gated /adr
   proposals. The rubric is also the definition of a trivial fork for every
-  child - one vocabulary.
+  child - one vocabulary. Under an `--auto` epic a child's forks resolve as
+  mission-flow's `--auto` column says; a word-locked epic keeps the rubric.
 - **Invalidation reverts, never rebases.** A dead fragment stops its lane;
   E3'/E4'/E6' re-plan and re-lock only the changed subtree; squashed work
   reverts on the epic branch with a logged deviation. Published history stays
