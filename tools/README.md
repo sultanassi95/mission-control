@@ -145,6 +145,47 @@ an empty one (`PrivateTerms=0`) and checks the generic rules only. The
 private names are checked by promote on the operator's machine, with their
 list, before a push.
 
+## branch
+
+`bash tools/branch.sh <type>/<key>-<slug> --repo <path> [--base <branch>]`
+creates the working branch the way mission-flow Phase 3 requires and prints the
+proof; `bash tools/branch.sh [<name>] --repo <path> --prove [--base <branch>]`
+only checks the current branch. `--repo` is required in both modes: a default
+of `.` would be the portfolio repository when the call runs from the workspace
+root, not the front's. The name must be `<type>/<key>-<slug>` with a type of
+fix, feat, chore, refactor, docs, test or epic and a key like `tick-214` or
+`214`; `--base` defaults to `main` and must be a valid branch name.
+
+A create stops on a dirty tree (tracked changes and untracked files, the paths
+one per line, nothing stashed), fetches `origin`, prints the dev-server notice,
+switches to a new branch cut from `origin/<base>` with tracking off, and reads
+the upstream back. The proof reads the branch's own config: a
+`branch.<name>.merge` equal to `refs/heads/<base>` is refused whatever the
+remote and whether or not the remote-tracking ref still exists; no upstream
+and no merge ref is the green case; any other read error fails closed. With
+`--prove`, a name given must be the checked-out branch, and the line says which
+base it was checked against, never that the branch is off it. The script never
+re-points an upstream; the flow corrects an exit 4.
+
+| Exit | Meaning | Line |
+|---|---|---|
+| 0 | branch ok, or the proof passed | `BRANCH OK: <name> off origin/<base>, upstream: <none or the value>` (create); `BRANCH OK: <name>, upstream: <none or the value>, checked against base <base>` (`--prove`) |
+| 1 | git refused the switch (the branch exists, no `origin/<base>`); nothing changed | `BRANCH FAILED: git switch -c <name> refused, still on <branch>` |
+| 2 | usage (no `--repo`, a bad name or base), not a git repository, no remote `origin`, a detached HEAD or a name that is not checked out in `--prove`, a failed fetch, an upstream that cannot be read | `usage: ...` on stderr, or `BRANCH FAILED: git fetch origin failed in <repo>, nothing switched`, `BRANCH FAILED: --prove was given <name> but <branch> is checked out`, `BRANCH FAILED: upstream unreadable for <name>: <git's first line>` |
+| 3 | dirty tree | `DIRTY TREE: <n> path(s), nothing changed`, then each path |
+| 4 | the branch's upstream is the base | `BRANCH REFUSED: <name> tracks <remote>/<base>; re-point it before any work` (a create adds `(checked out)` after the ref) |
+
+Tests: `bash tools/tests/branch.tests.sh`. A bare origin and a fresh clone per
+case in a scratch folder under `$TMPDIR`, so the script's fetch and switch
+never touch a real repository, and inherited `GIT_*` variables are cleared.
+Cases: clean create, `--base`, dirty tree (tracked and untracked, no branch
+created, nothing stashed), the upstream proof with negative controls (an
+upstream on the base exits 4 on `origin/main`, on the local `main`, under a
+different remote and with the remote-tracking ref deleted; a create that ends
+tracking the base), bad names and bases, a missing `--repo`, a failed fetch and
+a missing base that leave the checkout where it was, no origin, an existing
+branch. It prints `branch tests: N passed, M failed`.
+
 ## check-refs
 
 The second gate: every repo path a doc names must exist on disk, and every

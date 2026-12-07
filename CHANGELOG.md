@@ -6,7 +6,23 @@ changes should never reach you silently.
 
 ## Unreleased (pre-publish)
 
-- 2026-12-07 (latest): Phase 5 reviews through the four stances, each a pass,
+- 2026-12-07 (latest): `tools/branch.sh` creates the working branch off base
+  with --no-track and prints the proof or stops with the inventory (MC-207).
+  Phase 3's four commands and the upstream proof were honour-system; a branch
+  created with tracking on a deploy base was the incident hard rule 8 came
+  from. `tools/branch.sh <type>/<key>-<slug> --repo <path> [--base <branch>]`
+  refuses a malformed name or base, a repository with no origin and a dirty
+  tree (the paths printed one per line, nothing stashed or changed), then
+  fetches, switches with tracking off and reads the branch's upstream config
+  back: `BRANCH OK`, or `BRANCH REFUSED` with exit 4 when it names the base,
+  and a proof that cannot read the upstream fails closed. `--repo` is
+  required, since the call runs from the workspace root. `--prove` runs only
+  the check on the current branch. Phase 3 and epic-flow's epic branch name the
+  script and Phase 3 keeps its four literal lines, which the Controller
+  guard's coverage test reads. The suite `tools/tests/branch.tests.sh` proves
+  the clean create, the dirty stop, the base override, a tracking upstream
+  refused, a fetch failure and a missing base in a scratch repository.
+- 2026-12-07: Phase 5 reviews through the four stances, each a pass,
   plus a pre-mortem over the diff (MC-206). Reviewers read the diff from one
   angle each, while the review template already asks a repository to answer
   four stances: the operator at 2am, the attacker, the next maintainer and the

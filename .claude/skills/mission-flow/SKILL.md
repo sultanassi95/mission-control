@@ -767,6 +767,12 @@ first and wait for an explicit go.
 **Never delegated.** This phase writes to git, and the upstream check below is
 hard rule 8.
 
+`bash <workspace>/tools/branch.sh <name> --base <base> --repo <repo path>` runs
+these four lines and prints the proof line or stops with the inventory (the
+workspace is this repository's root; the front's repo is never `.` there, so
+`--repo` is required). The lines stay here because the Controller guard's
+coverage test reads them, not the script.
+
 From the repo root:
 
 ```
@@ -800,10 +806,11 @@ git rev-parse --abbrev-ref '@{upstream}'  # must NOT name the base branch
   fallback = `origin/main`. An explicit `--base <branch>` (or a
   spoke-recorded `integration_branch`) overrides both. Native-board tickets: fill the task's
   `branch:` field and set state `in-progress` now.
-- `<type>` matches the intended commit prefix (`fix`, `feat`, `chore`,
-  `refactor`, `docs`, `test`).
-- `<key>` is the ticket key / issue number / WL id, lowercased;
-  `<kebab-slug>` is a short-hand of the summary. Example:
+- The enforceable naming rule is the script's name check (`tools/branch.sh`,
+  `NAME_RE`): `<type>/<key>-<kebab-slug>`, where `<type>` is the intended
+  commit prefix (`fix`, `feat`, `chore`, `refactor`, `docs`, `test`; `epic`
+  is epic-flow's only use), `<key>` the lowercased ticket key or issue number
+  and `<kebab-slug>` a short-hand of the summary. Example:
   `feat/tick-214-forward-invite-params`.
 
 ## Phase 4 - Implement (produces: 1-N phase commits, all green in isolation)

@@ -215,7 +215,9 @@ E5's order.
 **The epic branch first.** The first execution step creates
 `epic/<key>-<slug>` off the spoke base (or `--base`) under full Phase-3
 discipline - `--no-track`, the upstream read back and proven, the dirty-tree
-protocol - then pushes it with `-u`. The epic grant EXPLICITLY includes push
+protocol, all run by
+`bash <workspace>/tools/branch.sh epic/<key>-<slug> --base <base> --repo <repo path>`
+- then pushes it with `-u`. The epic grant EXPLICITLY includes push
 authority to this branch and to it alone; the deploy base is excluded as
 everywhere else. Every squash below is followed by a push of the epic branch,
 which is what makes the CI watch real.
