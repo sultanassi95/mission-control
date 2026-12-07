@@ -286,8 +286,10 @@ agent.** That is detection rather than prevention, and it is the last line.
 
 **The identity header.** Sub-agents inherit neither `CONSTITUTION.md` nor the
 project `CLAUDE.md`, so every dispatch leads with a header: front, repo, trust,
-path, current branch, the git rule, the IO contract, and one platform line from
-`_command/machine.local.md`. Compose it ONCE per invocation from the spoke and
+path, current branch, the git rule, the IO contract, one platform line from
+`_command/machine.local.md`, and the repository's `REVIEW.md` where one exists
+(the shape is `framework/kit/templates/_review.template.md`) or the line
+`no REVIEW.md in this repository`. Compose it ONCE per invocation from the spoke and
 reuse it for every dispatch in that flow - assembling it per dispatch is how a
 field ends up blank. A spoke with blank required fields is not dispatch-ready:
 the flow stops there rather than dispatching an agent that is acting as nobody.
@@ -507,7 +509,8 @@ alternative is what shipped (`_command/learning/02`).
 layers).** For every surface the ticket touches - UI components and tokens, UX
 interaction idiom, logging/metric idiom, API shape - the investigator records
 what THIS project already does, as part of the approach. The reference order
-for any design choice: (1) this project's existing patterns; (2) sibling
+for any design choice: (1) this project's existing patterns, with its
+`REVIEW.md` as their written form where one exists; (2) sibling
 projects on the front, when this project is new or the surface is novel;
 (3) the front's declared quality profile as override and tie-break. Deviating
 from the reference is a decision the ticket must state, never a default the
@@ -745,6 +748,10 @@ own (`framework/task-board.md`, front placement). A Controller staffed by
 directory, and for a project's console, or a front's with one repo, that
 directory is the repo itself.
 
+The implement brief carries `REVIEW.md`'s commands, in check form, and its
+idioms where the header names one, so an implementer never guesses the house
+idiom; without one, the brief names the manifests it read instead.
+
 The orchestrator merges each unit's branch back into the ticket branch as its
 record arrives - fast-forward when one unit ran - because Phase 5's diff and
 Phase 7's push both read the ticket branch, and a commit that never lands there
@@ -887,6 +894,12 @@ Run your code-review skill with fixes applied (`/code-review --fix` where
 available; absent a review skill, dispatch one focused reviewer sub-agent
 per the sizing table below).
 
+Every reviewer brief carries `REVIEW.md`'s idioms and review questions where
+the header names one, and the diff is judged against those idioms; its
+questions feed the lenses below and never replace a risk-triggered one.
+Without a `REVIEW.md`, the Phase 1 reference order and the conformance lens
+below stand on their own.
+
 **Default sizing (conservative - the founder pays for every reviewer):**
 
 - **Up to ~500 changed lines or a typical bug-fix / small feature:**
@@ -935,8 +948,9 @@ project it lands in? One-off styling beside an existing component, a novel
 interaction where a house pattern exists, a silent new code path where the
 project has a logging/metric idiom - findings, each naming the CONCRETE
 counterpart (the component, the pattern, the idiom) it bypassed, same evidence
-bar as the principles pass. The reference order is Phase 1's: this project,
-then its front's siblings, then the declared quality profile.
+bar as the principles pass. The reference order is Phase 1's: this project
+(its `REVIEW.md` where one exists), then its front's siblings, then the
+declared quality profile.
 
 **Design lens (UI-shaped tickets), run by `/design-review --mode diff`.**
 One pass against the comp, the front's
@@ -1006,7 +1020,10 @@ declares (re-read the spoke's gotchas and the project's CLAUDE.md at this
 point, not from memory: the gauntlet is where documented environment traps
 bite, and one session paid three of them twice), with every command composed
 for THIS machine - shell dialect and
-tool availability per `_command/machine.local.md`:
+tool availability per `_command/machine.local.md`. The gauntlet's commands are
+`REVIEW.md`'s `## Commands` where the repository has one, run in their check
+form. Without one, say so in one line and compose them from the repository's
+manifests, in this shape:
 
 ```
 [version-manager use <pinned-version>]   # if pinned

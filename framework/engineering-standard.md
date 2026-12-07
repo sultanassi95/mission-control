@@ -48,6 +48,14 @@ flowchart LR
 
 **Cross-cutting on every layer:** git hard-rule · evidence-before-claims (literal output) · gate-locked · implement-exactly · diagram-first · right-sized agents · real-evidence-only. **Performance & cost** ride layers 7/8/12; **git-workflow** rides 11.
 
+A repository's own standard is `REVIEW.md` at its root, instantiated from
+`kit/templates/_review.template.md`: the check commands, the idioms and the
+review questions that repository holds itself to, each entry sourced to its
+own code. The flows read it where it exists and say so where it does not. It
+is the written form of the project's own patterns, the first tier of the
+reference order mission-flow Phase 1 states; the front's siblings and its
+declared quality profile follow it as they always did.
+
 ## Definition of Done - the integration-truth floor
 
 The generic floor a change clears before it is `done`. The ticket template

@@ -3,7 +3,7 @@
 ```mermaid
 flowchart LR
   D["doctrine/<br/>principles · discipline · deviations"] --> OS["the operating system<br/>(CONSTITUTION's governance floor)"]
-  T["templates/<br/>17: front · spoke · board · map · machine · register · progress · ticket · plan · design · product"] --> SK["LIFTOFF · /new-front · /log-deviation · /debrief"]
+  T["templates/<br/>18: front · spoke · board · map · machine · register · progress · ticket · plan · review · design · product"] --> SK["LIFTOFF · /new-front · /log-deviation · /debrief"]
   A["_adr.template.md · _record-schema.md"] --> SK2["/adr · sub-agent records · /spend"]
 ```
 
@@ -36,6 +36,7 @@ the templates the skills instantiate.
 | `_progress.md.template` | `/debrief` (first touch of a project) | a project's `progress.md` |
 | `_task.template.md` | `/triage`, `/mission-flow` Phase 2 | a ticket folder's `ticket.md` - criteria that name their evidence type, the declared terminal assertion, the Definition-of-Done checklist |
 | `_plan.template.md` | `/mission-flow` Phase 1, `/epic-flow` E3 (a child's plan) | a ticket folder's `plan.md` - face, evidence, approaches, plan, test plan, pre-mortem, decisions taken, lesson candidates; one shape for every size of work, and the owner of the ticket's criteria and terminal assertion |
+| `_review.template.md` | written by hand until `/standards-adopt` derives it; read by `/mission-flow` Phases 4, 5 and 6 where one exists | `REVIEW.md` at that repository's root - the check commands, idioms and review questions the repository holds itself to, each entry sourced to a `file:line` in its own code (`framework/engineering-standard.md`) |
 | `_epic-fragment.template.md` | `/epic-flow` E3 | one fragment brief inside an epic's `30-fragments/` - the state machine an epic run reads between children |
 | `_design.template.md` | a UI front's first design-shaped ticket; `/mission-flow` Phase 1 | an app's `DESIGN.md` - identity, tokens, components, the six-state matrix, platform, quality bar (`framework/design-standard.md`) |
 | `_product-brief.template.md` | `/product-flow` Phase 0 | a product's one-page frame - problem, who has it, the job, the success metric, constraints, kill criteria, non-goals; read first on resume |
