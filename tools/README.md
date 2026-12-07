@@ -380,7 +380,7 @@ refuses and how to tune the list: `framework/leak-guard.md`. Scripts:
 
 ## record-check
 
-`bash <workspace>/tools/record-check.sh <record path> [--kind implementer|reviewer|principles] [--stances all|<list>]`
+`bash <workspace>/tools/record-check.sh <record path> [--kind implementer|reviewer|principles|research] [--stances all|<list>]`
 reads one sub-agent record and fails it when it breaks
 `framework/kit/_record-schema.md`. mission-flow Phase 4 (merge-back) and
 Phase 5 (the backstop) run it before a record is read. One line per failure,
@@ -404,11 +404,11 @@ record needs its own sections but may carry `## Findings` or
 are.
 
 The kind is inferred when `--kind` is absent: a `## Sweep` section means
-implementer, any of the four stance headings means reviewer, else principles.
+implementer, any of the four stance headings means reviewer, `## Sources` means research, else principles.
 A record that dropped its sweep or its stances therefore infers as principles,
 so the flow names the kind: `--kind implementer` for an implement record,
 `--kind reviewer` for a correctness reviewer's and `--kind principles` for the
-principles pass, a specialty lens and a security lens. A reviewer record is checked with every stance heading unless
+principles pass, a specialty lens and a security lens, and `--kind research` for a research or explore record. A reviewer record is checked with every stance heading unless
 `--stances` names the ones its brief assigned (`operator,skeptic`, say), and
 each one missing is reported.
 

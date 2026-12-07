@@ -20,12 +20,13 @@ EVIDENCE = re.compile(r"\S*[A-Za-z]\S*:\d+|`[^`]+`|\brc=\d+")
 STANCES = (("operator", "The operator at 2am"), ("attacker", "The attacker"),
            ("maintainer", "The next maintainer"), ("skeptic", "The skeptic"))
 STANCE_NAMES = [name for _, name in STANCES]
-KINDS = ("implementer", "reviewer", "principles")
+KINDS = ("implementer", "reviewer", "principles", "research")
 # The sections each kind needs. An implementer's ## Sweep has its own rule (rule_sweep).
 SECTIONS = {
     "implementer": ("Summary", "Commits", "Evidence", "Decisions", "Open"),
     "reviewer": ("Findings", "Pre-mortem", "Verdict", "Notes for orchestrator"),
     "principles": ("Findings", "Verdict", "Notes for orchestrator"),
+    "research": ("Findings", "Sources", "Notes for orchestrator"),
 }
 
 
@@ -98,6 +99,8 @@ def infer_kind(rec):
         return "implementer"
     if any(name in STANCE_NAMES for _, name in rec.h3):
         return "reviewer"
+    if "Sources" in rec.h2:
+        return "research"
     return "principles"
 
 

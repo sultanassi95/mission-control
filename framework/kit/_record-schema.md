@@ -58,7 +58,7 @@ status: <complete | partial - reason | brief refuted - the claim, and the eviden
 ```
 
 The `## Findings`, `## Sources` and `## Notes for orchestrator` sections are
-the shape of a research or explore record. An implementer record, a reviewer
+the shape of a research or explore record (checked as `--kind research`). An implementer record, a reviewer
 record and a principles record take the three shapes below: an implementer
 record does not need those three sections and carries its own `## Sweep`; a
 reviewer record and a principles record have no Sources section.

@@ -525,7 +525,10 @@ is a read-only explorer (`feature-dev:code-explorer` where available),
 escalated to the investigate row only when its probes genuinely need a shell.
 A read-only agent cannot run the phase's commands, so it is never the bug
 path's default. Split into two investigators only when a ticket has genuinely
-independent sub-questions.
+independent sub-questions. The investigator's record is checked with
+`bash <workspace>/tools/record-check.sh <record path> --kind research`
+(`<workspace>` is this repository's root, where `tools/` lives) before it is
+read, the way Phase 4 checks an implementer's.
 
 - **For bugs (via systematic debugging):** reproduce, gather evidence at
   every component boundary, trace to the root cause, paste literal proof.

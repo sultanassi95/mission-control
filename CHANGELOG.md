@@ -22,7 +22,10 @@ changes should never reach you silently.
   tab or a fourth space makes the line not a fence); a CRLF closing line closes
   it in all three, and `gauntlet.sh` reads a table row only after at most three
   spaces, so a row indented as code is listed as unparsed, never run and never
-  dropped from the summary.
+  dropped from the summary. `record-check` gains the `research` kind, the
+  schema's common fence (Findings, Sources, Notes for orchestrator), inferred
+  from `## Sources` when no sweep or stance heading is present, so an
+  investigator's record no longer fails as a principles record on `## Verdict`.
   The record-check suite checks the constants against the
   principles fence and the review template's stance headings, each proven red by
   deleting one entry on a scratch copy. The task template gives the marker

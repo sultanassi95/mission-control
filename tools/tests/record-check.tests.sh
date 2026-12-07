@@ -39,6 +39,7 @@ ln() { awk -v p="$2" 'index($0, p) == 1 { print NR; exit }' "$1"; }
 t "positive implementer" 0 "RECORD-CHECK CLEAN: $FX/implementer.md (implementer)" -- bash "$RC" "$FX/implementer.md"
 t "positive reviewer" 0 "RECORD-CHECK CLEAN: $FX/reviewer.md (reviewer)" -- bash "$RC" "$FX/reviewer.md"
 t "positive principles" 0 "RECORD-CHECK CLEAN: $FX/principles.md (principles)" -- bash "$RC" "$FX/principles.md"
+t "positive research" 0 "RECORD-CHECK CLEAN: $FX/research.md (research)" -- bash "$RC" "$FX/research.md"
 
 # --- the cap
 F="$W/cap.md"; { cat "$FX/implementer.md"; for i in $(seq 1 100); do echo "padding $i"; done; } > "$F"
@@ -153,6 +154,15 @@ t "a marker after three spaces is a fence" 0 "RECORD-CHECK CLEAN: $F (reviewer)"
 mka fence-crlf-close implementer '$0 == "## Sweep" { printf "```\r\n"; printf "## Sweep\r\n"; printf "```\r\n" } { printf "%s\r\n", $0 }'
 t "a CRLF closing line closes the fence" 0 "RECORD-CHECK CLEAN: $F (implementer)" -- bash "$RC" "$F"
 
+# --- the research record: the schema's common fence (Findings, Sources, Notes for orchestrator)
+mk research-no-sources research '/^## Sources$/d'
+t "a research record without ## Sources fails naming it" 1 "$F:1: research record missing ## Sources" -- bash "$RC" "$F" --kind research
+mka research-stance research '$0 == "## Sources" { print "### The skeptic" } { print }'
+t "a research record carrying a stance heading is a reviewer" 1 "$F:$(ln "$F" '## Sources'): reviewer record carries ## Sources" -- bash "$RC" "$F"
+t "--kind research on an implementer record fails naming Sources" 1 "$FX/implementer.md:1: research record missing ## Sources" -- bash "$RC" "$FX/implementer.md" --kind research
+mka research-sweep research '$0 == "## Notes for orchestrator" { print "## Sweep" } { print }'
+t "a research record carrying ## Sweep is an implementer" 1 "$F:1: implementer record missing ## Summary" -- bash "$RC" "$F"
+
 # --- reading the file: a BOM, CRLF, quotes, the line count
 F="$W/bom.md"; { printf '\357\273\277'; cat "$FX/implementer.md"; } > "$F"
 t "a BOM before the frontmatter" 0 "RECORD-CHECK CLEAN: $F (implementer)" -- bash "$RC" "$F"
@@ -190,6 +200,8 @@ for line in open(sys.argv[2], encoding="utf-8").read().split("\n"):
         miss.append(("stance", m.group(2)))
     if section == "The principles record" and m and m.group(1) == "##" and m.group(2) not in rc.SECTIONS["principles"]:
         miss.append(("principles section", m.group(2)))
+    if section == "The record" and m and m.group(1) == "##" and m.group(2) not in rc.SECTIONS["research"]:
+        miss.append(("research section", m.group(2)))
     n = re.match(r"- ([a-z ]+): <PASS", line)
     if section == "The sweep" and n and n.group(1) not in rc.SWEEP_LINES:
         miss.append(("sweep line", n.group(1)))
@@ -203,6 +215,11 @@ print("SCHEMA-SYNC CLEAN" if not miss else "SCHEMA-SYNC MISSING: " + ", ".join("
 sys.exit(1 if miss else 0)'
 REVIEW_TPL="$ROOT/framework/kit/templates/_review.template.md"
 t "the constants cover the schema's fences and the review template's stances" 0 "SCHEMA-SYNC CLEAN" -- python3 -I -c "$SYNC" "$HERE/../record-check.py" "$SCHEMA" "$REVIEW_TPL"
+# the research tuple against the common fence: Sources deleted from the tuple on a scratch copy is red
+cp "$HERE/../record-check.py" "$W/rc-no-sources.py"
+sed -i '' 's/"Findings", "Sources", "Notes for orchestrator"/"Findings", "Notes for orchestrator"/' "$W/rc-no-sources.py"
+cmp -s "$HERE/../record-check.py" "$W/rc-no-sources.py" && bad "sync-no-sources" "the break changed nothing: sed on the research tuple"
+t "the constants miss Sources when the research tuple loses it" 1 "SCHEMA-SYNC MISSING: research section Sources" -- python3 -I -c "$SYNC" "$W/rc-no-sources.py" "$SCHEMA" "$REVIEW_TPL"
 # each break below deletes ONE entry on a scratch copy of the script and names it in the output
 cp "$HERE/../record-check.py" "$W/rc-no-verdict.py"; sed -i '' 's/"principles": ("Findings", "Verdict", "Notes for orchestrator")/"principles": ("Findings", "Notes for orchestrator")/' "$W/rc-no-verdict.py"
 cmp -s "$HERE/../record-check.py" "$W/rc-no-verdict.py" && bad "sync-principles" "the break changed nothing"
