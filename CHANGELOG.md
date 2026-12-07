@@ -22,7 +22,8 @@ changes should never reach you silently.
   tab or a fourth space makes the line not a fence); a CRLF closing line closes
   it in all three, and `gauntlet.sh` reads a table row only after at most three
   spaces, so a row indented as code is listed as unparsed, never run and never
-  dropped from the summary. `record-check` gains the `research` kind, the
+  dropped from the summary, and an indented row closes the table, so every row
+  after it is listed and never run. `record-check` gains the `research` kind, the
   schema's common fence (Findings, Sources, Notes for orchestrator), inferred
   from `## Sources` when no sweep or stance heading is present, so an
   investigator's record no longer fails as a principles record on `## Verdict`.

@@ -169,7 +169,9 @@ t "a row after four spaces is listed as unparsed" 0 "B: NOT RUN: row unparsed" -
 t "a row after four spaces is counted among not run and never run" 0 "GAUNTLET: 1 ran, 1 passed, 0 failed, 1 not run" -- "$BASH" "$GA" "$W/row-four-spaces.md"
 tn "a row after four spaces prints no status line" 0 "B: rc=1" -- "$BASH" "$GA" "$W/row-four-spaces.md"
 rv "$W/row-four-then-row.md" '| A | `true` | s |' '    | B | `false` | s |' '| C | `true` | s |'
-t "an indented row does not end the table: a valid row after it still runs" 0 "GAUNTLET: 2 ran, 2 passed, 0 failed, 1 not run" -- "$BASH" "$GA" "$W/row-four-then-row.md"
+t "an indented row closes the table: a valid row after it is listed unparsed" 0 "C: NOT RUN: row unparsed" -- "$BASH" "$GA" "$W/row-four-then-row.md"
+t "a row after an indented row is counted among not run" 0 "GAUNTLET: 1 ran, 1 passed, 0 failed, 2 not run" -- "$BASH" "$GA" "$W/row-four-then-row.md"
+tn "a row after an indented row is never run" 0 "C: rc=0" -- "$BASH" "$GA" "$W/row-four-then-row.md"
 rv "$W/row-tab.md" '| A | `true` | s |' "$(printf '\t| B | `false` | s |')"
 t "a tab-led row is listed as unparsed" 0 "B: NOT RUN: row unparsed" -- "$BASH" "$GA" "$W/row-tab.md"
 t "a tab-led row is counted among not run and never run" 0 "GAUNTLET: 1 ran, 1 passed, 0 failed, 1 not run" -- "$BASH" "$GA" "$W/row-tab.md"

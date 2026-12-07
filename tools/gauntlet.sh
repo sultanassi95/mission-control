@@ -37,7 +37,7 @@ parse_rows() {
       next }
     !insec { next }
     /^(    |\t)[ \t]*\|/ { split($0, c, "|"); name = trim(c[2])
-      printf "BAD\037%s\037\n", (name != "") ? name : "row " (++row); next }
+      printf "BAD\037%s\037\n", (name != "") ? name : "row " (++row); tbl = 0; second = 1; next }
     $0 !~ /^ ? ? ?\|/ { tbl = 0; next }
     /^ ? ? ?\|[ \t:|-]+$/ { next }
     { n = split($0, c, "|"); cols = n - 2; name = trim(c[2])
