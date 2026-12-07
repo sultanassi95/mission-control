@@ -18,7 +18,7 @@ flowchart LR
   P["/preflight · /spend<br/>on demand"] -.- DAY
 ```
 
-Twenty-six skills, six groups - each maps to a ritual a real engineering
+Twenty-eight skills, six groups - each maps to a ritual a real engineering
 lead already runs. None overlaps another's job. The portfolio-wide ones
 take `--front <name>` / `--project <name>` scope flags: unscoped keeps
 the whole-portfolio default; scoped invocations read and write only that
@@ -83,6 +83,7 @@ default):
 | | `preflight` | Instance health check + cold-read proof + size-cap enforcement | after pulls / changes |
 | | `spend` | The token-economy meter: model x effort tally, doctrine violations, one adjustment | heavy days |
 | | `compliance-ref` | Binds a per-front profile - which standards apply, which collector samples the evidence - that mission-flow's review, verify and PR steps then read | once per front with obligations |
+| | `standards-adopt` | Derive a repository's REVIEW.md from its code: check commands, idioms and review questions, each sourced to a file:line, gaps named; writes at the root only where the repo is yours, else a proposal | existing repo with no REVIEW.md |
 | **Docs** | `as-built` | Promote a done+verified plan into a living doc; retire the plan | feature ships |
 | | `doc-voice` | Neutral professional register pass; removes AI tells and process leakage | before a doc ships |
 | | `adr` | Decision record: context, decision, alternatives rejected, consequences | decisions |

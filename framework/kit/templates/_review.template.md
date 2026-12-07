@@ -77,3 +77,7 @@ is specific to this code, not a generic checklist item.
 Every file:line cited above, one per line.
 
 - <file:line> - <what it supports>
+
+### Gaps
+
+- <each value that could not be sourced, one per line, handed to /triage>

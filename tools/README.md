@@ -308,6 +308,9 @@ that supports mods.
 Tests: `claude plugin test tools/mods/mission-fleet` (the tests in
 `controller`, `guards`, `loops` and `register`; the run prints the count).
 The test run does not type-check; `check-mod-types` does.
+If the runner refuses with a stale rollout-switch message while the mod
+runs in the session, run it with `DISABLE_TELEMETRY=1` in front; and never put
+`--debug` before `plugin test`, the CLI reads the rest of the line as a prompt.
 
 ## check-mod-types
 
@@ -348,6 +351,9 @@ tools/mods/spend-recorder`. Calls made before it loaded are not recorded.
 
 Tests: `claude plugin test tools/mods/spend-recorder` (10 tests on the ledger at
 the time of writing; the run prints the count).
+If the runner refuses with a stale rollout-switch message while the mod
+runs in the session, run it with `DISABLE_TELEMETRY=1` in front; and never put
+`--debug` before `plugin test`, the CLI reads the rest of the line as a prompt.
 
 ## app
 

@@ -6,7 +6,21 @@ changes should never reach you silently.
 
 ## Unreleased (pre-publish)
 
-- 2026-12-07 (latest): the plan gate by size, and `--auto` that is fully
+- 2026-12-07 (latest): `/standards-adopt` derives a repository's REVIEW.md
+  from its code (MC-198). A repository's own standard was unwritten, so a
+  review had nothing of that repository's to hold a change against. The new
+  skill, a sibling of `/design-adopt` for code, reads the spoke, the agent
+  file, the manifests, CI workflows and scripts, the shared modules and the
+  tests, then fills the REVIEW.md template: commands in check form, idioms,
+  and review questions taken from what the repository's own tests, comments
+  and error paths guard against. Every entry names a file:line, an absent
+  tool is an absent row citing the manifest checked, and a value it cannot
+  source is a named gap handed to `/triage`. It writes `REVIEW.md` at the
+  repository root only where the spoke says `trust: yours`, with status
+  draft; at any other trust level it writes `REVIEW.proposed.md` into the
+  ticket folder, names the path, and writes nothing in the repository. This
+  repository's own REVIEW.md is the first run.
+- 2026-12-07: the plan gate by size, and `--auto` that is fully
   autonomous unless blocked (MC-196). `/mission-flow --auto` (alias
   `--full-auto`) was accepted and did nothing, so a genuine fork, such as a
   schema choice or a request whose mechanism the evidence refuted, stopped

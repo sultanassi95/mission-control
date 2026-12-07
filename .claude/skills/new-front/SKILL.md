@@ -128,7 +128,9 @@ Using `framework/kit/templates/_front.template.md`,
   to `.github/PULL_REQUEST_TEMPLATE.md` on a branch cut per the git rule
   (`--no-track`), left for the owner to commit and push, so pull requests
   opened by hand pre-fill the house body. Any other trust level gets the file
-  named in the hub's follow-ups as a proposal, never written into the repo.
+  named in the hub's follow-ups as a proposal, never written into the repo
+  (the same posture `/standards-adopt` states: yours writes, anything else
+  proposes).
   This bullet is the one owning step: later kit files join it.
 - (The mirror skill is `/retire-front` - fronts leave the portfolio with
   the same rigor they join it.)
