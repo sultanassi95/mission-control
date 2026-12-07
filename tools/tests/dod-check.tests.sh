@@ -113,6 +113,15 @@ mka fence-form-feed mc-207 '$0 ~ /^- \[x\] \*\*Tested at the altitude of the ris
 t "a form feed before the marker is not a fence" 0 "DOD: 9 of 9 settled" -- bash "$DC" "$F"
 mka fence-nbsp mc-207 '$0 ~ /^- \[x\] \*\*Tested at the altitude of the risk\*\*/ { printf "\302\240```\n"; print; next } { print }'
 t "a non-breaking space before the marker is not a fence" 0 "DOD: 9 of 9 settled" -- bash "$DC" "$F"
+# A fence opens and closes after at most three spaces (four, or a tab, is not a fence) and a CRLF closing line closes it.
+mka fence-four-spaces mc-207 '$0 ~ /^- \[x\] \*\*Tested at the altitude of the risk\*\*/ { print "    ```"; print; next } { print }'
+t "a marker after four spaces is not a fence" 0 "DOD: 9 of 9 settled" -- bash "$DC" "$F"
+mka fence-tab mc-207 '$0 ~ /^- \[x\] \*\*Tested at the altitude of the risk\*\*/ { printf "\t```\n"; print; next } { print }'
+t "a marker after a tab is not a fence" 0 "DOD: 9 of 9 settled" -- bash "$DC" "$F"
+mka fence-three-spaces mc-207 '$0 ~ /^- \[x\] \*\*Tested at the altitude of the risk\*\*/ { print "   ```"; print; print "   ```"; next } { print }'
+t "a marker after three spaces is a fence" 1 "$F:$(ln "$F" '## Definition of Done'): Tested at the altitude of the risk: $(add "Tested at the altitude of the risk")" -- bash "$DC" "$F"
+mka fence-crlf-close mc-207 '$0 ~ /^- \[x\] \*\*Tested at the altitude of the risk\*\*/ { printf "```\r\n"; printf "```\r\n"; printf "%s\r\n", $0; next } { printf "%s\r\n", $0 }'
+t "a CRLF closing line closes the fence" 0 "DOD: 9 of 9 settled" -- bash "$DC" "$F"
 
 # --- reading the file: a BOM, CRLF, a line holding a vertical tab. The BOM case starts the file AT the heading,
 # since a BOM before frontmatter never touches the section; the CRLF case breaks the one rule that compares line endings.

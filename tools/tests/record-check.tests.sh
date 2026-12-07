@@ -143,6 +143,15 @@ mka fence-form-feed implementer '$0 == "## Sweep" { printf "\f```\n" } { print }
 t "a form feed before the marker is not a fence" 0 "RECORD-CHECK CLEAN: $F (implementer)" -- bash "$RC" "$F"
 mka fence-nbsp implementer '$0 == "## Sweep" { printf "\302\240```\n" } { print }'
 t "a non-breaking space before the marker is not a fence" 0 "RECORD-CHECK CLEAN: $F (implementer)" -- bash "$RC" "$F"
+# A fence opens and closes after at most three spaces (four, or a tab, is not a fence) and a CRLF closing line closes it.
+mka fence-four-spaces implementer '$0 == "## Sweep" { print "    ```" } { print }'
+t "a marker after four spaces is not a fence" 0 "RECORD-CHECK CLEAN: $F (implementer)" -- bash "$RC" "$F"
+mka fence-tab implementer '$0 == "## Sweep" { printf "\t```\n" } { print }'
+t "a marker after a tab is not a fence" 0 "RECORD-CHECK CLEAN: $F (implementer)" -- bash "$RC" "$F"
+mka fence-three-spaces reviewer '$0 == "## Notes for orchestrator" { print "   ```"; print "## Sweep"; print "   ```" } { print }'
+t "a marker after three spaces is a fence" 0 "RECORD-CHECK CLEAN: $F (reviewer)" -- bash "$RC" "$F"
+mka fence-crlf-close implementer '$0 == "## Sweep" { printf "```\r\n"; printf "## Sweep\r\n"; printf "```\r\n" } { printf "%s\r\n", $0 }'
+t "a CRLF closing line closes the fence" 0 "RECORD-CHECK CLEAN: $F (implementer)" -- bash "$RC" "$F"
 
 # --- reading the file: a BOM, CRLF, quotes, the line count
 F="$W/bom.md"; { printf '\357\273\277'; cat "$FX/implementer.md"; } > "$F"

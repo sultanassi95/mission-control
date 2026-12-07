@@ -18,7 +18,9 @@ changes should never reach you silently.
   rule, so the three parsers read a record, a ticket and a REVIEW.md alike. The
   rule is CommonMark's: a fence closes only on a bare run of its own marker at
   least as long as the opening run, so an info string does not close it, three
-  backticks do not close four, and only a space or tab may lead the marker.
+  backticks do not close four, and at most three spaces may lead the marker (a
+  tab or a fourth space makes the line not a fence); a CRLF closing line closes
+  it in all three.
   The record-check suite checks the constants against the
   principles fence and the review template's stance headings, each proven red by
   deleting one entry on a scratch copy. The task template gives the marker

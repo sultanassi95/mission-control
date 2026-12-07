@@ -34,10 +34,10 @@ def live_lines(lines):
     fence, live = None, []  # fence: (marker character, opening run length) of the block we are in
     for n, text in enumerate(lines, 1):
         if fence:  # closes on a bare run of its own marker, at least as long as the opening run
-            if re.fullmatch(r"[ \t]*" + re.escape(fence[0]) + "{%d,}[ \t]*" % fence[1], text):
+            if re.fullmatch(r" {0,3}" + re.escape(fence[0]) + "{%d,}[ \t]*" % fence[1], text):
                 fence = None
             continue
-        opening = re.match(r"[ \t]*(`{3,}|~{3,})", text)  # only a space or tab may lead the marker
+        opening = re.match(r" {0,3}(`{3,}|~{3,})", text)  # at most three spaces may lead the marker
         if opening:
             fence = (opening.group(1)[0], len(opening.group(1)))
         else:

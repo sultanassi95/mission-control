@@ -285,8 +285,8 @@ write: `missing: add a "- [x] **<title>** - ticked: <evidence>" line under the
 section`. Wording of
 the template left behind an empty marker does not count as the text. The section
 runs to the next `## ` heading; a line or heading inside a code fence is not
-counted (a fence opens on three or more backticks or tildes, closes on a bare run
-of the same character at least as long, and only a space or tab may lead the marker,
+counted (a fence opens on three or more backticks or tildes after at most three spaces,
+closes on a bare run of the same character at least as long,
 in all three checkers); a UTF-8 BOM and CRLF are read through, and lines are split on `\n`
 only. The `DOD_TEMPLATE` environment variable points at another template and
 exists for the suite's unreadable-template and renamed-title cases only.
