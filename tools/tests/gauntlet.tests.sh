@@ -137,6 +137,18 @@ printf '# Review\n\n~~~md\n## Commands\n\n| A | B | C |\n|---|---|---|\n| fenced
 t "a tilde fence is a fence: its Commands heading and rows are never read" 0 "GAUNTLET: 1 ran, 1 passed, 0 failed, 0 not run" -- "$BASH" "$GA" "$W/fence-tilde.md"
 printf '# Review\n\n~~~md\n```\n## Commands\n\n| A | B | C |\n|---|---|---|\n| fenced | `false` | s |\n~~~\n\n## Commands\n\n| A | B | C |\n|---|---|---|\n| real | `true` | s |\n' > "$W/fence-mixed.md"
 t "a fence closes only on the marker that opened it" 0 "GAUNTLET: 1 ran, 1 passed, 0 failed, 0 not run" -- "$BASH" "$GA" "$W/fence-mixed.md"
+# A closing fence is a bare run of its own marker at least as long as the opening run: an info string does not
+# close, three do not close four, four close three, and only a space or tab may lead the marker.
+printf '# Review\n\n```md\n```text\n## Commands\n\n| A | B | C |\n|---|---|---|\n| fenced | `false` | s |\n```\n\n## Commands\n\n| A | B | C |\n|---|---|---|\n| real | `true` | s |\n' > "$W/fence-info.md"
+t "a closing line carrying an info string does not close the fence" 0 "GAUNTLET: 1 ran, 1 passed, 0 failed, 0 not run" -- "$BASH" "$GA" "$W/fence-info.md"
+printf '# Review\n\n````md\n```\n## Commands\n\n| A | B | C |\n|---|---|---|\n| fenced | `false` | s |\n````\n\n## Commands\n\n| A | B | C |\n|---|---|---|\n| real | `true` | s |\n' > "$W/fence-four.md"
+t "a four-backtick opening is not closed by three and is closed by four" 0 "GAUNTLET: 1 ran, 1 passed, 0 failed, 0 not run" -- "$BASH" "$GA" "$W/fence-four.md"
+printf '# Review\n\n```md\n````\n## Commands\n\n| A | B | C |\n|---|---|---|\n| real | `true` | s |\n' > "$W/fence-three-four.md"
+t "a three-backtick opening is closed by four" 0 "GAUNTLET: 1 ran, 1 passed, 0 failed, 0 not run" -- "$BASH" "$GA" "$W/fence-three-four.md"
+printf '# Review\n\n\f```md\n## Commands\n\n| A | B | C |\n|---|---|---|\n| real | `true` | s |\n' > "$W/fence-ff.md"
+t "a form feed before the marker is not a fence" 0 "GAUNTLET: 1 ran, 1 passed, 0 failed, 0 not run" -- "$BASH" "$GA" "$W/fence-ff.md"
+printf '# Review\n\n\302\240```md\n## Commands\n\n| A | B | C |\n|---|---|---|\n| real | `true` | s |\n' > "$W/fence-nbsp.md"
+t "a non-breaking space before the marker is not a fence" 0 "GAUNTLET: 1 ran, 1 passed, 0 failed, 0 not run" -- "$BASH" "$GA" "$W/fence-nbsp.md"
 printf '## Commands\n\n| A | B | C |\n|---|---|---|\n| x | `true` | s |\n\n| H2 | Cmd | Src |\n|---|---|---|\n| sneaky | `false` | s |\n' > "$W/hdr2.md"
 t "a second header row in one section is unparsed, not a row" 0 "H2: NOT RUN: row unparsed" -- "$BASH" "$GA" "$W/hdr2.md"
 t "the rows under a second header are not run" 0 "sneaky: NOT RUN: row unparsed" -- "$BASH" "$GA" "$W/hdr2.md"

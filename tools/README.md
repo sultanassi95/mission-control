@@ -285,8 +285,9 @@ write: `missing: add a "- [x] **<title>** - ticked: <evidence>" line under the
 section`. Wording of
 the template left behind an empty marker does not count as the text. The section
 runs to the next `## ` heading; a line or heading inside a code fence is not
-counted (a fence closes only on the marker that opened it, backticks or
-tildes); a UTF-8 BOM and CRLF are read through, and lines are split on `\n`
+counted (a fence opens on three or more backticks or tildes, closes on a bare run
+of the same character at least as long, and only a space or tab may lead the marker,
+in all three checkers); a UTF-8 BOM and CRLF are read through, and lines are split on `\n`
 only. The `DOD_TEMPLATE` environment variable points at another template and
 exists for the suite's unreadable-template and renamed-title cases only.
 
@@ -317,7 +318,7 @@ Windows operator exists.
 a repository's `REVIEW.md` the way mission-flow Phase 6 requires: each in its
 check form, each exit status on the command's own line. Without an argument it
 reads `REVIEW.md` in the current directory, else at the git root. Only the
-first `## Commands` table is read, and nothing inside a fence (backticks or tildes); a second
+first `## Commands` table is read, and nothing inside a fence (the fence rule under `dod-check`); a second
 `## Commands` section is ignored with the line
 `second ## Commands section ignored at line <n>`, and a second table in the
 section is listed as `row unparsed`.
@@ -395,8 +396,7 @@ fences and the review template's stance headings. What the schema leaves open
 is settled here: a note after `complete - ` is within the status enum, so is
 `failed - <reason>`, and `done` is not; a PASS is evidenced by a `path:NN` (the
 path holds a letter), a backtick span or `rc=<n>`; a heading or sweep line
-inside a code fence is not counted (a fence closes only on the marker that
-opened it, backticks or tildes, the rule dod-check reads by); a UTF-8 BOM, CRLF
+inside a code fence is not counted (the fence rule under `dod-check`); a UTF-8 BOM, CRLF
 line endings and quotes round a frontmatter value are read through, and lines
 are split on `\n` only, so a lone CR is not a line break. An implementer
 record needs its own sections but may carry `## Findings` or

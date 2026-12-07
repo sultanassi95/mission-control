@@ -31,14 +31,15 @@ def read_lines(path):
 
 def live_lines(lines):
     """(1-based line number, text) of every line outside a code fence."""
-    fence, live = None, []  # fence: the marker that opened the block we are in
+    fence, live = None, []  # fence: (marker character, opening run length) of the block we are in
     for n, text in enumerate(lines, 1):
-        stripped = text.lstrip()
-        marker = stripped[:3] if stripped.startswith(("```", "~~~")) else None
-        if fence:
-            fence = None if marker == fence else fence
-        elif marker:
-            fence = marker
+        if fence:  # closes on a bare run of its own marker, at least as long as the opening run
+            if re.fullmatch(r"[ \t]*" + re.escape(fence[0]) + "{%d,}[ \t]*" % fence[1], text):
+                fence = None
+            continue
+        opening = re.match(r"[ \t]*(`{3,}|~{3,})", text)  # only a space or tab may lead the marker
+        if opening:
+            fence = (opening.group(1)[0], len(opening.group(1)))
         else:
             live.append((n, text))
     return live

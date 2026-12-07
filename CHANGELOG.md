@@ -15,8 +15,11 @@ changes should never reach you silently.
   `tools/record-check.py` reads files and fences the way `dod-check.py` does: a
   `~~~` fence is a fence, a fence closes only on the marker that opened it, and a
   lone CR is not a line break, and `gauntlet.sh` closes a fence by the same
-  rule, so the three parsers read a record, a ticket and a REVIEW.md alike. Its
-  suite checks the constants against the
+  rule, so the three parsers read a record, a ticket and a REVIEW.md alike. The
+  rule is CommonMark's: a fence closes only on a bare run of its own marker at
+  least as long as the opening run, so an info string does not close it, three
+  backticks do not close four, and only a space or tab may lead the marker.
+  The record-check suite checks the constants against the
   principles fence and the review template's stance headings, each proven red by
   deleting one entry on a scratch copy. The task template gives the marker
   shape `dod-check.sh` accepts, the plan template says a ticket beside a plan

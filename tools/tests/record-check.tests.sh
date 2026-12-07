@@ -131,6 +131,19 @@ t "a lone CR is not a line break: a heading after it is part of the same line" 0
 mka sweep-fenced implementer '$0 == "## Sweep" { print; print "```"; next } index($0, "NOT VERIFIED:") == 1 { print "```" } { print }'
 t "five PASS lines inside a fence under a real ## Sweep are not the sweep" 1 "$F:$(ln "$F" '## Sweep'): sweep missing conventions" -- bash "$RC" "$F"
 
+# A closing fence is a bare run of its own marker at least as long as the opening run: an info string does not
+# close, three do not close four, four close three, and only a space or tab may lead the marker.
+mka fence-info-string reviewer '$0 == "## Notes for orchestrator" { print "```"; print "```text"; print "## Sweep"; print "```" } { print }'
+t "a closing line carrying an info string does not close the fence" 0 "RECORD-CHECK CLEAN: $F (reviewer)" -- bash "$RC" "$F"
+mka fence-four-by-three reviewer '$0 == "## Notes for orchestrator" { print "````"; print "```"; print "## Sweep"; print "````" } { print }'
+t "a four-backtick opening is not closed by three" 0 "RECORD-CHECK CLEAN: $F (reviewer)" -- bash "$RC" "$F"
+mka fence-three-by-four implementer '$0 == "## Sweep" { print "```"; print "````" } { print }'
+t "a three-backtick opening is closed by four" 0 "RECORD-CHECK CLEAN: $F (implementer)" -- bash "$RC" "$F"
+mka fence-form-feed implementer '$0 == "## Sweep" { printf "\f```\n" } { print }'
+t "a form feed before the marker is not a fence" 0 "RECORD-CHECK CLEAN: $F (implementer)" -- bash "$RC" "$F"
+mka fence-nbsp implementer '$0 == "## Sweep" { printf "\302\240```\n" } { print }'
+t "a non-breaking space before the marker is not a fence" 0 "RECORD-CHECK CLEAN: $F (implementer)" -- bash "$RC" "$F"
+
 # --- reading the file: a BOM, CRLF, quotes, the line count
 F="$W/bom.md"; { printf '\357\273\277'; cat "$FX/implementer.md"; } > "$F"
 t "a BOM before the frontmatter" 0 "RECORD-CHECK CLEAN: $F (implementer)" -- bash "$RC" "$F"

@@ -16,15 +16,16 @@ US=$'\037'
 # fields joined by the unit separator, a non-whitespace one so an empty cell
 # survives `read`. ROW is a body row, BAD a row of the wrong shape, NOTE a
 # line to print, NOSECTION a file with no Commands section. Lines inside a
-# fenced block are never read; a fence closes only on the marker that opened
-# it, backticks or tildes, the rule dod-check and record-check read by.
+# fenced block are never read; a fence opens on a run of three or more
+# backticks or tildes (a space or tab may lead it) and closes on a bare run of
+# the same character at least as long, the rule dod-check and record-check read by.
 parse_rows() {
   awk '
     function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
-    /^[ \t]*(```|~~~)/ { m = substr($0, match($0, /[`~]/), 3)
-      if (fence == "") fence = m; else if (fence == m) fence = ""
-      next }
-    fence != "" { next }
+    { line = $0; sub(/^[ \t]+/, "", line); fc = substr(line, 1, 1); run = 0
+      if (fc == "`" || fc == "~") while (substr(line, run + 1, 1) == fc) run++
+      if (infence) { if (fc == mark && run >= width && substr(line, run + 1) ~ /^[ \t]*$/) infence = 0; next }
+      if (run >= 3) { infence = 1; mark = fc; width = run; next } }
     /^## / { hdr = 0; tbl = 0
       if ($0 ~ /^## Commands[ \t]*$/) {
         if (seen) { printf "NOTE\037second ## Commands section ignored at line %d\n", NR; insec = 0 }

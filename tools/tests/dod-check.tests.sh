@@ -101,6 +101,19 @@ t "a tilde line inside a backtick fence does not close it" 1 "$F:$(ln "$F" '## D
 mka heading-fenced mc-207 '/^## Definition of Done/ { print "```"; print; print "```"; next } { print }'
 t "a heading inside a code fence is not the section" 2 "$F:1: no ## Definition of Done section" -- bash "$DC" "$F"
 
+# A closing fence is a bare run of its own marker at least as long as the opening run: an info string does not
+# close, three do not close four, four close three, and only a space or tab may lead the marker.
+mka fence-info-string mc-207 '$0 ~ /^- \[x\] \*\*Tested at the altitude of the risk\*\*/ { print "```"; print "```text"; print; print "```"; next } { print }'
+t "a closing line carrying an info string does not close the fence" 1 "$F:$(ln "$F" '## Definition of Done'): Tested at the altitude of the risk: $(add "Tested at the altitude of the risk")" -- bash "$DC" "$F"
+mka fence-four-by-three mc-207 '$0 ~ /^- \[x\] \*\*Tested at the altitude of the risk\*\*/ { print "````"; print "```"; print; print "````"; next } { print }'
+t "a four-backtick opening is not closed by three" 1 "$F:$(ln "$F" '## Definition of Done'): Tested at the altitude of the risk: $(add "Tested at the altitude of the risk")" -- bash "$DC" "$F"
+mka fence-three-by-four mc-207 '$0 ~ /^- \[x\] \*\*Tested at the altitude of the risk\*\*/ { print "```"; print "````"; print; next } { print }'
+t "a three-backtick opening is closed by four" 0 "DOD: 9 of 9 settled" -- bash "$DC" "$F"
+mka fence-form-feed mc-207 '$0 ~ /^- \[x\] \*\*Tested at the altitude of the risk\*\*/ { printf "\f```\n"; print; next } { print }'
+t "a form feed before the marker is not a fence" 0 "DOD: 9 of 9 settled" -- bash "$DC" "$F"
+mka fence-nbsp mc-207 '$0 ~ /^- \[x\] \*\*Tested at the altitude of the risk\*\*/ { printf "\302\240```\n"; print; next } { print }'
+t "a non-breaking space before the marker is not a fence" 0 "DOD: 9 of 9 settled" -- bash "$DC" "$F"
+
 # --- reading the file: a BOM, CRLF, a line holding a vertical tab. The BOM case starts the file AT the heading,
 # since a BOM before frontmatter never touches the section; the CRLF case breaks the one rule that compares line endings.
 F="$W/bom.md"; { printf '\357\273\277'; sed -n '/^## Definition of Done/,$p' "$FX/mc-207.md"; } > "$F"
