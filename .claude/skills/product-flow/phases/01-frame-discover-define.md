@@ -24,8 +24,9 @@ flowchart LR
 
 ## Phase 1 - Discover
 
-**Output:** `product/10-research.md`. Every claim carries its source URL and
-the date it was read; a claim with neither is `[UNVERIFIED]`.
+**Output:** `product/10-research.md`, and beside it `product/11-usability-test-plan.md`.
+Every claim in the research carries its source URL and the date it was read;
+a claim with neither is `[UNVERIFIED]`.
 
 State the sizing before the first dispatch: research fans out across agents
 with web search, one per question below, at the mid tier and low to medium
@@ -40,6 +41,11 @@ effort, with synthesis at the frontier tier.
 | The four risks | value, usability, feasibility, viability, each rated with its evidence | value and usability stay untested without real users |
 | Privacy and regulation | the data the product would hold, where its users are, the rules that follow (consent, retention, deletion, residency, age, payments, sector rules) | a screen, not legal advice; the founder's legal action is named |
 | Naming collision | whether the working name is taken in the market or the app stores | trademark clearance is a founder action |
+| Usability test plan | tasks, participants, the measure, the kill criterion with a number and a task (`framework/kit/templates/_usability-test-plan.template.md`) | planned is not run: the risk stays untested until the Result section is filled |
+
+The usability test plan is written last, by the synthesis step, from the
+proto-personas and the four-risk rating; it is never one of the parallel
+questions.
 
 A finding that trips a kill criterion goes to the top of the research record
 and into the bet pack's recommendation.

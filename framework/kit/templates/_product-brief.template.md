@@ -57,6 +57,7 @@ rationalisation.
 - <e.g. Discover finds a free alternative that does the job fully>
 - <e.g. unit economics at the price set before the bet cannot cover the Phase 4 cost model>
 - <e.g. the launch bar missed by more than half at the first Learn run>
+- <a usability criterion is written in `product/11-usability-test-plan.md` and listed here as a pointer to it>
 
 ## Non-goals
 

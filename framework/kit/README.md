@@ -3,7 +3,7 @@
 ```mermaid
 flowchart LR
   D["doctrine/<br/>principles · discipline · deviations"] --> OS["the operating system<br/>(CONSTITUTION's governance floor)"]
-  T["templates/<br/>18: front · spoke · board · map · machine · register · progress · ticket · plan · review · design · product"] --> SK["LIFTOFF · /new-front · /log-deviation · /debrief"]
+  T["templates/<br/>19: front · spoke · board · map · machine · register · progress · ticket · plan · review · design · product · usability"] --> SK["LIFTOFF · /new-front · /log-deviation · /debrief"]
   A["_adr.template.md · _record-schema.md"] --> SK2["/adr · sub-agent records · /spend"]
   C["ci/<br/>PULL_REQUEST_TEMPLATE.md · claude-review.yml · claude-review-cap.sh"] --> R["an owned repository<br/>(installed by /new-front)"]
   V["verify/web/<br/>contrast · axe · snapshots · run.sh"] --> U["a UI front's browser tests<br/>(wired by /design-adopt)"]
@@ -43,6 +43,7 @@ the templates the skills instantiate.
 | `_design.template.md` | a UI front's first design-shaped ticket; `/mission-flow` Phase 1 | an app's `DESIGN.md` - identity, tokens, components, the six-state matrix, platform, quality bar (`framework/design-standard.md`) |
 | `_product-brief.template.md` | `/product-flow` Phase 0 | a product's one-page frame - problem, who has it, the job, the success metric, constraints, kill criteria, non-goals; read first on resume |
 | `_gate-pack.template.md` | `/product-flow` at each of its five gates | one decision on one page - the recommendation, the evidence with its labels, forks taken, kill criteria, spend, what the gate grants, founder actions needed now and to start now |
+| `_usability-test-plan.template.md` | `/product-flow` Discover | `product/11-usability-test-plan.md` - tasks, participants, the measure, the kill criterion, the result when run |
 
 ## ci/ - what an owned repository installs
 

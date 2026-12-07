@@ -272,6 +272,7 @@ portfolio/<front>/
   product/
     brief.md           from _product-brief.template.md; gate dates in its header
     10-research.md     every claim sourced and dated
+    11-usability-test-plan.md  from _usability-test-plan.template.md; status per the template
     20-define.md ...   one document per phase, each with a status: header
     gate-1-bet.md ...  one pack per gate, from _gate-pack.template.md
     ledger.md          spend against the --budget envelope

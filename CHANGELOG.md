@@ -6,7 +6,21 @@ changes should never reach you silently.
 
 ## Unreleased (pre-publish)
 
-- 2026-12-07 (latest): `tools/branch.sh` creates the working branch off base
+- 2026-12-07 (latest): `/product-flow` Discover writes a usability test plan and
+  the design gate reads its result (MC-208). Research rated the usability risk
+  but planned no test, so the risk stayed untested by design rather than by
+  choice. Discover now writes `product/11-usability-test-plan.md` beside
+  `10-research.md`, from the new `_usability-test-plan.template.md`: the tasks
+  with their success conditions, the participants, the measure (completion,
+  time, errors, one question after) and the kill criterion, with a `## Result`
+  filled only when the test ran and `status: planned | run | skipped (reason)`.
+  `run` needs the three measures and the participant count as numbers; without
+  them the plan stays `planned`. The design pack names which tasks were tested
+  and which remain untested, the gate pack's Evidence line cites the status
+  with its measures, and the honesty rule is unchanged: a plan that was not run
+  leaves the risk untested. Kit README and task-board list the template and
+  the output.
+- 2026-12-07: `tools/branch.sh` creates the working branch off base
   with --no-track and prints the proof or stops with the inventory (MC-207).
   Phase 3's four commands and the upstream proof were honour-system; a branch
   created with tracking on a deploy base was the incident hard rule 8 came
