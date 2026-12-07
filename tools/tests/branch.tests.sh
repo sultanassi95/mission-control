@@ -142,6 +142,17 @@ t "--prove without --repo exits 2 with the usage line" 2 "usage: --repo is requi
 BEFORE="$(git -C "$C" branch --show-current)"
 tx "--base -x exits 2" 2 "BRANCH OK" -- bash "$BR" feat/t-9-b --base -x --repo "$C"
 tx "--base main~5 exits 2 (not a branch name)" 2 "BRANCH OK" -- bash "$BR" feat/t-9-b --base 'main~5' --repo "$C"
+tx "--base HEAD exits 2 (not a plain branch)" 2 "BRANCH OK" -- bash "$BR" feat/t-9-b --base HEAD --repo "$C"
+tx "--base refs/heads/main exits 2 (not a plain branch)" 2 "BRANCH OK" -- bash "$BR" feat/t-9-b --base refs/heads/main --repo "$C"
+# --- the two independent gates on the proof, and a merge key that cannot be read
+C="$(clone)"; git -C "$C" switch -q -c short; git -C "$C" config branch.short.remote origin; git -C "$C" config branch.short.merge main
+t "NEGATIVE CONTROL: a merge ref written in shorthand (main, not refs/heads/main) is refused" 4 "BRANCH REFUSED: short tracks origin/main; re-point it before any work" -- bash "$BR" --prove --base main --repo "$C"
+C="$(clone)"; git -C "$C" switch -q -c multi; git -C "$C" config branch.multi.remote origin; git -C "$C" config --add branch.multi.merge refs/heads/other; git -C "$C" config --add branch.multi.merge refs/heads/main
+t "a merge key with two values is unreadable, exit 2, never a pass" 2 "BRANCH FAILED: upstream unreadable for multi: branch.multi.merge has more than one value" -- bash "$BR" --prove --base main --repo "$C"
+C="$(clone)"; git -C "$C" switch -q -c resolved; git -C "$C" branch -q --set-upstream-to=origin/main resolved; git -C "$C" config branch.resolved.merge refs/heads/elsewhere; git -C "$C" update-ref refs/remotes/origin/elsewhere refs/remotes/origin/main
+t "the resolved-upstream gate: config says elsewhere but the proof still reads the resolved upstream" 0 "BRANCH OK: resolved, upstream: origin/elsewhere, checked against base main" -- bash "$BR" --prove --base main --repo "$C"
+t "NEGATIVE CONTROL: the resolved-upstream gate refuses when the resolved upstream is the base" 4 "BRANCH REFUSED: resolved tracks origin/elsewhere; re-point it before any work" -- bash "$BR" --prove --base elsewhere --repo "$C"
+C="$(clone)"
 tx "--base '@{-1}' exits 2 (no reflog expansion)" 2 "BRANCH OK" -- bash "$BR" feat/t-9-b --base '@{-1}' --repo "$C"
 eq "a refused base changes nothing" "$BEFORE" "$(git -C "$C" branch --show-current)"
 D="$(clone)"
@@ -155,7 +166,7 @@ t "a failed fetch prints BRANCH FAILED and exits 2" 2 "BRANCH FAILED: git fetch 
 eq "a failed fetch leaves main checked out" "main" "$(git -C "$C" branch --show-current)"
 tx "the dev-server notice waits for a successful fetch" 2 "switching" -- bash "$BR" feat/t-10-f --repo "$C"
 C="$(clone)"
-t "a base with no origin/<base> is a refused switch, exit 1" 1 "BRANCH FAILED: git switch -c feat/t-10-n refused, still on main" -- bash "$BR" feat/t-10-n --base nope --repo "$C"
+t "a base with no origin/<base> is named before any switch, exit 1" 1 "BRANCH FAILED: origin/nope not found after fetch, nothing switched" -- bash "$BR" feat/t-10-n --base nope --repo "$C"
 eq "a refused switch leaves main checked out" "main" "$(git -C "$C" branch --show-current)"
 t "a clean create prints the dev-server notice before the switch" 0 "switching $C: a watching dev server restarts now" -- bash "$BR" feat/t-10-s --repo "$C"
 

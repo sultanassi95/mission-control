@@ -173,7 +173,7 @@ re-points an upstream; the flow corrects an exit 4.
 | 1 | git refused the switch (the branch exists, no `origin/<base>`); nothing changed | `BRANCH FAILED: git switch -c <name> refused, still on <branch>` |
 | 2 | usage (no `--repo`, a bad name or base), not a git repository, no remote `origin`, a detached HEAD or a name that is not checked out in `--prove`, a failed fetch, an upstream that cannot be read | `usage: ...` on stderr, or `BRANCH FAILED: git fetch origin failed in <repo>, nothing switched`, `BRANCH FAILED: --prove was given <name> but <branch> is checked out`, `BRANCH FAILED: upstream unreadable for <name>: <git's first line>` |
 | 3 | dirty tree | `DIRTY TREE: <n> path(s), nothing changed`, then each path |
-| 4 | the branch's upstream is the base | `BRANCH REFUSED: <name> tracks <remote>/<base>; re-point it before any work` (a create adds `(checked out)` after the ref) |
+| 4 | the branch's upstream is the base | `BRANCH REFUSED: <name> tracks <remote>/<base>; re-point it before any work` (a create adds `(checked out)` after the ref) (two gates: the branch's merge config, and the resolved upstream) |
 
 Tests: `bash tools/tests/branch.tests.sh`. A bare origin and a fresh clone per
 case in a scratch folder under `$TMPDIR`, so the script's fetch and switch

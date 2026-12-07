@@ -19,12 +19,15 @@
 #     --prove, a name that is not the checked-out branch in --prove, a failed
 #     fetch, or an upstream that could not be read
 #   3 dirty tree, the paths printed, nothing changed
-#   4 the branch's upstream is the base
+#   4 the branch's upstream is the base (by its merge config or by the resolved
+#     upstream, two independent gates)
 # It never re-points an upstream and never stashes: it reports, the flow corrects.
 set -uo pipefail
 # An inherited repository variable wins over git -C and would aim every call
 # below at another repository.
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT
+for v in $(env | sed -n 's/^\(GIT_CONFIG_\(KEY\|VALUE\)_[0-9]*\)=.*/\1/p'); do unset "$v"; done
 
 TYPES='fix|feat|chore|refactor|docs|test|epic'
 NAME_RE="^($TYPES)/([a-z][a-z0-9]*-[0-9]+|[0-9]+)-[a-z0-9]+(-[a-z0-9]+)*$"
@@ -45,7 +48,7 @@ while [ $# -gt 0 ]; do
 done
 
 [ -n "$REPO" ] || die_usage "--repo is required ($USAGE)"
-case "$BASE" in -*|*'@{'*) die_usage "--base must name a branch, got $BASE" ;; esac
+case "$BASE" in -*|*'@{'*|HEAD|refs/*|heads/*|remotes/*) die_usage "--base must name a plain branch, got $BASE" ;; esac
 git check-ref-format --branch "$BASE" >/dev/null 2>&1; rc=$?
 [ "$rc" -eq 0 ] || die_usage "--base '$BASE' is not a valid branch name"
 if [ -n "$NAME" ] && ! [[ $NAME =~ $NAME_RE ]]; then
@@ -73,6 +76,11 @@ if [ "$PROVE" -eq 0 ]; then
     echo "BRANCH FAILED: git fetch origin failed in $REPO, nothing switched"
     exit 2
   fi
+  g rev-parse --verify --quiet "refs/remotes/origin/$BASE" >/dev/null; rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "BRANCH FAILED: origin/$BASE not found after fetch, nothing switched"
+    exit 1
+  fi
   echo "switching $REPO: a watching dev server restarts now"
   g switch -c "$NAME" --no-track "origin/$BASE"; rc=$?
   if [ "$rc" -ne 0 ]; then
@@ -94,14 +102,18 @@ fi
 # The proof fails closed. The branch's own config decides the refusal: a merge
 # ref equal to the base is refused whatever the remote, and whether or not the
 # remote-tracking ref still exists to be read.
-MERGE="$(g config --get "branch.$NAME.merge")"
-REMOTE="$(g config --get "branch.$NAME.remote")"
-if [ "$MERGE" = "refs/heads/$BASE" ]; then
-  if [ "$REMOTE" = "." ]; then TRACKED="$BASE"; else TRACKED="${REMOTE:-origin}/$BASE"; fi
-  echo "BRANCH REFUSED: $NAME tracks $TRACKED$SUFFIX; re-point it before any work"
-  exit 4
-fi
 unreadable() { echo "BRANCH FAILED: upstream unreadable for $NAME: $1"; exit 2; }
+MERGES="$(g config --get-all "branch.$NAME.merge" 2>/dev/null)"; mrc=$?
+[ "$mrc" -eq 0 ] || [ "$mrc" -eq 1 ] || unreadable "branch.$NAME.merge could not be read (git config exit $mrc)"
+[ "$(printf '%s\n' "$MERGES" | grep -c .)" -le 1 ] || unreadable "branch.$NAME.merge has more than one value"
+MERGE="$MERGES"
+REMOTE="$(g config --get "branch.$NAME.remote" 2>/dev/null)"
+case "$MERGE" in
+  "refs/heads/$BASE"|"heads/$BASE"|"$BASE")
+    if [ "$REMOTE" = "." ]; then TRACKED="$BASE"; else TRACKED="${REMOTE:-origin}/$BASE"; fi
+    echo "BRANCH REFUSED: $NAME tracks $TRACKED$SUFFIX; re-point it before any work"
+    exit 4 ;;
+esac
 UP="$(LC_ALL=C git -C "$REPO" rev-parse --abbrev-ref '@{upstream}' 2>&1)"; rc=$?
 if [ "$rc" -ne 0 ]; then
   # No upstream is the green case only when no merge ref is configured either.
@@ -112,6 +124,12 @@ if [ "$rc" -ne 0 ]; then
     *) unreadable "${UP%%$'\n'*}" ;;
   esac
 fi
+# A second, independent gate on the resolved upstream, whatever the config said.
+case "$UP" in
+  "origin/$BASE"|"$BASE")
+    echo "BRANCH REFUSED: $NAME tracks $UP$SUFFIX; re-point it before any work"
+    exit 4 ;;
+esac
 if [ "$PROVE" -eq 1 ]; then
   echo "BRANCH OK: $NAME, upstream: ${UP:-none}, checked against base $BASE"
 else
