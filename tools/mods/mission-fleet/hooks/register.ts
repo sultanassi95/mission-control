@@ -7,6 +7,7 @@ import { commonDir, CONTROLLER_PROMPT, CONTROLLER_TYPE, DEFAULT_BUDGET, EFFORTS,
 
 const APP_PORT = 4777
 const MODEL_LIST = Object.keys(MODEL_IDS).join(', ')
+import { judgedOnDisk } from './landing'
 import { workflowCheck } from './workflow'
 import { fleetSelfApproval, isRelayedVerb, protectedFromSpoke, leadingCd, registersWorktree, RELAY_TTL, shellAfter, splitRelayCode, spendRelayCode, toolRefusal, unpinnedGitGh } from './guards'
 import type { CloneScope, RelayCodes } from './guards'
@@ -308,7 +309,7 @@ export const register: Register = on => {
     const { clone, worktrees } = await guardScope($, c, JSON.stringify(e.input ?? {}), start)
     const room = e.tool === 'Workflow' && role.kind === 'controller' && (await $.store.get(WORKFLOWS).catch(() => false)) === true ? workflowRoom(c, await $.agent.list()) : undefined
     // A workflow whose call has no id could not be told apart from another's, so its agents could not be guarded.
-    const why = toolRefusal(role.kind, e.tool, e.input, c.protectedBranches, c.cwd, clone, start, worktrees, room) ??
+    const why = (await judgedOnDisk(landsAt($), resolve => toolRefusal(role.kind, e.tool, e.input, c.protectedBranches, c.cwd, clone, start, worktrees, room, resolve))) ??
       (room !== undefined && !e.tool_use_id ? 'This Workflow call has no id the guard can follow its agents by, so it is refused.' : undefined)
     // An admitted workflow is remembered by its tool call, so each agent it starts is known as this Controller's.
     if (!why && room !== undefined) {
@@ -340,7 +341,7 @@ export const register: Register = on => {
     if (dir !== undefined && /^\/[A-Za-z0-9._\/+@-]*$/.test(dir) && unpinnedGitGh(e.command)) {
       const command = `cd ${dir} && ${e.command}`
       const { clone, worktrees } = await guardScope($, c, command, dir)
-      const why = toolRefusal(role.kind, 'Bash', { command }, c.protectedBranches, c.cwd, clone, undefined, worktrees)
+      const why = await judgedOnDisk(landsAt($), resolve => toolRefusal(role.kind, 'Bash', { command }, c.protectedBranches, c.cwd, clone, undefined, worktrees, undefined, resolve))
       if (why) {
         await log($, 'guard', c.callSign, `${role.kind} Bash denied: ${why}`)
         return { deny: why }
@@ -840,6 +841,10 @@ async function guardScope($: EngineInterface, c: Console, text: string, start: s
   const worktrees = beside.length > 1 && (text.includes(beside) || (start ?? '').includes(beside)) ? await worktreesBeside($, c) : []
   return { clone, worktrees }
 }
+
+/** Where the engine says a path lands (every link followed), or undefined when it leads nowhere or the engine will not say. */
+const landsAt = ($: EngineInterface) => async (path: string): Promise<string | undefined> =>
+  (await $.fs.stat(path, { resolve: true }).catch(() => undefined))?.realPath
 
 const ACTIVE_STATUS = new Set(['pending', 'running', 'waiting'])
 

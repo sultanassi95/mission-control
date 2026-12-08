@@ -923,11 +923,210 @@ function outsideScope(dir: string, scope: string, clone: CloneScope | undefined,
 }
 
 /**
+ * Where an absolute path lands on disk, every link followed; it throws when the path leads nowhere. The fleet injects
+ * it (the guard reads no disk itself), so a test can answer from a table. It need not take a `..` from where a link
+ * leads: the guard resolves up to each `..` and takes the parent itself (landing).
+ */
+export type PathResolver = (path: string) => string
+
+/**
+ * Where a path lands, taking each `..` from the folder the part before it landed in, as the disk does. A resolver may
+ * fold a `..` as text before it follows any link (Node's realpathSync does), which would put `<scope>/link/..` back at
+ * `<scope>`; so a path is resolved in runs between its `..`, and each `..` is the parent of the real folder before it.
+ */
+function landing(path: string, resolve: PathResolver): string {
+  let at = ''
+  let run: string[] = []
+  const settle = () => {
+    if (run.length > 0) at = resolve(`${at}/${run.join('/')}`)
+    run = []
+  }
+  for (const part of path.split('/')) {
+    if (part === '' || part === '.') continue
+    if (part !== '..') {
+      run.push(part)
+      continue
+    }
+    settle()
+    at = at.slice(0, at.lastIndexOf('/'))
+  }
+  settle()
+  return at === '' ? resolve('/') : at
+}
+
+/**
+ * The refusal for a pin by where it lands on disk, which the lexical check above cannot see: a link inside the
+ * console's directory that leads out of it, `<dir>/link/..` (folded to `<dir>` as text, the parent of the link's
+ * target on disk), a folder that is not there. The scope, the clone folder and the worktrees are resolved with the
+ * same resolver as the pin, since a folder is reached by more than one name (macOS keeps /tmp at /private/tmp).
+ * A pin or scope it cannot resolve is refused. The clone folder and each worktree are only allowances, so one that is
+ * not there is left out (a front with no `fronts/<front>` folder has no clone allowance, and its in-scope pins pass).
+ * `paths` are the spellings the disk follows; `front` admits a front's folder.
+ *
+ * The disk is read when the hook runs, not when git does: a link made earlier on the same line is caught by
+ * changesPinWay, and one made by a background job started by an earlier call is not.
+ */
+function landingRefusal(paths: readonly string[], resolve: PathResolver, scope: string, clone: CloneScope | undefined, worktrees: readonly string[] | undefined, front: boolean): string | undefined {
+  let realScope: string
+  try {
+    realScope = resolve(scope)
+  } catch {
+    return `Your console's directory (${scope}) cannot be resolved on disk (it is not there, or a link on the way leads nowhere), so no pin in it can be trusted.`
+  }
+  let realClone: CloneScope | undefined
+  try {
+    realClone = clone ? { ...clone, home: resolve(clone.home) } : undefined
+  } catch {
+    realClone = undefined
+  }
+  const realWorktrees = (worktrees ?? []).flatMap(w => {
+    try { return [resolve(w)] } catch { return [] }
+  })
+  for (const path of paths) {
+    let land: string
+    try {
+      land = landing(path, resolve)
+    } catch {
+      return `The folder ${path} cannot be resolved on disk (it is not there, or a link on the way leads nowhere), so it does not pin the repo. If this line creates it, create it in a separate command first.`
+    }
+    if (outsideScope(land, realScope, realClone, realWorktrees) && !(front && isFrontFolder(land, realClone))) {
+      return `${path} lands at ${land} on disk, outside your console's directory (${scope}): a link on the way leads out of it.`
+    }
+  }
+  return undefined
+}
+
+/**
+ * Programs whose operands are only read, printed or created, or that the guard judges on their own line (git, gh):
+ * none removes, renames or replaces a folder, so an operand that names the pin or a folder above it is no change.
+ * `mkdir` and `touch` make or stamp a folder that is there already; `sed` and `awk` write files, never folders.
+ */
+const FOLDER_SAFE = new Set([...READERS, ...PURE_READERS, 'gh', 'cd', 'echo', 'printf', 'true', 'false', 'test', '[', 'pwd', 'mkdir', 'touch', 'sleep', 'date', 'tee'])
+
+/**
+ * Programs that copy or extract into a destination folder: onto the pin itself, or into a folder inside it, they
+ * write beneath the folder and leave it where it is (`cp x.txt .`, `rsync -a --delete /out/ <pin>/`, `tar -x -C <pin>`,
+ * `unzip -d <pin>`, `ditto src <pin>`, `install -d <pin>`). A folder above the pin is not safe: `rsync --delete` there
+ * removes the pin, and an archive extracted there can replace it with a link.
+ */
+const WRITES_INTO = new Set(['cp', 'install', 'rsync', 'tar', 'unzip', 'ditto'])
+
+/**
+ * Programs that can remove, rename or replace a folder: rm, rmdir, unlink, mv, ln (`ln -sfn` over a link), find with an
+ * action, and WRITES_INTO above a pin. Their operands the guard cannot read (a variable, a glob that could match the
+ * pin, a tilde, a relative path from a cwd it cannot follow) refuse. Any other program with a literal operand on the pin
+ * or above it refuses too: an unlisted writer fails closed.
+ */
+const CHANGES_FOLDERS = new Set(['rm', 'rmdir', 'unlink', 'mv', 'ln', 'find', ...WRITES_INTO])
+const FIND_ACTIONS = new Set(['-delete', '-exec', '-execdir', '-ok', '-okdir'])
+/** External programs, which run as a child of the shell and cannot move its directory, beside the ones in STAYS. */
+const CHILD_PROGRAMS = new Set(['ln', 'rmdir', 'unlink', ...WRITES_INTO])
+
+/**
+ * The short option through which a program takes a folder, which may be written fused to its value (`tar -C/x`,
+ * `cp -t/x`, `unzip -d/x`, `rsync -T/x`); written as a separate word the value is an ordinary operand already. `cp`,
+ * `mv`, `ln` and `install` take `-t` (a target directory), `tar` takes `-C`, `unzip` takes `-d`, `rsync` takes `-T`.
+ */
+const FUSED_FOLDER_OPTION: Readonly<Record<string, string>> = { tar: 'C', cp: 't', mv: 't', ln: 't', install: 't', unzip: 'd', rsync: 'T' }
+
+/**
+ * The words of a command that name paths, from its arguments: every word that is not an option, and the value inside
+ * an option word, `--target-directory=/x` and `-C=/x` (the part after the `=`), or `-C/x` fused to the short option
+ * the program takes a folder through (FUSED_FOLDER_OPTION). `unparsed` is the first option word left holding a `/` or an
+ * `=` that none of that read, or a variable: a path it may carry is one the caller cannot judge.
+ */
+function operandsOf(name: string, rest: Word[]): { operands: Word[]; unparsed?: string } {
+  const operands: Word[] = []
+  let unparsed: string | undefined
+  const letter = FUSED_FOLDER_OPTION[name]
+  for (const w of rest) {
+    const t = w.text
+    if (!t.startsWith('-') || t === '-' || t === '--') {
+      if (!t.startsWith('-')) operands.push(w)
+      continue
+    }
+    const value = /^--?[A-Za-z-]+=(.*)$/s.exec(t)?.[1]
+    if (value !== undefined) {
+      if (value !== '') operands.push({ ...w, text: value })
+      continue
+    }
+    const at = letter !== undefined && !t.startsWith('--') ? t.indexOf(letter, 1) : -1
+    if (at > 0 && at < t.length - 1) {
+      operands.push({ ...w, text: t.slice(at + 1) })
+      continue
+    }
+    if (w.dynamic || t.includes('/') || t.includes('=')) unparsed ??= t
+  }
+  return { operands, unparsed }
+}
+
+/**
+ * The refusal for a call earlier on a git or gh call's line that changes the folder the call is pinned to, or one
+ * above it (`rm -rf A/x && ln -s <out> A/x && git -C A/x commit`): the disk was read before that ran, so what the
+ * guard resolved is not what git will find. A folder inside the pin (`rm -rf node_modules && git status`) is no
+ * such change. A relative operand is taken from the cwd the line has at that command: `scope` or `start` where the
+ * line begins, then each `cd` before it; where that cannot be followed, a relative operand of a folder change refuses.
+ * What it does not see: a program the line runs by path (`./swap`), and a background job an earlier call started.
+ */
+function changesPinWay(commands: Simple[], index: number, found: Pin, scope: string, start?: string): string | undefined {
+  const spellings = [found.dir, ...found.paths.map(foldPath)]
+  const compound = commands.some(s => s.sep === '(' || s.sep === ')' || SHELL_KEYWORDS.has(s.words[0]?.text ?? ''))
+  let cwd: string | undefined = compound ? undefined : start?.startsWith('/') ? foldPath(start) : scope
+  const refuse = (name: string, operand: string, why: string) =>
+    `${name} ${operand} ${why}, and it runs before your call pinned to ${found.dir} runs, so where that folder lands on disk cannot be judged. Run it as a separate command first.`
+  for (let j = 0; j < index; j++) {
+    const s = commands[j] as Simple
+    const { head, rest } = headOf(s)
+    if (!head || head.dynamic || head.glob) continue
+    const name = baseName(head.text)
+    if (name === 'cd') {
+      const joined = j === 0 || THEN.has((commands[j - 1] as Simple).sep)
+      const to = rest[0]
+      cwd = cwd !== undefined && to !== undefined && rest.length === 1 && joined && !['|', '|&', '&'].includes(s.sep) ? cdTo(cwd, to) : undefined
+      continue
+    }
+    const acts = name === 'find' ? rest.some(w => FIND_ACTIONS.has(w.text)) : CHANGES_FOLDERS.has(name)
+    const here = cwd
+    if (!(staysPut(head) || CHILD_PROGRAMS.has(name) || FOLDER_SAFE.has(name))) cwd = undefined
+    if (FOLDER_SAFE.has(name) || (name === 'find' && !acts)) continue
+    const { operands, unparsed } = operandsOf(name, rest)
+    if (acts && unparsed) return refuse(name, unparsed, 'is an option the guard cannot read (it holds a path or a value it does not parse)')
+    for (const operand of operands) {
+      const unread = operand.dynamic || operand.text.startsWith('~')
+      const meta = operand.glob ? operand.text.search(/[*?[{]/) : -1
+      if (unread) {
+        if (acts) return refuse(name, operand.text, 'has an operand the guard cannot read (a variable or a tilde)')
+        continue
+      }
+      // A glob names the children of the folder before it: the pin, or one above it, only when that folder is above the pin.
+      const literal = meta >= 0 ? operand.text.slice(0, operand.text.slice(0, meta).lastIndexOf('/') + 1) : operand.text
+      if (meta >= 0 && operand.text.slice(meta).includes('..')) {
+        if (acts) return refuse(name, operand.text, 'has a glob with a .. after it, which the guard cannot read')
+        continue
+      }
+      if (!literal.startsWith('/') && here === undefined) {
+        if (acts) return refuse(name, operand.text, 'is a relative path from a folder the guard cannot read (it cannot follow the line\'s cd)')
+        continue
+      }
+      const folded = foldPath(literal.startsWith('/') ? literal : `${here}/${literal}`)
+      const above = folded === '/' || spellings.some(p => p.startsWith(`${folded}/`))
+      const onPin = spellings.includes(folded)
+      if (meta >= 0 ? above && acts : above || (onPin && !WRITES_INTO.has(name))) {
+        return meta >= 0
+          ? refuse(name, operand.text, 'has a glob the guard cannot read, which could match the pin or a folder above it')
+          : `${name} ${operand.text} changes the folder your call is pinned to (${found.dir}), or one above it, before the call runs, so where it lands on disk cannot be judged. Run it as a separate command first.`
+      }
+    }
+  }
+  return undefined
+}
+
+/**
  * The refusal for a call to tools/branch.sh, which runs git fetch and git switch -c inside its --repo. `words` is
  * the command with its head. The script's flags are read only after its own name, since `bash -c "<script> ..." --prove`
  * hands those words to bash; --prove as the value of --repo or --base is that option's value, not the flag.
  */
-function branchScriptRefusal(role: Role, words: Word[], scopeDir?: string, clone?: CloneScope, worktrees?: readonly string[]): string | undefined {
+function branchScriptRefusal(role: Role, words: Word[], scopeDir?: string, clone?: CloneScope, worktrees?: readonly string[], resolve?: PathResolver): string | undefined {
   const at = words.findIndex(w => BRANCH_SH.test(w.text))
   const named = words[at]
   if (!named) return undefined
@@ -941,7 +1140,7 @@ function branchScriptRefusal(role: Role, words: Word[], scopeDir?: string, clone
   const repos = args.filter(w => w.text === '--repo' || w.text.startsWith('--repo='))
   const value = repos.length === 1 && repos[0]?.text === '--repo' ? args[args.indexOf(repos[0]) + 1] : undefined
   if (!value || value.dynamic || value.glob || !value.text.startsWith('/')) return `Pin tools/branch.sh with one literal absolute path, written \`--repo <path>\`: \`--repo ${scope}\`. Your shell may start in another repo.`
-  return outsideScope(foldPath(value.text), scope, clone, worktrees)
+  return outsideScope(foldPath(value.text), scope, clone, worktrees) ?? (resolve ? landingRefusal([value.text], resolve, scope, clone, worktrees, false) : undefined)
 }
 
 function gitRefusal(role: Role, rest: Word[], protectedBranches: string[], pin?: string, clone?: CloneScope, unpinned?: string): string | undefined {
@@ -1211,10 +1410,31 @@ function cdTo(dir: string | undefined, to: Word): string | undefined {
   return to.text.startsWith('/') ? foldPath(to.text) : dir === undefined ? undefined : foldPath(`${dir}/${to.text}`)
 }
 
+/**
+ * The values of the `-C` options among a git call's global options, those before its subcommand (gitGlobals bounds
+ * them). A `-C` after the subcommand is that subcommand's own option (`git log -C`, `git commit -C <commit>`),
+ * never a pin, and a word that is another global option's value is not one either. A call whose global options
+ * gitGlobals refuses has no subcommand to bound them by; gitRefusal refuses it whatever pins it, so its words are
+ * all read, which keeps that refusal's own message for it.
+ */
+function globalCValues(rest: Word[]): Word[] {
+  const { at, refusal } = gitGlobals(rest)
+  const out: Word[] = []
+  for (let i = 0, end = refusal ? rest.length : at; i < end; i++) {
+    const t = rest[i]?.text ?? ''
+    if (t === '-C') {
+      const value = rest[i + 1]
+      if (value) out.push(value)
+      i++
+    } else if (GIT_GLOBAL_VALUED.has(t)) i++
+  }
+  return out
+}
+
 /** True when a cd in a git call's pin chain names a relative path CDPATH can resolve elsewhere (one not led by `.` or `..`). */
 function pinFollowsCdpath(commands: Simple[], index: number): boolean {
   const { rest } = headOf(commands[index] as Simple)
-  if (rest.some(w => w.text === '-C')) return false
+  if (globalCValues(rest).length > 0) return false
   return cdChain(commands, index).some(w => !w.text.startsWith('/') && !/^\.\.?(\/|$)/.test(w.text))
 }
 
@@ -1223,18 +1443,31 @@ function pinFollowsCdpath(commands: Simple[], index: number): boolean {
  * last literal `cd` before it on the line (directly, or linked to it by `&&` through
  * STAYS commands only); undefined when nothing pins it.
  * The fleet seeds a Controller's shell at its console's directory and follows it from there; a call it
- * cannot pin is refused, since an unpinned git call can land in the wrong repo.
+ * cannot pin is refused, since an unpinned git call can land in the wrong repo. Only a `-C` among git's global
+ * options pins it (globalCValues).
  */
 export function pinnedDir(commands: Simple[], index: number, start?: string): string | undefined {
+  return pinOf(commands, index, start)?.dir
+}
+
+/**
+ * A pin as text and as the disk reads it: `dir` is the folded folder pinnedDir returns; `paths` are the spellings the
+ * disk follows to find it, which a resolver is asked about. A `-C` value goes to git as written, so `a/link/..` is the
+ * parent of the link's target there; a cd is folded by the shell first, yet a shell can chase links before it folds,
+ * so a cd chain is judged by its folded folder and by the chain as written. The shell's start is judged as it is.
+ */
+type Pin = { dir: string; paths: string[] }
+
+function pinOf(commands: Simple[], index: number, start?: string): Pin | undefined {
   const target = commands[index]
   if (!target) return undefined
   const { head, rest } = headOf(target)
   if (head && baseName(head.text) === 'git') {
-    if (rest.filter(w => w.text === '-C').length > 1) return undefined
+    const values = globalCValues(rest)
+    if (values.length > 1) return undefined
     if (rest.some(w => /^--(git-dir|work-tree)/.test(w.text))) return undefined
-    const c = rest.findIndex(w => w.text === '-C')
-    const dir = c >= 0 ? rest[c + 1] : undefined
-    if (dir) return dir.dynamic || dir.glob || !dir.text.startsWith('/') ? undefined : foldPath(dir.text)
+    const dir = values[0]
+    if (dir) return dir.dynamic || dir.glob || !dir.text.startsWith('/') ? undefined : { dir: foldPath(dir.text), paths: [dir.text] }
   }
   let chain = cdChain(commands, index)
   // A `cd <dir> &&` earlier on the line still pins it when every command between stays in the shell's directory
@@ -1256,14 +1489,16 @@ export function pinnedDir(commands: Simple[], index: number, start?: string): st
       const h = headOf(s).head
       return h !== undefined && (!staysPut(h) || runnerOf(s) !== undefined)
     })
-    return start && start.startsWith('/') && !moves ? foldPath(start) : undefined
+    return start && start.startsWith('/') && !moves ? { dir: foldPath(start), paths: [start] } : undefined
   }
   let dir: string | undefined
+  let written: string | undefined
   for (const to of chain) {
     dir = cdTo(dir, to)
     if (dir === undefined) return undefined
+    written = to.text.startsWith('/') ? to.text : `${written}/${to.text}`
   }
-  return dir
+  return dir === undefined || written === undefined ? undefined : { dir, paths: [dir, written] }
 }
 
 /**
@@ -1312,8 +1547,8 @@ export function unpinnedGitGh(command: string, start?: string): boolean {
 /** The words that pin a git call: its `-C` value, else the `cd` chain run directly before it. */
 function pinWords(commands: Simple[], index: number): Word[] {
   const { rest } = headOf(commands[index] as Simple)
-  const c = rest.findIndex(w => w.text === '-C')
-  return c >= 0 ? rest.slice(c + 1, c + 2) : cdChain(commands, index)
+  const [value] = globalCValues(rest)
+  return value ? [value] : cdChain(commands, index)
 }
 
 /** True when a git call's subcommand, past its global options, is a literal `clone`. */
@@ -1327,7 +1562,7 @@ function isClone(rest: Word[]): boolean {
  * The refusal for a shell command run by a fleet role, if any. `start` is the directory the engine says
  * the shell starts in, which pins a git or gh call with no cd before it (the engine drops a leading cd to it).
  */
-export function shellRefusal(role: Role, command: string, protectedBranches: string[], scopeDir?: string, clone?: CloneScope, start?: string, worktrees?: readonly string[]): string | undefined {
+export function shellRefusal(role: Role, command: string, protectedBranches: string[], scopeDir?: string, clone?: CloneScope, start?: string, worktrees?: readonly string[], resolve?: PathResolver): string | undefined {
   if (APP_HOME.test(command)) return APP_HOME_REFUSAL
   // The share list opens a file to the phone; adding to it is the founder's or Flight's (/share).
   if (/\bshare\.mjs\b/.test(command)) return 'Sharing a file with the phone is the founder\'s or Flight\'s (/share <path>); put the file under "for you to do:" if it should be shared.'
@@ -1437,7 +1672,7 @@ export function shellRefusal(role: Role, command: string, protectedBranches: str
       return `On a line that names tools/branch.sh, ${lineRunner} must name the script itself: a program fed to it on stdin, in a heredoc or by a variable can run the script where its words cannot be read.`
     }
     if (hasScript && (BRANCH_SH.test(head.text) || SCRIPT_RUNNERS.has(name) || via !== undefined || INTERPRETER.test(name) || (rawMentionsBranchSh && !TEXT_ONLY.has(name) && !READERS.has(name)))) {
-      const why = branchScriptRefusal(role, words, scopeDir, clone, worktrees)
+      const why = branchScriptRefusal(role, words, scopeDir, clone, worktrees, resolve)
       if (why) return why
     }
     if (via && afterVia.some(w => /\b(git|gh)\b/i.test(w.text))) return `git and gh run only at the head of a command, not through ${baseName(via.text)}.`
@@ -1472,13 +1707,19 @@ export function shellRefusal(role: Role, command: string, protectedBranches: str
     let unpinned: string | undefined
     if (scopeDir && (name === 'git' || name === 'gh')) {
       if (name === 'gh' && rest.some(w => /^-R/.test(w.text) || /^--repo(=|$)/.test(w.text) || (/^-[A-Za-z]+$/.test(w.text) && w.text.includes('R')))) return 'gh -R/--repo is not allowed here: pin the repo with `cd <your repo> && gh ...`.'
-      const dir = pinnedDir(parsed.commands, k, start)
+      const found = pinOf(parsed.commands, k, start)
+      const dir = found?.dir
       const scope = foldPath(scopeDir)
       if (!dir) return `Pin the repo on every ${name} call: \`cd ${scope} && ${name} ...\`${name === 'git' ? ` or \`git -C ${scope} ...\`` : ''}. Your shell may start in another repo.`
       // A Controller's clone may also run from a front's folder, where it lands one level down; nothing else runs there.
       const cloning = role === 'controller' && clone !== undefined && name === 'git' && isClone(rest)
       const outside = outsideScope(dir, scope, role === 'controller' ? clone : undefined, worktrees)
       if (outside && !(cloning && isFrontFolder(dir, clone))) return outside
+      // The folder as text is in scope; where it lands on disk must be too (a link, a folder that is not there).
+      const moved = resolve && found ? changesPinWay(parsed.commands, k, found, scope, start) : undefined
+      if (moved) return moved
+      const lands = resolve && found ? landingRefusal(found.paths, resolve, scope, role === 'controller' ? clone : undefined, worktrees, cloning && isFrontFolder(dir, clone)) : undefined
+      if (lands) return lands
       pin = dir
       // A clone's pin decides where it writes, and the guard reads it as text while the disk follows links (a
       // cloned repository can hold one). So it must not hang on a cd that CDPATH could resolve elsewhere, step
@@ -1538,7 +1779,7 @@ const TOOL_PATH_KEYS: Record<string, readonly string[]> = {
  * workflow may start, given only while the founder has turned Controller workflows on
  * (/console workflows on); without it a Controller's Workflow call is refused.
  */
-export function toolRefusal(role: Role, tool: string, input: unknown, protectedBranches: string[], scopeDir?: string, clone?: CloneScope, start?: string, worktrees?: readonly string[], room?: number): string | undefined {
+export function toolRefusal(role: Role, tool: string, input: unknown, protectedBranches: string[], scopeDir?: string, clone?: CloneScope, start?: string, worktrees?: readonly string[], room?: number, resolve?: PathResolver): string | undefined {
   if (tool === 'Workflow') {
     if (role !== 'controller') return 'A back-room agent never runs a workflow; report to your Controller instead.'
     if (room === undefined) return 'Workflows are Flight\'s to run until the founder turns Controller workflows on (/console workflows on); a Controller dispatches its back room with the Agent tool.'
@@ -1550,7 +1791,7 @@ export function toolRefusal(role: Role, tool: string, input: unknown, protectedB
   if (atlassian) return atlassian
   const args = (input ?? {}) as Record<string, unknown>
   if (typeof args.command === 'string') {
-    const why = shellRefusal(role, args.command, protectedBranches, scopeDir, clone, start, worktrees)
+    const why = shellRefusal(role, args.command, protectedBranches, scopeDir, clone, start, worktrees, resolve)
     if (why) return why
   }
   const flat = JSON.stringify(input ?? {})

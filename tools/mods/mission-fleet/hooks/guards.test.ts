@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { FLIGHT_ONLY_FILES, fleetSelfApproval, isFlightOnly, isRelayedVerb, RELAY_TTL, splitRelayCode, spendRelayCode, isShellLikeTool, mentionsFlightFile, pinnedDir, protectedFromSpoke, pushDestination, registersWorktree, shellAfter, shellRefusal, tokenize, toolRefusal, unpinnedGitGh } from './guards'
-import type { CloneScope, RelayCodes } from './guards'
+import type { CloneScope, PathResolver, RelayCodes } from './guards'
 
 const C = (cmd: string, prot: string[] = []) => shellRefusal('controller', cmd, prot)
 const B = (cmd: string) => shellRefusal('back room', cmd, [])
@@ -2148,4 +2148,285 @@ test('set -a and set -o allexport (an env load) stay allowed, and a readonly or 
   for (const cmd of ['readonly GIT_DIR=/tmp/x', 'local GIT_SSH_COMMAND=x', 'export GH_TOKEN=x', 'setenv GITHUB_TOKEN x']) {
     expect(`${cmd} -> ${C(cmd) ?? 'allowed'}`).toContain('Setting GH_*, GIT_* or GITHUB_* variables is not allowed')
   }
+})
+
+// ---- A pin is judged by where it lands on disk (MC-149) ----
+
+/**
+ * A disk as a table: the folders that exist, and links (a path that leads to another). It resolves as a disk does,
+ * a link followed where it stands and a `..` taken from where the link led, and throws for a path that leads nowhere.
+ */
+function fakeDisk(folders: string[], links: Record<string, string> = {}): PathResolver {
+  return path => {
+    let out: string[] = []
+    let rest = path.split('/').filter(part => part !== '' && part !== '.')
+    let hops = 0
+    while (rest.length > 0) {
+      const part = rest.shift() as string
+      if (part === '..') {
+        out.pop()
+        continue
+      }
+      out.push(part)
+      const target = links[`/${out.join('/')}`]
+      if (target !== undefined) {
+        if (++hops > 20) throw new Error(`ELOOP ${path}`)
+        out = []
+        rest = [...target.split('/').filter(Boolean), ...rest]
+      }
+    }
+    const real = `/${out.join('/')}`
+    if (!folders.includes(real)) throw new Error(`ENOENT ${path}`)
+    return real
+  }
+}
+
+// acme's console is /w/fronts/acme; globex is another front. `out` is a link inside acme that leads into globex.
+const ACME_DISK = ['/w', '/w/fronts', '/w/fronts/acme', '/w/fronts/acme/sub', '/w/fronts/acme-wt', '/w/fronts/acme-wt/src', '/w/fronts/globex', '/w/fronts/globex/sub']
+const ACME_LINKS = { '/w/fronts/acme/out': '/w/fronts/globex/sub' }
+const ACME_SCOPE: CloneScope = { home: '/w/fronts', fronts: ['acme', 'globex'] }
+const LANDS = (cmd: string, disk: PathResolver = fakeDisk(ACME_DISK, ACME_LINKS), worktrees: string[] = ['/w/fronts/acme-wt']) =>
+  shellRefusal('controller', cmd, [], '/w/fronts/acme', ACME_SCOPE, undefined, worktrees, disk)
+const AS_TEXT = (cmd: string) => shellRefusal('controller', cmd, [], '/w/fronts/acme', ACME_SCOPE, undefined, ['/w/fronts/acme-wt'])
+
+test('a pin through a link that leaves the console directory is refused, by -C, by a cd and by the start', () => {
+  // On disk `out/..` is globex, though as text it folds to acme: only where it lands tells them apart.
+  expect(AS_TEXT('git -C /w/fronts/acme/out/.. commit -m x')).toBeUndefined()
+  expect(LANDS('git -C /w/fronts/acme/out/.. commit -m x')).toContain('/w/fronts/acme/out/.. lands at /w/fronts/globex on disk, outside your console')
+  expect(LANDS('git -C /w/fronts/acme/out status')).toContain('lands at /w/fronts/globex/sub on disk')
+  // A resolver that folds a `..` as text before it follows a link (Node's realpathSync) is refused the same: the guard takes the parent itself.
+  const folding: PathResolver = path => {
+    const kept: string[] = []
+    for (const part of path.split('/').filter(Boolean)) {
+      if (part === '..') kept.pop()
+      else kept.push(part)
+    }
+    return fakeDisk(ACME_DISK, ACME_LINKS)(`/${kept.join('/')}`)
+  }
+  expect(folding('/w/fronts/acme/out/..')).toBe('/w/fronts/acme')
+  expect(LANDS('git -C /w/fronts/acme/out/.. status', folding)).toContain('lands at /w/fronts/globex on disk')
+  expect(LANDS('cd /w/fronts/acme/out && git status')).toContain('lands at /w/fronts/globex/sub on disk')
+  // The cd chain is judged as folded and as written: `cd out && cd ..` ends in globex for a shell that chases links.
+  expect(LANDS('cd /w/fronts/acme && cd out && cd .. && git status')).toContain('on disk, outside your console')
+  expect(LANDS('cd /w/fronts/acme/out/.. && git status')).toContain('lands at /w/fronts/globex on disk')
+  // A bare call runs where the shell started, and a start through a link is judged the same way.
+  expect(shellRefusal('controller', 'git status', [], '/w/fronts/acme', undefined, '/w/fronts/acme/out', [], fakeDisk(ACME_DISK, ACME_LINKS))).toContain('lands at /w/fronts/globex/sub on disk')
+  expect(shellRefusal('controller', 'git status', [], '/w/fronts/acme', undefined, '/w/fronts/acme/sub', [], fakeDisk(ACME_DISK, ACME_LINKS))).toBeUndefined()
+  expect(toolRefusal('controller', 'Bash', { command: 'git -C /w/fronts/acme/out/.. status' }, [], '/w/fronts/acme', undefined, undefined, [], undefined, fakeDisk(ACME_DISK, ACME_LINKS))).toContain('lands at /w/fronts/globex on disk')
+})
+
+test('a pin to a folder that is not there, or whose resolver throws, is refused', () => {
+  expect(AS_TEXT('git -C /w/fronts/acme/ghost status')).toBeUndefined()
+  expect(LANDS('git -C /w/fronts/acme/ghost status')).toContain('/w/fronts/acme/ghost cannot be resolved on disk')
+  expect(LANDS('cd /w/fronts/acme/ghost && git status')).toContain('/w/fronts/acme/ghost cannot be resolved on disk')
+  // A resolver that fails for everything fails closed, scope included.
+  const broken: PathResolver = () => { throw new Error('EIO') }
+  expect(LANDS('git -C /w/fronts/acme/sub status', broken)).toContain('cannot be resolved on disk')
+  expect(LANDS('cd /w/fronts/acme && gh pr list', broken)).toContain('cannot be resolved on disk')
+  // A scope that is not on the disk refuses every pin, in-scope text or not.
+  expect(LANDS('git -C /w/fronts/acme/sub status', fakeDisk(['/w/fronts/acme/sub']))).toContain('cannot be resolved on disk')
+})
+
+test('a pin inside the console directory, and in a registered sibling worktree, still passes with the resolver', () => {
+  expect(LANDS('git -C /w/fronts/acme status')).toBeUndefined()
+  expect(LANDS('git -C /w/fronts/acme/sub log')).toBeUndefined()
+  expect(LANDS('git -C /w/fronts/acme/sub/.. log')).toBeUndefined()
+  expect(LANDS('cd /w/fronts/acme && cd sub && git status')).toBeUndefined()
+  expect(LANDS('cd /w/fronts/acme && gh pr checks 3')).toBeUndefined()
+  expect(LANDS('git -C /w/fronts/acme-wt status')).toBeUndefined()
+  expect(LANDS('cd /w/fronts/acme-wt/src && git status')).toBeUndefined()
+  // Another front, and a folder beside the repo that no worktree list names, stay refused as text.
+  expect(LANDS('git -C /w/fronts/globex status')).toContain('outside your console')
+  expect(LANDS('git -C /w/fronts/acme-wt status', fakeDisk(ACME_DISK, ACME_LINKS), [])).toContain('outside your console')
+  // The invariant: a call with no resolver is judged as before.
+  expect(AS_TEXT('git -C /w/fronts/acme/sub status')).toBeUndefined()
+})
+
+test('the scope root and the worktrees are resolved like the pin: a console under a linked temp folder is not refused', () => {
+  // macOS keeps /tmp at /private/tmp: the pin resolves there, so a scope compared unresolved would refuse every call.
+  const folders = ['/private/tmp', '/private/tmp/w', '/private/tmp/w/acme', '/private/tmp/w/acme/sub', '/private/tmp/w/acme-wt', '/private/tmp/w/globex', '/private/tmp/w/globex/sub']
+  const links = { '/tmp': '/private/tmp', '/private/tmp/w/acme/out': '/private/tmp/w/globex/sub' }
+  const disk = fakeDisk(folders, links)
+  const T = (cmd: string) => shellRefusal('controller', cmd, [], '/tmp/w/acme', { home: '/tmp/w', fronts: ['acme', 'globex'] }, undefined, ['/tmp/w/acme-wt'], disk)
+  expect(T('git -C /tmp/w/acme status')).toBeUndefined()
+  expect(T('cd /tmp/w/acme/sub && git status')).toBeUndefined()
+  expect(T('git -C /tmp/w/acme-wt status')).toBeUndefined()
+  expect(T('git -C /tmp/w/acme/out status')).toContain('lands at /private/tmp/w/globex/sub on disk')
+  expect(T('git -C /tmp/w/acme/out/.. status')).toContain('lands at /private/tmp/w/globex on disk')
+  // The same console under the resolved spelling is judged the same.
+  expect(shellRefusal('controller', 'git -C /private/tmp/w/acme status', [], '/private/tmp/w/acme', { home: '/private/tmp/w', fronts: ['acme'] }, undefined, [], disk)).toBeUndefined()
+})
+
+test('a -C is a pin only among git\'s global options: after the subcommand it is the subcommand\'s own option', () => {
+  expect(unpinnedGitGh('git log -C /w/fronts/acme')).toBe(true)
+  expect(unpinnedGitGh('git log -C /w/fronts/acme', '/w/fronts/acme')).toBe(false)
+  expect(pinnedDir(tokenize('git log -C /w/fronts/acme').commands, 0)).toBeUndefined()
+  expect(pinnedDir(tokenize('git -C /w/fronts/acme log -C').commands, 0)).toBe('/w/fronts/acme')
+  expect(pinnedDir(tokenize('git --namespace x -C /w/fronts/acme log').commands, 0)).toBe('/w/fronts/acme')
+  expect(shellRefusal('controller', 'git log -C /w/fronts/acme', [], '/w/fronts/acme')).toContain('Pin the repo')
+  // It was read as a pin before: -C <commit> on a commit, copy detection on a log, with a real pin by cd.
+  expect(shellRefusal('controller', 'cd /w/fronts/acme && git commit -C HEAD', [], '/w/fronts/acme')).toBeUndefined()
+  expect(shellRefusal('controller', 'cd /w/fronts/acme && git log -C /w/fronts/globex', [], '/w/fronts/acme')).toBeUndefined()
+  expect(shellRefusal('controller', 'git -C /w/fronts/globex log -C /w/fronts/acme', [], '/w/fronts/acme')).toContain('outside your console')
+  // A second global -C still stops the pin, and one after the subcommand does not count as that second.
+  expect(shellRefusal('controller', 'git -C /w/fronts/acme -C /w/fronts/globex status', [], '/w/fronts/acme')).toContain('Pin the repo')
+  expect(shellRefusal('controller', 'git -C /w/fronts/acme log -C /w/fronts/globex', [], '/w/fronts/acme')).toBeUndefined()
+})
+
+test('the branch script\'s --repo through a link that leaves the console directory is refused', () => {
+  const disk = fakeDisk(['/s', '/s/mc', '/s/mc/sub', '/s/other', '/w', '/w/fronts', '/w/fronts/acme'], { '/s/mc/out': '/s/other' })
+  const BD = (cmd: string) => shellRefusal('controller', cmd, [], '/s/mc', ACME, undefined, [], disk)
+  expect(BS('bash tools/branch.sh feat/x-1-y --repo /s/mc/out')).toBeUndefined()
+  expect(BD('bash tools/branch.sh feat/x-1-y --repo /s/mc/out')).toContain('/s/mc/out lands at /s/other on disk')
+  expect(BD('bash tools/branch.sh feat/x-1-y --repo /s/mc/sub')).toBeUndefined()
+  expect(BD('bash tools/branch.sh feat/x-1-y --repo /s/mc/ghost')).toContain('cannot be resolved on disk')
+})
+
+test('a clone folder that is not on disk drops the clone allowance and never refuses a pin in scope', () => {
+  // A front with no fronts/<front> folder (research, say): its console is the workspace, its clone home is not there.
+  const disk = fakeDisk(['/w', '/w/fronts', '/w/fronts/acme', '/w/fronts/acme/sub', '/w/fronts/globex'])
+  const NOHOME: CloneScope = { home: '/w/fronts/research', fronts: ['research'] }
+  const H = (cmd: string, scope = '/w/fronts/acme') => shellRefusal('controller', cmd, [], scope, NOHOME, undefined, [], disk)
+  expect(H('git -C /w/fronts/acme status')).toBeUndefined()
+  expect(H('cd /w/fronts/acme/sub && git status')).toBeUndefined()
+  expect(H('cd /w && gh search repos x', '/w')).toBeUndefined()
+  expect(shellRefusal('back room', 'cd /w/fronts/acme && git status', [], '/w/fronts/acme', NOHOME, undefined, [], disk)).toBeUndefined()
+  // Only the allowance is gone: a pin outside scope, and one through a link, are refused as before.
+  expect(H('git -C /w/fronts/globex status')).toContain('outside your console')
+  expect(H('git -C /w/fronts/acme/ghost status')).toContain('/w/fronts/acme/ghost cannot be resolved on disk')
+})
+
+test('the refusal for a folder that is not there names which folder it is', () => {
+  const disk = fakeDisk(['/w', '/w/fronts', '/w/fronts/acme'])
+  const own = shellRefusal('controller', 'git -C /w/fronts/acme status', [], '/w/fronts/acme', undefined, undefined, [], fakeDisk(['/w']))
+  expect(own).toContain('Your console\'s directory (/w/fronts/acme) cannot be resolved on disk')
+  const pin = shellRefusal('controller', 'git -C /w/fronts/acme/new status', [], '/w/fronts/acme', undefined, undefined, [], disk) ?? ''
+  expect(pin).toContain('The folder /w/fronts/acme/new cannot be resolved on disk')
+  // A line that makes the folder and pins it there was allowed as text; the agent is told to split it.
+  expect(pin).toContain('create it in a separate command first')
+  expect(shellRefusal('controller', 'mkdir /w/fronts/acme/new && cd /w/fronts/acme/new && git status', [], '/w/fronts/acme', undefined, undefined, [], disk) ?? '').toContain('create it in a separate command first')
+})
+
+test('a call earlier on the line that changes the folder a git or gh call is pinned to, or one above it, is refused', () => {
+  // x and y exist when the hook runs; what the line makes of them first is what git would find.
+  const disk = fakeDisk([...ACME_DISK, '/w/fronts/acme/x', '/w/fronts/acme/y'], ACME_LINKS)
+  const S = (cmd: string) => LANDS(cmd, disk)
+  // The line swaps the checked folder for a link to another front, three ways.
+  expect(S('rm -rf /w/fronts/acme/x && ln -s /w/fronts/globex /w/fronts/acme/x && git -C /w/fronts/acme/x commit -m y')).toContain('rm /w/fronts/acme/x changes the folder your call is pinned to')
+  expect(S('rmdir /w/fronts/acme/x && mv /w/fronts/acme/out /w/fronts/acme/x && git -C /w/fronts/acme/x commit -m y')).toContain('rmdir /w/fronts/acme/x changes the folder your call is pinned to')
+  expect(S('rmdir /w/fronts/acme/y && ln -s /w/fronts/globex /w/fronts/acme/y && cd /w/fronts/acme/y && git commit -m z')).toContain('changes the folder your call is pinned to')
+  // A folder above the pin counts, and a relative operand is taken from the cwd the line has at that command.
+  expect(S('rm -rf /w/fronts/acme && git -C /w/fronts/acme/x status')).toContain('rm /w/fronts/acme changes the folder')
+  expect(S('rm -rf /w/fronts/acme/x/.. && git -C /w/fronts/acme/x status')).toContain('changes the folder')
+  expect(S('cd /w/fronts/acme/x && rm -rf . && git status')).toContain('rm . changes the folder')
+  expect(S('cd /w/fronts/acme/x && mv .. /w/elsewhere && git status')).toContain('mv .. changes the folder')
+  // Controls: a folder inside the pin, or beside it, is no change to where the pin lands; and with no resolver nothing is added.
+  expect(S('cd /w/fronts/acme && rm -rf node_modules && git status')).toBeUndefined()
+  expect(S('rm -rf /w/fronts/acme/x/build && git -C /w/fronts/acme/x status')).toBeUndefined()
+  expect(S('mv /w/fronts/acme/y/a /w/fronts/acme/y/b && git -C /w/fronts/acme/x status')).toBeUndefined()
+  expect(S('rm /tmp/scratch.log && git -C /w/fronts/acme status')).toBeUndefined()
+  expect(AS_TEXT('rm -rf /w/fronts/acme/x && ln -s /w/fronts/globex /w/fronts/acme/x && git -C /w/fronts/acme/x commit -m y')).toBeUndefined()
+})
+
+// The disk the cwd and fail-closed cases run against: the pin and the folders around it exist when the hook runs.
+const SWAP_DISK = fakeDisk([...ACME_DISK, '/w/fronts/acme/x', '/w/fronts/acme/pin', '/w/fronts/acme/other', '/w/fronts/acme/other/deep'], ACME_LINKS)
+const SW = (cmd: string) => LANDS(cmd, SWAP_DISK)
+const CHANGES = 'changes the folder your call is pinned to'
+
+test('a relative operand of a folder change is taken from the cwd the line has at that command, not from the pin', () => {
+  // The cd to the pin comes last, so ../../pin is the pin from where the line is when rm and ln run.
+  expect(SW('cd /w/fronts/acme/other/deep && rm -rf ../../pin && ln -s /w/fronts/globex ../../pin && cd /w/fronts/acme/pin && git push origin feat/x')).toContain(CHANGES)
+  expect(SW('cd /w/fronts/acme/other/deep && mv ../../pin ../../gone && cd /w/fronts/acme/pin && git status')).toContain(CHANGES)
+  // Controls: beside the pin, or inside it, from the same cwd.
+  expect(SW('cd /w/fronts/acme/other/deep && rm -rf ../build && cd /w/fronts/acme/pin && git status')).toBeUndefined()
+  expect(SW('cd /w/fronts/acme/other/deep && rm -rf ../../pin/build && cd /w/fronts/acme/pin && git status')).toBeUndefined()
+  // With no cd on the line the shell is where the scope is, or where the engine says (start).
+  expect(SW('rm -rf ../acme/x && git -C /w/fronts/acme/x status')).toContain(CHANGES)
+  expect(shellRefusal('controller', 'rm -rf ../x && git -C /w/fronts/acme/x status', [], '/w/fronts/acme', ACME_SCOPE, '/w/fronts/acme/sub', ['/w/fronts/acme-wt'], SWAP_DISK)).toContain(CHANGES)
+  // A cwd the guard cannot follow (a subshell, a pipe) refuses a relative operand of a folder change.
+  expect(SW('(cd /w/fronts/acme/other/deep && rm -rf ../../pin) && git -C /w/fronts/acme/pin status')).toContain('cannot read')
+  expect(SW('cd /w/fronts/acme/other/deep | cat && rm -rf ../../pin && git -C /w/fronts/acme/pin status')).toContain('cannot read')
+})
+
+test('a folder change before a pinned call whose operand the guard cannot read refuses, and its option words are skipped', () => {
+  // A variable, a glob that could match the pin or a folder above it, and a tilde.
+  expect(SW('rm -rf $DIR && git -C /w/fronts/acme/x status')).toContain('cannot read')
+  expect(SW('rm -rf "$DIR/x" && git -C /w/fronts/acme/x status')).toContain('cannot read')
+  expect(SW('rm -rf /w/fronts/acme/* && git -C /w/fronts/acme/x status')).toContain('cannot read')
+  expect(SW('rm -rf *.log && git -C /w/fronts/acme/x status')).toContain('cannot read')
+  expect(SW('mv /w/fronts/acme/x* /w/elsewhere && git -C /w/fronts/acme/x status')).toContain('cannot read')
+  expect(SW('rm -rf ~/x && git -C /w/fronts/acme/x status')).toContain('cannot read')
+  // A glob below the pin, or beside it in another folder, matches nothing that is the pin or above it.
+  expect(SW('rm -rf /w/fronts/acme/x/*.tmp && git -C /w/fronts/acme/x status')).toBeUndefined()
+  expect(SW('cd /w/fronts/acme/x && rm -rf build/* && git status')).toBeUndefined()
+  expect(SW('rm -rf /w/fronts/globex/sub/* && git -C /w/fronts/acme/x status')).toBeUndefined()
+  // Option words are skipped: they name no folder.
+  expect(SW('rm -rf --one-file-system /w/fronts/acme/x/build && git -C /w/fronts/acme/x status')).toBeUndefined()
+  // A command name built from a variable is refused earlier on the line, by VARIABLE_COMMAND (guards.ts, the head check).
+  expect(SW('$RM -rf /w/fronts/acme/x && git -C /w/fronts/acme/x status')).toContain('never a command name built from a variable')
+})
+
+test('a writer before a pinned call is judged by what it can do to the pin folder, and an unlisted writer fails closed', () => {
+  // These can remove, rename or replace the folder, or a folder above it.
+  for (const line of [
+    'ln -sfn /w/fronts/globex /w/fronts/acme/x',
+    'unlink /w/fronts/acme/x',
+    'find /w/fronts/acme/x -delete',
+    'find /w/fronts/acme -name x -exec rm -rf {} +',
+    'rsync -a --delete /w/fronts/globex/ /w/fronts/acme/',
+    'tar -x -C /w/fronts/acme -f out.tar',
+    'unzip -o out.zip -d /w/fronts/acme',
+    'ditto /w/fronts/globex /w/fronts/acme',
+    'install -d /w/fronts/acme/..',
+    'chmod -R u+w /w/fronts/acme/x',
+  ]) expect(`${line} -> ${SW(`${line} && git -C /w/fronts/acme/x status`) ?? 'allowed'}`).toContain(CHANGES)
+  // These write into the pin and cannot replace it, so a destination that is the pin or inside it passes: a copy into
+  // a folder leaves the folder where it is.
+  for (const line of [
+    'cp x.txt /w/fronts/acme/x',
+    'cp -r /w/fronts/globex/sub /w/fronts/acme/x',
+    'rsync -a --delete /w/fronts/globex/ /w/fronts/acme/x/',
+    'install -d /w/fronts/acme/x/build',
+    'tar -x -C /w/fronts/acme/x -f out.tar',
+    'unzip -o out.zip -d /w/fronts/acme/x',
+    'ditto /w/fronts/globex /w/fronts/acme/x',
+    'find /w/fronts/acme/x -name y',
+    'ls /w/fronts/acme/x',
+    'cat /w/fronts/acme/x/README.md',
+    'mkdir -p /w/fronts/acme/x/build',
+    'touch /w/fronts/acme/x/y',
+  ]) expect(`${line} -> ${SW(`${line} && git -C /w/fronts/acme/x status`) ?? 'allowed'}`).toBe(`${line} -> allowed`)
+  expect(SW('cd /w/fronts/acme/x && cp x.txt . && git add x.txt')).toBeUndefined()
+  expect(SW('cd /w/fronts/acme/x && ls . && git status')).toBeUndefined()
+})
+
+test('a path carried inside an option word of a folder change is read, and an option it cannot read refuses', () => {
+  const A = '/w/fronts/acme'
+  // The only path above the pin is the option's value: fused (-C/x, -d/x), after an = (--target-directory=/x), or both.
+  expect(SW(`tar -x --overwrite -C${A} -f /out/evil.tar && cd ${A}/pin && git push origin feat/x`)).toContain(CHANGES)
+  // (The rm of <pin>/.git in the review's wording is refused upstream, since an operand naming git is a git word through rm.)
+  expect(SW(`rm -rf ${A}/pin/.git; ln -s --target-directory=${A} /out/pin && cd ${A}/pin && git push origin feat/x`)).toContain('not through rm')
+  expect(SW(`rm -rf ${A}/pin/build; ln -s --target-directory=${A} /out/pin && cd ${A}/pin && git push origin feat/x`)).toContain(CHANGES)
+  expect(SW(`install -d --target-directory=${A} x && git -C ${A}/pin status`)).toContain(CHANGES)
+  expect(SW(`unzip -d${A} /out/a.zip && git -C ${A}/pin status`)).toContain(CHANGES)
+  expect(SW(`cp -rt${A} /out/a && git -C ${A}/pin status`)).toContain(CHANGES)
+  expect(SW(`mv -t${A} /out/a && git -C ${A}/pin status`)).toContain(CHANGES)
+  expect(SW(`rsync -a --temp-dir=${A} /out/ ${A}/pin/ && git -C ${A}/pin status`)).toContain(CHANGES)
+  expect(SW(`rsync -a -T${A} /out/ ${A}/pin/ && git -C ${A}/pin status`)).toContain(CHANGES)
+  expect(SW(`ln -sfn --target-directory=${A}/pin /out/x && git -C ${A}/pin status`)).toContain(CHANGES)
+  // The same values as a separate word were read already; an option word with a variable or a value it does not parse refuses by name.
+  expect(SW(`tar -x -C ${A} -f /out/a.tar && git -C ${A}/pin status`)).toContain(CHANGES)
+  expect(SW(`rm -rf -C${A}/pin/build && git -C ${A}/pin status`)).toContain('is an option the guard cannot read')
+  expect(SW(`rm -rf -C${A}/pin/build && git -C ${A}/pin status`)).toContain('rm -C/w/fronts/acme/pin/build')
+  expect(SW(`rm -$FLAGS ${A}/pin/build && git -C ${A}/pin status`)).toContain('rm -$FLAGS is an option the guard cannot read')
+  expect(SW(`ln -s --weird/x /out/a ${A}/pin/l && git -C ${A}/pin status`)).toContain('ln --weird/x is an option the guard cannot read')
+  // Controls: a value inside the pin, or one that is not a folder on the pin's way, stays allowed.
+  expect(SW(`cd ${A}/pin && cp -p x.txt . && git add x.txt`)).toBeUndefined()
+  expect(SW(`tar -x -f /out/a.tar -C ${A}/pin/sub && git -C ${A}/pin status`)).toBeUndefined()
+  expect(SW(`tar -x -f /out/a.tar -C${A}/pin/sub && git -C ${A}/pin status`)).toBeUndefined()
+  expect(SW(`tar -x --directory=${A}/pin/sub -f /out/a.tar && git -C ${A}/pin status`)).toBeUndefined()
+  expect(SW(`cp -t${A}/pin x.txt && git -C ${A}/pin status`)).toBeUndefined()
+  expect(SW(`rsync -a --files-from=/out/list --temp-dir=${A}/pin/tmp /out/ ${A}/pin/ && git -C ${A}/pin status`)).toBeUndefined()
+  expect(SW(`cp --backup=numbered x.txt ${A}/pin && git -C ${A}/pin status`)).toBeUndefined()
+  expect(SW(`rm -rf --one-file-system ${A}/pin/build && git -C ${A}/pin status`)).toBeUndefined()
 })
