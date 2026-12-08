@@ -895,15 +895,11 @@ function ghRefusal(rest: Word[]): string | undefined {
   return undefined
 }
 
-/**
- * The name the disk would open: Unicode compatibility forms folded (a long s is an s, the Kelvin sign a k) and
- * lower-cased, since the disk here ignores case and normalization; `\` to `/`; then resolved the way the file
- * system resolves a path, with no cap: empty and `.` segments dropped, and each `..` removing the segment
- * before it, whatever that segment is called. A leading and a trailing `/` are kept. Free text goes through
- * it too (a shell line is scanned for a name), so a `..` never climbs above the start of the text.
- */
-export function normalisePath(p: string): string {
-  const s = p.normalize('NFKC').toLowerCase().replace(/\\/g, '/')
+/** Folds a name the way the disk does: Unicode compatibility forms (a long s is an s, the Kelvin sign a k), case, and `\` to `/`. */
+const foldName = (p: string) => p.normalize('NFKC').toLowerCase().replace(/\\/g, '/')
+
+/** Resolves one folded path the way the file system does, with no cap; a leading and a trailing `/` are kept. */
+function resolveSegments(s: string): string {
   const out: string[] = []
   for (const part of s.split('/')) {
     if (part === '' || part === '.') continue
@@ -913,8 +909,33 @@ export function normalisePath(p: string): string {
   return `${s.startsWith('/') ? '/' : ''}${out.join('/')}${s.endsWith('/') && out.length > 0 ? '/' : ''}`
 }
 
+/**
+ * The name the disk would open for ONE path: folded (see foldName), then resolved with no cap: empty and `.`
+ * segments dropped, and each `..` removing the segment before it, whatever that segment is called.
+ */
+export function normalisePath(p: string): string {
+  return resolveSegments(foldName(p))
+}
+
+/** Characters an unquoted path cannot hold here: a shell line or a JSON body is cut into path candidates at them. */
+const PATH_BREAK = /[\s'"`;|&<>()=,]+/
+
+/**
+ * Free text (a shell line, a tool's JSON) with each path candidate resolved on its own, joined by spaces. A `..`
+ * resolves only inside the candidate that holds it, so a stray `/../..` argument cannot climb into the name
+ * beside it. A candidate that resolves to something else is kept as written too, so a name a `..` climbs out
+ * of (`<name>/../..`) is still seen, as it always was. Both only keep a name visible: a scan over this text
+ * can only refuse more.
+ */
+export function normaliseText(text: string): string {
+  return foldName(text).split(PATH_BREAK).filter(c => c !== '').map(c => {
+    const resolved = resolveSegments(c)
+    return resolved === c ? c : `${resolved} ${c}`
+  }).join(' ')
+}
+
 export function mentionsFlightFile(text: string): boolean {
-  const n = normalisePath(text)
+  const n = normaliseText(text)
   return FLIGHT_ONLY_FILES.some(f => n.includes(f)) || /_command\/(daily|trackers|fleet)\b/.test(n)
 }
 
@@ -1088,7 +1109,7 @@ export function shellRefusal(role: Role, command: string, protectedBranches: str
   if (APP_HOME.test(command)) return APP_HOME_REFUSAL
   // The share list opens a file to the phone; adding to it is the founder's or Flight's (/share).
   if (/\bshare\.mjs\b/.test(command)) return 'Sharing a file with the phone is the founder\'s or Flight\'s (/share <path>); put the file under "for you to do:" if it should be shared.'
-  if (/_command\/fleet\b/.test(normalisePath(command)) || /\.claude[^/\s]*\/projects\b/.test(command)) return 'The fleet folder and Claude session transcripts are Flight\'s: fleet agents do not read them.'
+  if (/_command\/fleet\b/.test(normaliseText(command)) || /\.claude[^/\s]*\/projects\b/.test(command)) return 'The fleet folder and Claude session transcripts are Flight\'s: fleet agents do not read them.'
   const parsed = tokenize(command)
   if (parsed.commands.some(s => [...s.words, ...s.redirects].some(w => APP_HOME.test(w.text)))) return APP_HOME_REFUSAL
   // The Bash tool's shell is zsh: its $=X, $^X, ${=X} and =cmd expand to words the guard would read as text.
@@ -1268,7 +1289,7 @@ export function toolRefusal(role: Role, tool: string, input: unknown, protectedB
   }
   const flat = JSON.stringify(input ?? {})
   if (APP_HOME.test(flat)) return APP_HOME_REFUSAL
-  if (tool !== 'Bash' && (/_command\/fleet\b/.test(normalisePath(flat)) || /\.claude[^/\\"]*\/projects\b/.test(flat))) return 'The fleet folder and Claude session transcripts are Flight\'s: fleet agents do not read them.'
+  if (tool !== 'Bash' && (/_command\/fleet\b/.test(normaliseText(flat)) || /\.claude[^/\\"]*\/projects\b/.test(flat))) return 'The fleet folder and Claude session transcripts are Flight\'s: fleet agents do not read them.'
   // A listed tool is judged by the path it acts on, never by the text it carries (new text, a brief).
   const keys = TOOL_PATH_KEYS[tool]
   if (keys) {

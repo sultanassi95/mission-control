@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { FLIGHT_ONLY_FILES, fleetSelfApproval, isFlightOnly, isRelayedVerb, RELAY_TTL, splitRelayCode, spendRelayCode, isShellLikeTool, pinnedDir, protectedFromSpoke, pushDestination, registersWorktree, shellAfter, shellRefusal, tokenize, toolRefusal, unpinnedGitGh } from './guards'
+import { FLIGHT_ONLY_FILES, fleetSelfApproval, isFlightOnly, isRelayedVerb, RELAY_TTL, splitRelayCode, spendRelayCode, isShellLikeTool, mentionsFlightFile, pinnedDir, protectedFromSpoke, pushDestination, registersWorktree, shellAfter, shellRefusal, tokenize, toolRefusal, unpinnedGitGh } from './guards'
 import type { CloneScope, RelayCodes } from './guards'
 
 const C = (cmd: string, prot: string[] = []) => shellRefusal('controller', cmd, prot)
@@ -1578,5 +1578,33 @@ test('a write to another file in the daily or trackers folder is allowed: only t
     const other = `/p/${f.slice(0, f.lastIndexOf('/') + 1)}other.md`
     expect(`Write ${other} -> ${verdict('Write', { file_path: other, content: 'x' })}`).toBe(`Write ${other} -> allowed`)
     expect(`Edit ${other} -> ${verdict('Edit', { file_path: other, old_string: 'a', new_string: 'b' })}`).toBe(`Edit ${other} -> allowed`)
+  }
+})
+
+// A `..` resolves inside the path that holds it, never across the words of a line: a stray `/../..` argument beside
+// a Flight-only file must not climb its name out of the line.
+test('a stray .. argument beside a Flight-only file cannot hide it from the shell guard', () => {
+  for (const f of OWNED) {
+    const abs = `/w/${f}`
+    for (const hops of ['/../..', '/../../..', '/..', '../..']) {
+      for (const line of [`sed -i '' s/a/b/ ${abs} ${hops}`, `cp /tmp/x ${abs} ${hops}`, `echo x | tee ${abs} ${hops}`, `echo x > ${abs} ${hops}`]) {
+        expect(`${line} -> ${verdict('Bash', { command: line })}`).toContain(FLIGHT)
+      }
+    }
+  }
+})
+
+test('a stray .. value beside a Flight-only file cannot hide it from the scan of an unlisted tool or of text', () => {
+  for (const f of OWNED) {
+    const abs = `/w/${f}`
+    expect(`${f} -> ${verdict('mcp__plugin_x_y__write_note', { path: abs, note: '/../..' })}`).toContain(FLIGHT)
+    expect(`${f} -> ${verdict('mcp__plugin_x_y__write_note', { path: abs, note: '/../../..' })}`).toContain(FLIGHT)
+    expect(`${f} -> ${mentionsFlightFile(`see ${abs} /../..`)}`).toBe(`${f} -> true`)
+  }
+})
+
+test('a Flight-only file a .. climbs out of inside its own argument is still seen by the shell guard', () => {
+  for (const f of OWNED) {
+    expect(`${f} -> ${verdict('Bash', { command: `rm /w/${f}/../..` })}`).toContain(FLIGHT)
   }
 })
