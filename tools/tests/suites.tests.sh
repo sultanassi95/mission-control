@@ -25,9 +25,10 @@ printf '#!/bin/sh\n[ -f "$2" ] || { echo "bun stub: no such file $2"; exit 1; }\
 printf '#!/bin/sh\necho "claude stub $*"\nexit "${CLAUDE_STUB_RC:-0}"\n' > "$W/bin/claude"
 chmod +x "$W/bin/bun" "$W/bin/claude"
 
-# tree <dir>: a green scratch tree: check-refs, one shell suite, one app suite, skill-coverage.
+# tree <dir>: a green scratch tree: check-refs, check-counts, one shell suite, one app suite, skill-coverage.
 tree() { mkdir -p "$1/tools/tests" "$1/tools/mods"
   printf 'exit 0\n' > "$1/tools/check-refs.sh"
+  printf 'exit 0\n' > "$1/tools/check-counts.sh"
   printf 'exit 0\n' > "$1/tools/tests/a.tests.sh"
   printf 'import test from "node:test"\ntest("a", () => {})\n' > "$1/tools/tests/app-a.tests.mjs"
   printf 'x\n' > "$1/tools/tests/skill-coverage.test.ts"; }
@@ -53,6 +54,7 @@ CHR='CANNOT VERIFY: no chromium can launch, so the present run cannot happen.'
 # --- a green tree: one status line per suite
 tree "$W/green"
 t "check-refs-tree prints its status" 0 "check-refs-tree=0" -- run "$W/green"
+t "check-counts-tree prints its status" 0 "check-counts-tree=0" -- run "$W/green"
 t "a shell suite prints its status" 0 "a=0" -- run "$W/green"
 t "an app suite prints its status" 0 "app-a=0" -- run "$W/green"
 t "skill-coverage prints its status" 0 "skill-coverage=0" -- run "$W/green"
@@ -68,6 +70,12 @@ t "the run ends with the red summary" 1 "suites: at least one suite is red" -- r
 t "a suite's output is printed" 1 "early-marker" -- run "$W/early"
 tree "$W/refs"; rm "$W/refs/tools/check-refs.sh"
 t "a missing check-refs is red, not skipped" 1 "check-refs-tree=127" -- run "$W/refs"
+tree "$W/counts"; printf 'echo "README.md:13: says 26 (\\"26 skills\\"), .claude/skills holds 29"\nexit 1\n' > "$W/counts/tools/check-counts.sh"
+t "a red check-counts is red on its own tree line, the other suites still run" 1 "check-counts-tree=1" -- run "$W/counts"
+t "a red check-counts prints the finding it made" 1 'README.md:13: says 26 ("26 skills"), .claude/skills holds 29' -- run "$W/counts"
+t "the suites after a red check-counts tree still run" 1 "a=0" -- run "$W/counts"
+tree "$W/nocounts"; rm "$W/nocounts/tools/check-counts.sh"
+t "a missing check-counts is red, not skipped" 1 "check-counts-tree=127" -- run "$W/nocounts"
 tree "$W/nocov"; rm "$W/nocov/tools/tests/skill-coverage.test.ts"
 t "a renamed skill-coverage is red" 1 "skill-coverage=1" -- run "$W/nocov"
 tree "$W/appred"; printf 'import test from "node:test"\ntest("a", () => { throw new Error("no") })\n' > "$W/appred/tools/tests/app-a.tests.mjs"

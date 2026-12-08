@@ -10,7 +10,7 @@
 
 <p align="center">
   <img alt="Built for Claude Code" src="https://img.shields.io/badge/built%20for-Claude%20Code-0A6A70">
-  <img alt="26 skills" src="https://img.shields.io/badge/skills-26-0A6A70">
+  <img alt="29 skills" src="https://img.shields.io/badge/skills-29-0A6A70">
   <img alt="Runs locally" src="https://img.shields.io/badge/runs-locally-0A6A70">
   <img alt="License: PolyForm Shield" src="https://img.shields.io/badge/license-PolyForm%20Shield-44575C">
 </p>
@@ -111,7 +111,7 @@ flowchart TB
 ```
 
 Everything is local and yours: plain Markdown files in a git repository, the rules Claude
-loads every session, and 26 skills that turn your rituals into one command each. No hosted
+loads every session, and 29 skills that turn your rituals into one command each. No hosted
 service, no database, no lock-in.
 
 <p align="center">
@@ -147,7 +147,7 @@ type `/console app`, and follow [the remote access guide](framework/remote-acces
 | Before a meeting | `/standup` | A paste-ready report with a two-minute talk track |
 | Evening | `/debrief` | Progress written, lessons captured, tomorrow's pointer set |
 
-All 26 skills, grouped by what they are for: [.claude/skills/README.md](.claude/skills/README.md).
+All 29 skills, grouped by what they are for: [.claude/skills/README.md](.claude/skills/README.md).
 
 ## What it is not
 
@@ -191,7 +191,7 @@ own if you want its history.
 | Folder | What lives there |
 |---|---|
 | [framework/](framework/CONSTITUTION.md) | The doctrine: the constitution, the engineering standard, routing, continuity, design, remote access |
-| [.claude/skills/](.claude/skills/README.md) | The 26 skills |
+| [.claude/skills/](.claude/skills/README.md) | The 29 skills |
 | [tools/](tools/README.md) | The gates and hooks, the mission-fleet plugin and the Mission Control App |
 | [LIFTOFF.md](LIFTOFF.md) | The one-time guided setup |
 
