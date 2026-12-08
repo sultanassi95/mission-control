@@ -233,7 +233,11 @@ test('one file is one entry whatever its letter case, and revoking it in any cas
   const path = join(DIR, 'Case.md')
   writeFileSync(path, '# case')
   // Case.md and case.md are one file only on a case-insensitive disk (the Mac's); on Linux they are two paths.
-  if (!existsSync(join(DIR, 'case.md'))) return t.skip('this disk is case-sensitive: case.md is not Case.md here')
+  if (!existsSync(join(DIR, 'case.md'))) {
+    // The Mac's disk is case-insensitive, so a case-sensitive probe there is a broken scratch volume, never a skip.
+    assert.notEqual(process.platform, 'darwin', 'expected a case-insensitive disk on macOS')
+    return t.skip('this disk is case-sensitive: case.md is not Case.md here')
+  }
   assert.equal(share(path).status, 0)
   assert.equal(share(join(DIR, 'case.md')).status, 0)
   assert.equal(JSON.parse(readFileSync(LIST, 'utf8')).files.filter(f => f.path.toLowerCase().endsWith('/case.md')).length, 1)
