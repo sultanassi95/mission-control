@@ -1906,7 +1906,7 @@ test('a shell option change is refused by name, and the options a script sets fo
     'setopt shwordsplit', 'setopt SH_WORD_SPLIT', 'unsetopt noglob', 'unsetopt bareglobqual', 'emulate sh', 'emulate -L sh', 'emulate zsh -c ls',
     'builtin setopt shwordsplit', 'command unsetopt noglob', '/usr/bin/true; setopt extendedglob',
     'set -o shwordsplit', 'set -o noglob', 'set +o pipefail -o shwordsplit', 'set -o $O', 'set -o "$O"', 'set +o noglob', 'set -eo shwordsplit', 'set -euo noglob', 'set -oe pipefail',
-    'set -y', 'set +y', 'set -euy', 'set -a', 'set -A arr a b', 'set -o pipefail -y', 'set -e -y', 'set $O', 'set -e $O', 'set -1', 'set -e+y', 'set --foo',
+    'set -y', 'set +y', 'set -euy', 'set -b', 'set -A arr a b', 'set -o pipefail -y', 'set -e -y', 'set $O', 'set -e $O', 'set -1', 'set -e+y', 'set --foo',
     'typeset options[extendedglob]=on', 'typeset -g options[shwordsplit]=on', 'declare options[bareglobqual]=on', 'local options[extendedglob]=on', 'builtin typeset options[extendedglob]=on',
   ]) {
     expect(`${cmd} -> ${C(cmd, ['main']) ?? 'allowed'}`).toContain(NAMED)
@@ -1937,7 +1937,7 @@ test('set -e, set -u, set -x and set -o pipefail, and the lines built on them, s
 
 /** Each runner as it is written, with the words before its program: the program word follows these. */
 const RUNNERS: [string, string[]][] = [
-  ['arch', ['arch -arm64', 'arch -x86_64', 'arch -arch arm64', 'arch -arm64 -e A=1', 'arch -d A']],
+  ['arch', ['arch -arm64', 'arch -arm64e', 'arch -x86_64h', 'arch -x86_64', 'arch -arch arm64', 'arch -arm64 -e A=1', 'arch -d A']],
   ['script', ['script -q /dev/null', 'script /dev/null', 'script -q -t 0 /dev/null', 'script -qt0 /dev/null', 'script -c']],
   ['xcrun', ['xcrun', 'xcrun -sdk macosx', 'xcrun --sdk macosx', 'xcrun -toolchain x', 'xcrun --verbose']],
   ['chroot', ['chroot /r', 'chroot -u me /r', 'chroot -g wheel /r', 'chroot --userspec=me:g /r', 'chroot --groups x /r']],
@@ -2020,8 +2020,132 @@ test('a runner given a literal command that is no git, gh or interpreter stays a
     'chroot /r ls', 'chroot -u me /r ls', 'sandbox-exec -f p.sb ls', 'watch -n1 ls', 'watch -n 1 ls -l', 'watch --interval 3 date', 'flock /tmp/l ls', 'flock -w 5 /tmp/l echo hi', 'flock /tmp/l -c ls',
     'setsid ls', 'setsid -w sleep 1', 'unbuffer ls', 'ionice -c 3 ls', 'ionice -n7 ls', 'taskset 0x1 ls', 'taskset -c 0,1 ls', 'doas ls', 'doas -u root ls',
     'nice ls', 'nohup ls', 'timeout 5 ls', 'echo arch', 'ls arch watch script',
-    'arch -arm64 ls $X', 'watch -n1 echo $X', 'git -C /w/fronts/acme/api log $X',
+    'arch -arm64 ls $X', 'git -C /w/fronts/acme/api log $X',
   ]) {
     expect(`${cmd} -> ${C(cmd) ?? 'allowed'}`).toBe(`${cmd} -> allowed`)
+  }
+})
+
+// ---- review of the runner grammars, the zsh precommand modifiers and function bodies (MC-152) ----
+
+test('arch reads whole words: -arm64e and -x86_64h are architecture names, so the word after them is the program', () => {
+  for (const arch of ['-arm64e', '-x86_64h', '-arm64e -e A=1', '-x86_64h -d A', '-arch arm64e', '-arch x86_64h -32']) {
+    const cmd = `X=git; arch ${arch} $X ${MC152_PUSH}`
+    expect(`${cmd} -> ${C(cmd, ['main']) ?? 'allowed'}`).toContain(MC152_VAR)
+  }
+  for (const cmd of ['arch -arm64e ls', 'arch -x86_64h uname -m', 'arch -arm64e -e A=1 ls', 'arch -arm64e -d A ls']) {
+    expect(`${cmd} -> ${C(cmd) ?? 'allowed'}`).toBe(`${cmd} -> allowed`)
+  }
+})
+
+const MODIFIERS = ['noglob', 'nocorrect', '-', 'exec', 'exec -a name']
+
+test('eval, an option command and a variable program behind a zsh precommand modifier are refused as at the head', () => {
+  for (const m of MODIFIERS) {
+    for (const [cmd, named] of [
+      [`X='git ${MC152_PUSH}'; ${m} eval $X`, m.startsWith('exec') ? 'never through exec' : 'eval runs text as a command'],
+      [`${m} eval echo hi`, 'eval runs text as a command'],
+      [`${m} setopt bareglobqual; ls -d /etc/hosts(e:'$=Y':)`, 'setopt changes how the shell'],
+      [`${m} unsetopt noglob`, 'unsetopt changes how the shell'],
+      [`${m} set -y`, 'set -y changes how the shell'],
+      [`${m} typeset options[extendedglob]=on`, "zsh's options array"],
+      [`X=git; ${m} $X ${MC152_PUSH}`, MC152_VAR],
+      [`X=git; ${m} arch -arm64 $X ${MC152_PUSH}`, MC152_VAR],
+      [`X=git; arch -arm64 ${m} $X ${MC152_PUSH}`, MC152_VAR],
+      [`${m} git ${MC152_PUSH}`, 'git and gh run only at the head of a command, not through'],
+      [`${m} claude -p hi`, 'never starts another Claude session'],
+    ] as const) {
+      expect(`${cmd} -> ${C(cmd, ['main']) ?? 'allowed'}`).toContain(named)
+    }
+  }
+  // exec is still an interpreter on a line that names git, and still a program fed from the line on one that names branch.sh.
+  expect(C(`X='git ${MC152_PUSH}'; exec ls sh`)).toContain('never through exec')
+  expect(B('cat tools/branch.sh && exec ls')).toContain('must name the script itself')
+  expect(B('cat tools/branch.sh && noglob ls')).toBeUndefined()
+  for (const cmd of ['noglob ls', 'nocorrect ls -l', '- ls', 'exec ls', 'exec -a name ls', 'noglob echo *', 'exec 3>&1']) {
+    expect(`${cmd} -> ${C(cmd) ?? 'allowed'}`).toBe(`${cmd} -> allowed`)
+  }
+})
+
+test('a function body is read for eval, the option commands and a variable program, as it is where it stands as a command', () => {
+  for (const [cmd, named] of [
+    [`Y=x; function f { setopt bareglobqual }; f; ls -d /etc/hosts(e:'$=Y':)`, 'setopt changes how the shell'],
+    ['function f { eval $X }; f', 'eval runs text as a command'],
+    ['function f { noglob eval $X }; f', 'eval runs text as a command'],
+    ['function f { set -y }; f', 'set -y changes how the shell'],
+    ['function f { nice unsetopt noglob }; f', 'unsetopt changes how the shell'],
+    ['function f { typeset options[extendedglob]=on }; f', "zsh's options array"],
+    [`X=git; function f { $X ${MC152_PUSH} }; f`, MC152_VAR],
+    ['function f { arch -arm64 $X }; f', MC152_VAR],
+    ['function f {\n eval $X\n}\nf', 'eval runs text as a command'],
+    ['f() { setopt x }', 'setopt changes how the shell'],
+  ] as const) {
+    expect(`${cmd} -> ${C(cmd, ['main']) ?? 'allowed'}`).toContain(named)
+  }
+  for (const cmd of ['function f { ls }; f', 'function f { set -euo pipefail }; f', 'f() { ls }; f']) {
+    expect(`${cmd} -> ${C(cmd) ?? 'allowed'}`).toBe(`${cmd} -> allowed`)
+  }
+})
+
+test('taskset reads -c as a flag: the cpu list is its one operand, and the word after it is the program', () => {
+  for (const form of ['taskset -ca 0', 'taskset -c -a 0', 'taskset -c 0', 'taskset -c 0-3', 'taskset -pc 0', 'taskset --cpu-list 0', 'taskset 0x1']) {
+    const cmd = `X=git; ${form} $X ${MC152_PUSH}`
+    expect(`${cmd} -> ${C(cmd, ['main']) ?? 'allowed'}`).toContain(MC152_VAR)
+  }
+  for (const cmd of ['taskset -ca 0 ls', 'taskset -c -a 0 ls', 'taskset -c 0-3 ls']) {
+    expect(`${cmd} -> ${C(cmd) ?? 'allowed'}`).toBe(`${cmd} -> allowed`)
+  }
+})
+
+test('watch without -x, and a runner given -c, hand their words to sh -c: a quote, a variable or a glob among them is refused', () => {
+  const SH = 'hands its arguments to sh -c'
+  for (const cmd of [
+    `X='git ${MC152_PUSH}'; watch -n1 true ';' "$X"`,
+    `watch -n1 ls ';' 'g""it' ${MC152_PUSH}`,
+    "watch -n1 ls ';' 'g\\it' status",
+    `watch -n1 ls '$X'`,
+    `watch -n1 ls ';' {a,b}`,
+    `watch -n1 ls "a b" '$(x)'`,
+    "flock /tmp/l -c 'ls;g\"\"it${IFS}status'",
+    "flock /tmp/l -c 'ls;$X'",
+    "script -q -c 'ls;g\"\"it' /dev/null",
+  ]) {
+    expect(`${cmd} -> ${C(cmd, ['main']) ?? 'allowed'}`).toContain(SH)
+  }
+  // On a line that names git or gh the string runners are refused as sh is; with -x, or as a plain program, they are not.
+  expect(C(`X='git ${MC152_PUSH}'; watch -n1 ls`)).toContain('watch on the same line is not allowed')
+  expect(C(`X='git ${MC152_PUSH}'; flock /tmp/l -c ls`)).toContain('flock on the same line is not allowed')
+  expect(B('cat tools/branch.sh; watch -n1 ls')).toContain('watch must name the script itself')
+  for (const cmd of [`X='git ${MC152_PUSH}'; watch -x ls`, `X='git ${MC152_PUSH}'; watch -n1 -x ls`, `X='git ${MC152_PUSH}'; flock /tmp/l ls`, 'watch -n1 ls -l', 'watch -x ls -l', 'flock /tmp/l -c ls', 'watch -n 1 date']) {
+    expect(`${cmd} -> ${C(cmd) ?? 'allowed'}`).toBe(`${cmd} -> allowed`)
+  }
+})
+
+test('a $(cat <<EOF) value as a runner\'s argument on a line that names git is refused whatever program follows the runner', () => {
+  const body = 'git push origin main'
+  for (const runner of ['arch -arm64', 'script -q /dev/null', 'xcrun', 'chroot /r', 'sandbox-exec -f p.sb', 'watch -n1 -x', 'flock /tmp/l', 'setsid', 'unbuffer', 'ionice -c3', 'taskset 0x1', 'doas', 'noglob', 'nocorrect', '-', 'exec']) {
+    for (const program of ['echo', 'cat', 'ls']) {
+      const cmd = `${runner} ${program} "${sub(body)}"`
+      expect(`${cmd} -> ${C(cmd, ['main']) ?? 'allowed'}`).toContain('never as an argument of')
+    }
+  }
+  expect(C(`arch -arm64 echo "${sub(body)}"`)).toContain('never as an argument of arch')
+  // The same value stands as a message of git itself and as text to print where no runner is in the way.
+  expect(C(`echo "${sub(body)}"`)).toBeUndefined()
+})
+
+test('a cd chain is not carried across a runner: the git call after it is unpinned, as it was when the runner was the head', () => {
+  const scoped = (line: string) => shellRefusal('controller', line, [], '/w/fronts/acme/api', undefined, '/w/fronts/acme/api')
+  expect(scoped('cd /w/fronts/acme/api && arch -arm64 ls && git status')).toContain('Pin the repo')
+  expect(scoped('cd /w/fronts/acme/api && noglob ls && git status')).toContain('Pin the repo')
+  expect(scoped('cd /w/fronts/acme/api && ls && git status')).toBeUndefined()
+})
+
+test('set -a and set -o allexport (an env load) stay allowed, and a readonly or local GIT_ variable is refused like an export', () => {
+  for (const cmd of ['set -a', 'set +a', 'set -o allexport', 'set -a; . ./.env; set +a', 'set -ea']) {
+    expect(`${cmd} -> ${C(cmd) ?? 'allowed'}`).toBe(`${cmd} -> allowed`)
+  }
+  for (const cmd of ['readonly GIT_DIR=/tmp/x', 'local GIT_SSH_COMMAND=x', 'export GH_TOKEN=x', 'setenv GITHUB_TOKEN x']) {
+    expect(`${cmd} -> ${C(cmd) ?? 'allowed'}`).toContain('Setting GH_*, GIT_* or GITHUB_* variables is not allowed')
   }
 })
