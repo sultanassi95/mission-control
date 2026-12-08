@@ -6,7 +6,7 @@ shell or PowerShell scripts, opt-in per instance, never calling a model.
 ```mermaid
 flowchart LR
   subgraph PUB[publish gates]
-    LS[leak-sweep] --- CR[check-refs] --- CI[check-ignores]
+    LS[leak-sweep] --- CR[check-refs] --- CC[check-counts] --- CI[check-ignores]
   end
   subgraph HK[settings hooks]
     LG[leak-guard] --- SP[status-after-pipe-guard] --- FC[front-context]
@@ -15,7 +15,7 @@ flowchart LR
     EC[epic-coverage] --- TL[token-lint]
   end
   subgraph INST[instance checks]
-    CF[check-fronts] --- CC[check-counts]
+    CF[check-fronts]
   end
   subgraph FLEET[console fleet]
     MF[mods/mission-fleet] --> APP[app]
@@ -273,12 +273,31 @@ A README that states a number of skills goes stale the day a skill ships. `bash
 tools/check-counts.sh [root]` (with `check-counts.py`, Python 3; the root
 defaults to the folder above `tools/`) counts the folders under
 `.claude/skills/` that hold a `SKILL.md`, then reads two docs, `README.md` and
-`.claude/skills/README.md`, for every number written beside the word skill:
-digits (`26 skills`), the badge's `skills-26`, or words (`Twenty-nine skills`,
-`twenty nine skills`). Numbers are found by that pattern, never by line, and
-lines inside a code fence are not read. It also reads the skills table of
-`.claude/skills/README.md` (the rows under the `| Group | Skill |` header) and
-requires its rows to name exactly the folders, each once.
+`.claude/skills/README.md`, for every number written beside the word skills.
+Numbers are found by pattern, never by line. Each paragraph (the consecutive
+non-blank lines, joined with single spaces) is read as one line, so a count that
+wraps across a line break is read, and is reported at the line its number
+starts on. Lines inside a code fence are not read, and a blank line, a fence, a
+heading or a list item ends a paragraph. A number is read in these shapes:
+
+- digits or words, with a hyphen or a space in a compound (`26 skills`,
+  `Twenty-nine skills`, `twenty nine skills`, `twenty` and `nine skills` on two lines);
+- bare, bold or italic (`**26** skills`, `**26 skills**`, `_26_ skills`);
+- with one word between (`26 bundled skills`);
+- in a badge URL, `skills-26` or the number-first `badge/26%20skills-...`.
+
+**A number beside "skills" in these two docs is a total.** The check cannot tell
+a total from a part, so write a partial count another way: by name, or as "the
+design skills". Three kinds of wording are not read as a total on purpose: one
+of `of`, `more`, `other`, `others`, `new`, `extra`, `additional`, `different`,
+`the`, `these`, `those`, `our`, `your`, `my`, `their`, `its`, `and`, `or`
+between the number and the noun (`3 of the skills`, `two other skills`); more
+than one word between them; and the singular `skill`. A sentence such as
+`Four skills run it` is read as a total and is red; the fix is a reword.
+
+It also reads the skills table of `.claude/skills/README.md` (the rows under
+the `| Group | Skill |` header) and requires its rows to name exactly the
+folders, each once.
 
 It prints one line per problem, `<file>:<line>: <what>`, then `CHECK-COUNTS
 FAILED: <n> problem(s), <count> skills in .claude/skills.`, and exits 1: a stated
@@ -288,9 +307,10 @@ header), a repeated row, and a doc that states no count at all (a pattern that
 reads nothing proves nothing). Exit 0 prints `CHECK-COUNTS CLEAN: <count> skills
 ...`. Exit 2 means it could not check: the root or the skills folder is
 missing, no folder holds a `SKILL.md`, a doc cannot be read, or `mdlines.py`
-does not load. It reads only. Tests: `tests/check-counts.tests.sh`, which runs
-the check on this repository's tree as its last case, so the suite run in CI
-carries it. There is no `.ps1` twin; on Windows run the `.py` with Python 3.
+does not load. It reads only. Tests: `tests/check-counts.tests.sh`, on scratch
+trees; `tools/suites.sh` runs the check on this repository's tree as its own
+`check-counts-tree` line, so CI carries it. There is no `.ps1` twin; on Windows
+run the `.py` with Python 3.
 
 ## dod-check
 
@@ -353,7 +373,8 @@ one; the root `.gitignore` ignores it).
 The bootstrap that loads the module (`_load_mdlines`) is written out in
 `tools/record-check.py`, `tools/dod-check.py`, `tools/check-refs.py` and
 `tools/check-counts.py`: a shared loader would itself have to be found by a path
-search. Only the tool name in its message differs, so a fix to one reaches all four. The fence rule
+search. Only the tool name in its message differs (and the quote marks, in
+`tools/record-check.py` and `tools/dod-check.py`), so a fix to one reaches all four. The fence rule
 also lives, by hand, in `tools/gauntlet.sh` (awk) and in the kit README rows
 of `tools/check-refs.ps1`.
 
@@ -440,7 +461,7 @@ the failed count has an exit-3 row as its negative control.
 
 `bash tools/suites.sh` runs every suite of this repository, the run
 `.github/workflows/suites.yml` makes in CI, and prints `<suite>=<status>` on its
-own line for each: `check-refs-tree` (`tools/check-refs.sh` on the tree), every `tools/tests/*.tests.sh` (among them `check-counts`, whose last case checks the tree's skill counts), every
+own line for each: `check-refs-tree` (`tools/check-refs.sh` on the tree), `check-counts-tree` (`tools/check-counts.sh` on the tree), every `tools/tests/*.tests.sh`, every
 `tools/tests/app-*.tests.mjs` (`node --test`) and `skill-coverage`
 (`bun test`). Suites are found by glob, so a new one needs no edit here. The
 run goes on past a red suite and ends red after printing every line. Under

@@ -5,8 +5,8 @@
 # with a three-row table. The positive control is clean; every failing case reads the
 # whole output line the checker must print, with the README line it names, not only
 # the exit status, since a checker that died before reporting also exits non-zero.
-# The last case runs the checker on this repository's own tree, so the suite is what
-# puts the check in CI. Scratch trees live under $TMPDIR, never inside the repository.
+# The check runs on this repository's own tree as the check-counts-tree line of
+# tools/suites.sh, not here. Scratch trees live under $TMPDIR, never inside the repository.
 # Usage: bash tools/tests/check-counts.tests.sh
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"; ROOT="$(cd "$HERE/../.." && pwd)"; PASS=0; FAIL=0
@@ -80,6 +80,31 @@ nlines "a wrong badge alone is one problem" 1 "says 26"
 tree fenced; printf '%s\n' '```' '26 skills in a code block' '```' >> "$S/README.md"; run
 t "a count inside a code fence is not read" 0 "CHECK-COUNTS CLEAN: 3 skills in .claude/skills; 6 counts stated in 2 docs and 3 table rows, all agree."
 
+# --- the shapes a count is written in: wrapped, bold, with a word between, a number-first badge
+# each case appends one paragraph to the README of a tree that holds 3 skills, and the line named is the one the number starts on
+W3='says 26 ("%s"), .claude/skills holds 3'
+tree wrap-digits; printf '%s\n' '' 'Rules, and 26' 'skills that turn rituals into one command.' >> "$S/README.md"; run
+t "NEGATIVE CONTROL: a count wrapped across a line break is read, at the line its number is on" 1 "README.md:$(lineno "$S/README.md" 'Rules, and 26'): $(printf "$W3" '26 skills')"
+tree wrap-words; printf '%s\n' '' 'Exactly twenty' 'nine skills, grouped.' >> "$S/README.md"; run
+t "NEGATIVE CONTROL: a count in words wrapped across a line break is read as 29, not as the 9 on the second line" 1 "README.md:$(lineno "$S/README.md" 'Exactly twenty'): says 29 (\"twenty nine skills\"), .claude/skills holds 3"
+tree bold-num; printf '%s\n' '' 'Also **26** skills in bold.' >> "$S/README.md"; run
+t "NEGATIVE CONTROL: a bolded number is read" 1 "README.md:$(lineno "$S/README.md" 'Also **26**'): $(printf "$W3" '**26** skills')"
+tree bold-all; printf '%s\n' '' 'Also **26 skills** in bold.' >> "$S/README.md"; run
+t "a bolded number and noun is read" 1 "README.md:$(lineno "$S/README.md" 'Also **26 skills**'): $(printf "$W3" '**26 skills')"
+tree italic-num; printf '%s\n' '' 'Also _26_ skills in italics.' >> "$S/README.md"; run
+t "an italic number is read" 1 "README.md:$(lineno "$S/README.md" 'Also _26_'): $(printf "$W3" '_26_ skills')"
+tree word-between; printf '%s\n' '' 'Also 26 bundled skills here.' >> "$S/README.md"; run
+t "NEGATIVE CONTROL: a word between the number and skills is read" 1 "README.md:$(lineno "$S/README.md" 'Also 26 bundled'): $(printf "$W3" '26 bundled skills')"
+tree badge-first; printf '%s\n' '' '<img alt="Skills" src="https://img.shields.io/badge/26%20skills-ready-0A6A70">' >> "$S/README.md"; run
+t "NEGATIVE CONTROL: a number-first badge is read" 1 "README.md:$(lineno "$S/README.md" 'badge/26%20skills'): $(printf "$W3" '26%20skills')"
+nlines "a number-first badge alone is one problem" 1 "says 26"
+tree part-count; printf '%s\n' '' 'Of these, 2 of the skills write files and two other skills only read.' >> "$S/README.md"; run
+t "a count of a part (a word like of or other between) is not read as the total" 0 "CHECK-COUNTS CLEAN: 3 skills in .claude/skills; 6 counts stated in 2 docs and 3 table rows, all agree."
+tree two-paras; printf '%s\n' '' 'Version 26' '' 'skills follow.' >> "$S/README.md"; run
+t "a number ending one paragraph is not joined to the word that opens the next" 0 "CHECK-COUNTS CLEAN: 3 skills in .claude/skills; 6 counts stated in 2 docs and 3 table rows, all agree."
+tree list-items; printf '%s\n' '' '- 26' '- skills' >> "$S/README.md"; run
+t "a number in one list item is not joined to the next list item" 0 "CHECK-COUNTS CLEAN: 3 skills in .claude/skills; 6 counts stated in 2 docs and 3 table rows, all agree."
+
 # --- the skills table: a row with no folder, a folder with no row, a repeated row
 tree row-ghost; sed -i.bak 's/^| \*\*Other\*\* | `gamma`/| **Other** | `ghost`/' "$S/.claude/skills/README.md"; rm -f "$S/.claude/skills/README.md.bak"; run
 t "NEGATIVE CONTROL: a table row with no folder fails, named" 1 ".claude/skills/README.md:$(lineno "$S/.claude/skills/README.md" '`ghost`'): table row \"ghost\" has no folder .claude/skills/ghost/SKILL.md"
@@ -109,12 +134,6 @@ out="$(bash "$S/tools/check-counts.sh" "$W/nonexistent" 2>&1)"; rc=$?
 t "a root that does not exist cannot be checked (exit 2)" 2 "check-counts: no such root $W/nonexistent"
 tree no-reader; rm -f "$S/tools/mdlines.py"; run
 t "a missing line reader cannot run (exit 2)" 2 "check-counts: cannot load $S/tools/mdlines.py: FileNotFoundError"
-
-# --- reachability: this repository's own tree, the run CI makes
-out="$(bash "$ROOT/tools/check-counts.sh" 2>&1)"; rc=$?
-folders="$(ls "$ROOT"/.claude/skills/*/SKILL.md | wc -l | tr -d ' ')"
-if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q "^CHECK-COUNTS CLEAN: $folders skills in .claude/skills; "; then ok "this repository's README counts and skills table equal the folder ($folders skills)"
-else bad "this repository's README counts and skills table equal the folder ($folders skills)" "got exit $rc"; printf '%s\n' "$out" | sed 's/^/       /'; fi
 
 echo "check-counts tests: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

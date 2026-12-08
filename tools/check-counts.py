@@ -7,7 +7,7 @@ Numbers are found by pattern, never by line. Lines inside a code fence are not r
 Usage: check-counts.py [root] (the root defaults to the folder above tools/).
 Exit 0 clean, 1 with one line per wrong number or table row (file:line), 2 when it cannot
 check: no such root, no skills folder, a doc that cannot be read, or the reader cannot load."""
-import importlib.util, os, re, sys
+import bisect, importlib.util, os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.realpath(sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(HERE))
@@ -19,7 +19,7 @@ TABLE_DOC = SKILLS + '/README.md'
 # python3 -I keeps this folder off sys.path and a module found on it could stand in for the reader, so it is loaded by file path
 def _load_mdlines():
     """tools/mdlines.py by its file path, so no module on sys.path can stand in for it; exit 2 when it cannot load."""
-    path = os.path.join(HERE, 'mdlines.py')
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mdlines.py')
     try:
         spec = importlib.util.spec_from_file_location('mdlines', path)
         module = importlib.util.module_from_spec(spec)
@@ -40,9 +40,17 @@ TENS = {w: 10 * i for i, w in enumerate('_ _ twenty thirty forty fifty sixty sev
 _UNIT_WORD = '|'.join(w for w in UNITS if 0 < UNITS[w] < 10)
 # a number word: a compound (twenty-nine, twenty nine) before a bare tens word, then 0-19
 NUMBER = r'(?:\d+|(?:%s)(?:[- ](?:%s))?|%s)' % ('|'.join(TENS), _UNIT_WORD, '|'.join(UNITS))
-# "<number> skill(s)" in prose or an alt text, and the badge's "skills-<digits>"
-SAID = re.compile(r'(?<![\w-])(%s)[ -]+skills?\b' % NUMBER, re.IGNORECASE)
+# One word that may stand between the number and "skills" ("26 bundled skills"), unless it says the
+# number counts a part ("3 of the skills", "two other skills") and not the whole.
+PART_WORDS = 'of|more|other|others|new|extra|additional|different|the|these|those|our|your|my|their|its|and|or'
+# "<number> skills" in prose or an alt text, the number bare or in bold or italics (**26**, _26_), with at
+# most one word between; a count in a paragraph that wraps is read once the paragraph is joined to one line
+SAID = re.compile(r'(?<![\w.-])[*_]{0,2}(%s)[*_]{0,2}[ -]+(?:(?!(?:%s)\b)[A-Za-z]+[ -]+)?[*_]{0,2}skills(?![\w-])'
+                  % (NUMBER, PART_WORDS), re.IGNORECASE)
+# the badge's "skills-<digits>" and the number-first form "badge/<digits>%20skills-..."
 BADGE = re.compile(r'(?<![\w-])skills-(\d+)(?!\w)', re.IGNORECASE)
+BADGE_FIRST = re.compile(r'(?<![\w.-])(\d+)%20skills(?!\w)', re.IGNORECASE)
+PARA_START = re.compile(r'(?:#|[-*+]\s|\d+[.)]\s)')
 TABLE_HEAD = re.compile(r'^\|\s*Group\s*\|\s*Skill\s*\|')
 TABLE_ROW = re.compile(r'^\|[^|]*\|\s*`([^`|]+)`\s*\|')
 
@@ -53,6 +61,30 @@ def value(text):
         return int(text)
     parts = re.split(r'[- ]', text.lower())
     return sum(TENS.get(p, UNITS.get(p, 0)) for p in parts)
+
+
+def paragraphs(live):
+    """(joined text, [(offset, line number)]) for each paragraph of the live lines. A paragraph is the
+    consecutive non-blank lines outside a fence, joined with single spaces, so a count that wraps
+    across a line break reads as written; a blank line, a fence, a heading and a list item end one."""
+    paras, cur, last = [], None, 0
+    for n, text in live:
+        s = text.strip()
+        if not s:
+            continue
+        if cur is None or n != last + 1 or PARA_START.match(s):  # n != last + 1: a blank line or a fence came between
+            cur = ([], [])
+            paras.append(cur)
+        cur[0].append((n, s))
+        last = n
+    out = []
+    for lines in (p[0] for p in paras):
+        pos, offsets = 0, []
+        for n, s in lines:
+            offsets.append((pos, n))
+            pos += len(s) + 1
+        out.append((' '.join(s for _, s in lines), offsets))
+    return out
 
 
 def fail(msg):
@@ -80,12 +112,15 @@ for doc in DOCS:
     except (OSError, UnicodeDecodeError) as err:
         fail('cannot read %s: %s' % (doc, type(err).__name__))
     found = 0
-    for n, text in live:
-        for m in list(SAID.finditer(text)) + list(BADGE.finditer(text)):
+    for joined, offsets in paragraphs(live):
+        starts = [o for o, _ in offsets]
+        for m in sorted([*SAID.finditer(joined), *BADGE.finditer(joined), *BADGE_FIRST.finditer(joined)],
+                        key=lambda hit: hit.start()):
             found += 1
             said = value(m.group(1))
             if said != count:
-                problems.append((doc, n, 'says %d ("%s"), %s holds %d' % (said, m.group(0), SKILLS, count)))
+                n = offsets[bisect.bisect_right(starts, m.start(1)) - 1][1]  # the line the number starts on
+                problems.append((doc, n, 'says %d ("%s"), %s holds %d' % (said, m.group(0).strip(), SKILLS, count)))
     stated += found
     if found == 0:  # a pattern that matches nothing proves nothing: a doc that states no count must say so
         problems.append((doc, 1, 'states no skill count, so the pattern read nothing (want "<number> skills")'))
