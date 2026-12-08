@@ -48,6 +48,21 @@ flowchart LR
 with no front, only to the session scratchpad and published artifacts. It
 never uses another front's repo as a reference implementation or a test bed.
 
+## Optional tools
+
+Each tool below is an optional augmentation (`framework/engineering-standard.md`,
+"Optional augmentation"): the skill completes without it. When a tool below is
+not available, print its `DEGRADED:` line once, in the session's own output, at
+the step that names the tool, and go on without that step. `/design-review`
+(step 7) ships with the product and is required, not optional.
+
+| Tool | What it adds | Lost without it | Line printed when absent |
+|---|---|---|---|
+| `impeccable` | its design step for the identity (step 2) | the identity is chosen from the subject's world and the standard alone | `DEGRADED: impeccable unavailable - design step skipped` |
+| `frontend-design` | design direction for the identity (step 2) | direction comes from the brief and the standard alone | `DEGRADED: frontend-design unavailable - direction step skipped` |
+| `mobile-app-ui-design` | design direction for the identity (step 2) | direction comes from the brief and the standard alone | `DEGRADED: mobile-app-ui-design unavailable - direction step skipped` |
+| `artifact publishing` | the proof as a private artifact (step 6) | the proof is written to the scratchpad only | `DEGRADED: artifact publishing unavailable - proof not published, written to the scratchpad` |
+
 ## Full mode
 
 1. **Brief.** Restate the product in four lines: who, where, how often, the

@@ -142,3 +142,7 @@ from the project's `node_modules/.bin`. Without it, every document is still
 served, each mermaid block as its source, and the server prints the named
 line; `tools/tests/docs-viewer-degraded.tests.sh` proves both runs from the
 server the skill ships.
+The design skills declare theirs in one table each;
+`tools/tests/design-skills-degraded.tests.sh` proves each table and line exists and
+matches the skill's own text. It runs no skill, so it does not test an absent
+path.

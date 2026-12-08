@@ -48,6 +48,19 @@ flowchart LR
 named. A running app is driven on the stack the front's spoke names, never a
 production URL unless the founder asks in the moment.
 
+## Optional tools
+
+Each tool below is an optional augmentation (`framework/engineering-standard.md`,
+"Optional augmentation"): the skill completes without it. When a tool below is
+not available, print its `DEGRADED:` line once, in the session's own output, at
+the step that names the tool, and go on without that step.
+
+| Tool | What it adds | Lost without it | Line printed when absent |
+|---|---|---|---|
+| `impeccable` | its critique and audit steps as an extra pass (evidence before findings) | the lenses run without that pass | `DEGRADED: impeccable unavailable - critique and audit steps skipped` |
+| `Playwright` | rendering each view in each state (evidence before findings) | views are judged from the screenshots and files given, and a state with none is reported as unreachable | `DEGRADED: Playwright unavailable - view rendering skipped` |
+| `axe-core` | the automatic accessibility checks (lens 2), each violation quoted | the criteria are judged from the values and the rendered views alone | `DEGRADED: axe-core unavailable - automatic accessibility checks skipped` |
+
 ## The lenses
 
 Every finding carries: the source, the element, the severity (blocks, harms,

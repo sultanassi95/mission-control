@@ -40,6 +40,7 @@ flowchart LR
 | `record-check` | a sub-agent record keeps the schema: the line cap, the fields, the sweep or the stances | `.sh` + `.py` |
 | `status-after-pipe-guard`, `front-context` | settings hooks | `.sh` |
 | `token-lint` | the design-token ratchet | `.sh`, `.py` |
+| `design-skills-degraded` (a suite only) | each design skill declares its optional tools and the `DEGRADED:` line for each | `.sh` |
 | `mods/mission-fleet` | the console fleet, a Claude Code plugin | TypeScript |
 | `check-mod-types` | type-checks a mod against the plugin types its engine wrote | `.sh` |
 | `mods/spend-recorder` | records the tokens every model call used, for `/spend` | TypeScript |
@@ -648,6 +649,30 @@ comparison each get a negative control on a scratch page. It prints
 `@playwright/test` or a chromium is missing, since an absent run alone proves
 nothing. The kit's files and the installed copies are held identical by
 `tools/tests/kit-ci.tests.sh`, not by this suite.
+
+## design-skills-degraded
+
+`bash tools/tests/design-skills-degraded.tests.sh` reads the SKILL.md of
+`design-new`, `design-adopt`, `design-review` and `design-artifact` against
+`framework/engineering-standard.md`, "Optional augmentation". Each skill holds
+an `## Optional tools` section: either the line `This skill uses no optional
+tool.` or one table (tool, what it adds, what is lost without it, the line) and
+a sentence saying where the line prints. The suite asserts that each row's line
+is exactly `DEGRADED: <tool> unavailable - <what was skipped>` with the row's own
+tool, that every optional tool a skill's prose names (the suite's KNOWN list) has
+a row, and that no row names a tool the prose stopped using. A new optional tool
+is added to the KNOWN list in the same change; a tool named in a skill but absent
+from that list is not seen by the prose check. Eight negative controls on
+scratch copies (a removed line, a line off the shape, a missing row, a missing
+section, a stale row, a section that does not say where the line prints, and the
+no-tool form both ways) each assert the failure names the skill and the rule.
+`DESIGN_SKILLS_DIR` points the suite at another skills folder, for a hand-planted
+break. It prints `design-skills-degraded tests: N passed, M failed`.
+
+It proves the declaration and the line exist and agree with the prose. It runs
+no skill: an executed absent-path test would need a recorded agent run per
+skill with and without each tool, read for the printed line, which this suite
+does not attempt.
 
 ## mods/mission-fleet
 

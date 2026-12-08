@@ -35,6 +35,21 @@ flowchart LR
                  [--local]
 ```
 
+## Optional tools
+
+Each tool below is an optional augmentation (`framework/engineering-standard.md`,
+"Optional augmentation"): the skill completes without it. When a tool below is
+not available, print its `DEGRADED:` line once, in the session's own output, at
+the step that names the tool, and go on without that step. `/design-review`
+(step 6) ships with the product and is required, not optional.
+
+| Tool | What it adds | Lost without it | Line printed when absent |
+|---|---|---|---|
+| `artifact-design` | the artifact design guidance for a page or report | the artifact is designed from the DESIGN.md alone | `DEGRADED: artifact-design unavailable - artifact design guidance skipped` |
+| `dataviz` | the rules for any chart | charts are drawn from the DESIGN.md tokens alone | `DEGRADED: dataviz unavailable - chart guidance skipped` |
+| `slides and document types` | the published slides and document types (step 3) | a deck is one self-contained file, as a page is | `DEGRADED: slides and document types unavailable - published deck and document types skipped` |
+| `doc-voice` | the register pass for a team or client artifact | the team or client register is applied by hand | `DEGRADED: doc-voice unavailable - register pass skipped` |
+
 ## Steps
 
 1. **Audience first.** Name who reads it and what they do next because of

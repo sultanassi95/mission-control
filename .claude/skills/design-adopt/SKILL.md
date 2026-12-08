@@ -38,6 +38,19 @@ flowchart LR
 repo, never widening a calling flow's front (`framework/task-board.md`, front
 placement).
 
+## Optional tools
+
+Each tool below is an optional augmentation (`framework/engineering-standard.md`,
+"Optional augmentation"): the skill completes without it. When a tool below is
+not available, print its `DEGRADED:` line once, in the session's own output, at
+the step that names the tool, and go on without that step.
+`tools/token-lint.sh` and the files under `framework/kit/verify/web/` ship with
+the product and are required, not optional.
+
+| Tool | What it adds | Lost without it | Line printed when absent |
+|---|---|---|---|
+| `impeccable documenter` | the DESIGN.md derived from the shipped artifact (step 2) | the DESIGN.md is written by hand from the code, each value naming its source file | `DEGRADED: impeccable documenter unavailable - derived DESIGN.md step skipped` |
+
 ## Adopt mode
 
 1. **Read before writing.** The front's hub, spoke and agent file; then the
