@@ -1024,7 +1024,7 @@ async function staff($: EngineInterface, front: string | undefined, flags: Recor
   let foreign = false
   let running: Console | undefined
   await update($, consoles, list => {
-    const kept = withoutGone(list, front, project, agentsSeen)
+    const kept = list.filter(c => !stoodDownOf(c, front, project))
     const live = kept.filter(c => c.status === 'staffed' || c.status === 'staffing')
     const elsewhere = new Set(kept.filter(c => c.front !== front || c.project !== project).map(c => c.callSign))
     callSign = freeSign(scope, label, signsTaken(kept, front, project, agentsSeen))
