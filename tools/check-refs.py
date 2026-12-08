@@ -3,10 +3,34 @@
 relative link, must resolve. The bash twin of tools/check-refs.ps1, widened to tools/
 paths and relative Markdown links. Usage: check-refs.py [path ...] (files or folders;
 default: every tracked .md). Exit 0 clean, 1 with file:line per broken reference."""
-import os, re, subprocess, sys
+import importlib.util, os, re, subprocess, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+# python3 -I keeps this folder off sys.path and a module found on it could stand in for the reader, so it is loaded by file path
+def _load_mdlines():
+    """tools/mdlines.py by its file path, so no module on sys.path can stand in for it; exit 2 when it cannot load."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mdlines.py')
+    try:
+        spec = importlib.util.spec_from_file_location('mdlines', path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    except (OSError, ImportError, SyntaxError) as err:
+        print('check-refs: cannot load %s: %s' % (path, type(err).__name__), file=sys.stderr)
+        sys.exit(2)
+    return module
+
+
+_MDLINES = _load_mdlines()
+read_lines, live_lines = _MDLINES.read_lines, _MDLINES.live_lines
+
 PATH_REF = re.compile(r'(?<![\w/.-])((?:framework|\.claude/skills|kit|tools)/[A-Za-z0-9_./-]+\.(?:md|ps1|sh|py|mjs|ts|json|template|html|css|js|txt))')
+# A template named bare, without its kit/templates/ prefix: resolved against the kit, never skipped.
+BARE_TEMPLATE = re.compile(r'(?<![\w/.-])(_[A-Za-z0-9_-]+\.(?:template\.md|md\.template))(?![\w-])')
+KIT_README = 'framework/kit/README.md'
+KIT_SECTION = re.compile(r'^## ([a-z]+)/')  # a kit README section: the folder its table cells name files in
+KIT_CELL = re.compile(r'^\|\s*`([^`|]+)`\s*\|')  # a table row whose first cell is one backticked name
 LINK = re.compile(r'\]\(([^)\s]+)\)')
 PLACEHOLDER = re.compile(r'[<>*{}$]')
 
@@ -41,10 +65,17 @@ def resolves(ref, here):
     ref = ref.split('#', 1)[0]
     if not ref:
         return True
-    candidates = [os.path.join(ROOT, ref), os.path.join(here, ref)]
     if ref.startswith('kit/'):
-        candidates.append(os.path.join(ROOT, 'framework', ref))
+        # kit/ ships only as framework/kit/. The root is gitignored wholesale, so the ignored() escape
+        # below would pass any root kit/ path, a missing one included: a kit path never takes it.
+        return any(os.path.exists(c) for c in (os.path.join(ROOT, 'framework', ref), os.path.join(here, ref)))
+    candidates = [os.path.join(ROOT, ref), os.path.join(here, ref)]
     return any(os.path.exists(c) for c in candidates) or ignored(candidates[0])
+
+
+def template_resolves(name, here):
+    # A bare template name lives in the kit's templates folder, or beside the doc that names it.
+    return any(os.path.exists(os.path.join(d, name)) for d in (os.path.join(ROOT, 'framework', 'kit', 'templates'), os.path.join(ROOT, 'framework', 'kit'), here))
 
 
 def main():
@@ -54,23 +85,40 @@ def main():
         rel = os.path.relpath(f, ROOT)
         # Instance templates link to where they will live once copied; their links are not followed.
         follow_links = not rel.startswith('framework/kit/templates/')
-        fenced = False
-        with open(f, encoding='utf-8', errors='replace') as fh:
-            for n, line in enumerate(fh, 1):
-                if line.lstrip().startswith('```'):
-                    fenced = not fenced
-                    continue
-                refs = [m.group(1) for m in PATH_REF.finditer(line)]
-                # A link written inside code (a fence or an inline span) is an example, not a link.
-                prose = re.sub(r'`[^`]*`', '', line)
-                if follow_links and not fenced:
-                    refs += [m.group(1) for m in LINK.finditer(prose) if not re.match(r'^(https?:|mailto:|#)', m.group(1))]
-                for ref in refs:
-                    if PLACEHOLDER.search(ref):
-                        continue
+        try:
+            lines = read_lines(f)
+        except UnicodeDecodeError:
+            print(f'check-refs: {rel} is not valid UTF-8', file=sys.stderr)
+            sys.exit(2)
+        live = dict(live_lines(lines))  # line number to text, for the lines outside a code fence
+        folder = None  # the kit README section the current table row sits in
+        for n, line in enumerate(lines, 1):
+            refs = [m.group(1) for m in PATH_REF.finditer(line)]
+            names = [m.group(1) for m in BARE_TEMPLATE.finditer(line)]
+            if rel == KIT_README and n in live:
+                section = KIT_SECTION.match(line)
+                if section:
+                    folder = section.group(1)
+                cell = KIT_CELL.match(line)
+                if cell and folder and not BARE_TEMPLATE.fullmatch(cell.group(1)):
+                    # a file the kit README lists in a section's table: it must be in that folder
                     checked += 1
-                    if not resolves(ref, here):
-                        broken.append(f'{rel}:{n}: {ref}')
+                    if not PLACEHOLDER.search(cell.group(1)) and not os.path.exists(os.path.join(ROOT, 'framework', 'kit', folder, cell.group(1))):
+                        broken.append(f'{rel}:{n}: {cell.group(1)}')
+            # A link written inside code (a fence or an inline span) is an example, not a link.
+            prose = re.sub(r'`[^`]*`', '', line)
+            if follow_links and n in live:
+                refs += [m.group(1) for m in LINK.finditer(prose) if not re.match(r'^(https?:|mailto:|#)', m.group(1))]
+            for ref in refs:
+                if PLACEHOLDER.search(ref):
+                    continue
+                checked += 1
+                if not resolves(ref, here):
+                    broken.append(f'{rel}:{n}: {ref}')
+            for name in names:
+                checked += 1
+                if not template_resolves(name, here):
+                    broken.append(f'{rel}:{n}: {name}')
     for b in sorted(set(broken)):
         print(b)
     if broken:
