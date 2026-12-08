@@ -923,11 +923,72 @@ function outsideScope(dir: string, scope: string, clone: CloneScope | undefined,
 }
 
 /**
+ * Where an absolute path lands on disk, every link followed; it throws when the path leads nowhere. The fleet injects
+ * it (the guard reads no disk itself), so a test can answer from a table. It need not take a `..` from where a link
+ * leads: the guard resolves up to each `..` and takes the parent itself (landing).
+ */
+export type PathResolver = (path: string) => string
+
+/**
+ * Where a path lands, taking each `..` from the folder the part before it landed in, as the disk does. A resolver may
+ * fold a `..` as text before it follows any link (Node's realpathSync does), which would put `<scope>/link/..` back at
+ * `<scope>`; so a path is resolved in runs between its `..`, and each `..` is the parent of the real folder before it.
+ */
+function landing(path: string, resolve: PathResolver): string {
+  let at = ''
+  let run: string[] = []
+  const settle = () => {
+    if (run.length > 0) at = resolve(`${at}/${run.join('/')}`)
+    run = []
+  }
+  for (const part of path.split('/')) {
+    if (part === '' || part === '.') continue
+    if (part !== '..') {
+      run.push(part)
+      continue
+    }
+    settle()
+    at = at.slice(0, at.lastIndexOf('/'))
+  }
+  settle()
+  return at === '' ? resolve('/') : at
+}
+
+/**
+ * The refusal for a pin by where it lands on disk, which the lexical check above cannot see: a link inside the
+ * console's directory that leads out of it, `<dir>/link/..` (folded to `<dir>` as text, the parent of the link's
+ * target on disk), a folder that is not there. The scope, the clone folder and the worktrees are resolved with the
+ * same resolver as the pin, since a folder is reached by more than one name (macOS keeps /tmp at /private/tmp).
+ * Any path it cannot resolve is refused. `paths` are the spellings the disk follows; `front` admits a front's folder.
+ */
+function landingRefusal(paths: readonly string[], resolve: PathResolver, scope: string, clone: CloneScope | undefined, worktrees: readonly string[] | undefined, front: boolean): string | undefined {
+  let at = scope
+  try {
+    const realScope = resolve(scope)
+    at = clone?.home ?? scope
+    const realClone = clone ? { ...clone, home: resolve(clone.home) } : undefined
+    const realWorktrees = (worktrees ?? []).flatMap(w => {
+      try { return [resolve(w)] } catch { return [] }
+    })
+    for (const path of paths) {
+      at = path
+      const land = landing(path, resolve)
+      if (outsideScope(land, realScope, realClone, realWorktrees) && !(front && isFrontFolder(land, realClone))) {
+        return `${path} lands at ${land} on disk, outside your console's directory (${scope}): a link on the way leads out of it.`
+      }
+    }
+  } catch {
+    return `${at} cannot be resolved on disk (it is not there, or a link on the way leads nowhere), so it does not pin the repo.`
+  }
+  return undefined
+}
+
+/**
  * The refusal for a call to tools/branch.sh, which runs git fetch and git switch -c inside its --repo. `words` is
  * the command with its head. The script's flags are read only after its own name, since `bash -c "<script> ..." --prove`
  * hands those words to bash; --prove as the value of --repo or --base is that option's value, not the flag.
  */
-function branchScriptRefusal(role: Role, words: Word[], scopeDir?: string, clone?: CloneScope, worktrees?: readonly string[]): string | undefined {
+function branchScriptRefusal(role: Role, words: Word[], scopeDir?: string, clone?: CloneScope, worktrees?: readonly string[], resolve?: PathResolver): string | undefined {
   const at = words.findIndex(w => BRANCH_SH.test(w.text))
   const named = words[at]
   if (!named) return undefined
@@ -941,7 +1002,7 @@ function branchScriptRefusal(role: Role, words: Word[], scopeDir?: string, clone
   const repos = args.filter(w => w.text === '--repo' || w.text.startsWith('--repo='))
   const value = repos.length === 1 && repos[0]?.text === '--repo' ? args[args.indexOf(repos[0]) + 1] : undefined
   if (!value || value.dynamic || value.glob || !value.text.startsWith('/')) return `Pin tools/branch.sh with one literal absolute path, written \`--repo <path>\`: \`--repo ${scope}\`. Your shell may start in another repo.`
-  return outsideScope(foldPath(value.text), scope, clone, worktrees)
+  return outsideScope(foldPath(value.text), scope, clone, worktrees) ?? (resolve ? landingRefusal([value.text], resolve, scope, clone, worktrees, false) : undefined)
 }
 
 function gitRefusal(role: Role, rest: Word[], protectedBranches: string[], pin?: string, clone?: CloneScope, unpinned?: string): string | undefined {
@@ -1211,10 +1272,31 @@ function cdTo(dir: string | undefined, to: Word): string | undefined {
   return to.text.startsWith('/') ? foldPath(to.text) : dir === undefined ? undefined : foldPath(`${dir}/${to.text}`)
 }
 
+/**
+ * The values of the `-C` options among a git call's global options, those before its subcommand (gitGlobals bounds
+ * them). A `-C` after the subcommand is that subcommand's own option (`git log -C`, `git commit -C <commit>`),
+ * never a pin, and a word that is another global option's value is not one either. A call whose global options
+ * gitGlobals refuses has no subcommand to bound them by; gitRefusal refuses it whatever pins it, so its words are
+ * all read, which keeps that refusal's own message for it.
+ */
+function globalCValues(rest: Word[]): Word[] {
+  const { at, refusal } = gitGlobals(rest)
+  const out: Word[] = []
+  for (let i = 0, end = refusal ? rest.length : at; i < end; i++) {
+    const t = rest[i]?.text ?? ''
+    if (t === '-C') {
+      const value = rest[i + 1]
+      if (value) out.push(value)
+      i++
+    } else if (GIT_GLOBAL_VALUED.has(t)) i++
+  }
+  return out
+}
+
 /** True when a cd in a git call's pin chain names a relative path CDPATH can resolve elsewhere (one not led by `.` or `..`). */
 function pinFollowsCdpath(commands: Simple[], index: number): boolean {
   const { rest } = headOf(commands[index] as Simple)
-  if (rest.some(w => w.text === '-C')) return false
+  if (globalCValues(rest).length > 0) return false
   return cdChain(commands, index).some(w => !w.text.startsWith('/') && !/^\.\.?(\/|$)/.test(w.text))
 }
 
@@ -1223,18 +1305,31 @@ function pinFollowsCdpath(commands: Simple[], index: number): boolean {
  * last literal `cd` before it on the line (directly, or linked to it by `&&` through
  * STAYS commands only); undefined when nothing pins it.
  * The fleet seeds a Controller's shell at its console's directory and follows it from there; a call it
- * cannot pin is refused, since an unpinned git call can land in the wrong repo.
+ * cannot pin is refused, since an unpinned git call can land in the wrong repo. Only a `-C` among git's global
+ * options pins it (globalCValues).
  */
 export function pinnedDir(commands: Simple[], index: number, start?: string): string | undefined {
+  return pinOf(commands, index, start)?.dir
+}
+
+/**
+ * A pin as text and as the disk reads it: `dir` is the folded folder pinnedDir returns; `paths` are the spellings the
+ * disk follows to find it, which a resolver is asked about. A `-C` value goes to git as written, so `a/link/..` is the
+ * parent of the link's target there; a cd is folded by the shell first, yet a shell can chase links before it folds,
+ * so a cd chain is judged by its folded folder and by the chain as written. The shell's start is judged as it is.
+ */
+type Pin = { dir: string; paths: string[] }
+
+function pinOf(commands: Simple[], index: number, start?: string): Pin | undefined {
   const target = commands[index]
   if (!target) return undefined
   const { head, rest } = headOf(target)
   if (head && baseName(head.text) === 'git') {
-    if (rest.filter(w => w.text === '-C').length > 1) return undefined
+    const values = globalCValues(rest)
+    if (values.length > 1) return undefined
     if (rest.some(w => /^--(git-dir|work-tree)/.test(w.text))) return undefined
-    const c = rest.findIndex(w => w.text === '-C')
-    const dir = c >= 0 ? rest[c + 1] : undefined
-    if (dir) return dir.dynamic || dir.glob || !dir.text.startsWith('/') ? undefined : foldPath(dir.text)
+    const dir = values[0]
+    if (dir) return dir.dynamic || dir.glob || !dir.text.startsWith('/') ? undefined : { dir: foldPath(dir.text), paths: [dir.text] }
   }
   let chain = cdChain(commands, index)
   // A `cd <dir> &&` earlier on the line still pins it when every command between stays in the shell's directory
@@ -1256,14 +1351,16 @@ export function pinnedDir(commands: Simple[], index: number, start?: string): st
       const h = headOf(s).head
       return h !== undefined && (!staysPut(h) || runnerOf(s) !== undefined)
     })
-    return start && start.startsWith('/') && !moves ? foldPath(start) : undefined
+    return start && start.startsWith('/') && !moves ? { dir: foldPath(start), paths: [start] } : undefined
   }
   let dir: string | undefined
+  let written: string | undefined
   for (const to of chain) {
     dir = cdTo(dir, to)
     if (dir === undefined) return undefined
+    written = to.text.startsWith('/') ? to.text : `${written}/${to.text}`
   }
-  return dir
+  return dir === undefined || written === undefined ? undefined : { dir, paths: [dir, written] }
 }
 
 /**
@@ -1312,8 +1409,8 @@ export function unpinnedGitGh(command: string, start?: string): boolean {
 /** The words that pin a git call: its `-C` value, else the `cd` chain run directly before it. */
 function pinWords(commands: Simple[], index: number): Word[] {
   const { rest } = headOf(commands[index] as Simple)
-  const c = rest.findIndex(w => w.text === '-C')
-  return c >= 0 ? rest.slice(c + 1, c + 2) : cdChain(commands, index)
+  const [value] = globalCValues(rest)
+  return value ? [value] : cdChain(commands, index)
 }
 
 /** True when a git call's subcommand, past its global options, is a literal `clone`. */
@@ -1327,7 +1424,7 @@ function isClone(rest: Word[]): boolean {
  * The refusal for a shell command run by a fleet role, if any. `start` is the directory the engine says
  * the shell starts in, which pins a git or gh call with no cd before it (the engine drops a leading cd to it).
  */
-export function shellRefusal(role: Role, command: string, protectedBranches: string[], scopeDir?: string, clone?: CloneScope, start?: string, worktrees?: readonly string[]): string | undefined {
+export function shellRefusal(role: Role, command: string, protectedBranches: string[], scopeDir?: string, clone?: CloneScope, start?: string, worktrees?: readonly string[], resolve?: PathResolver): string | undefined {
   if (APP_HOME.test(command)) return APP_HOME_REFUSAL
   // The share list opens a file to the phone; adding to it is the founder's or Flight's (/share).
   if (/\bshare\.mjs\b/.test(command)) return 'Sharing a file with the phone is the founder\'s or Flight\'s (/share <path>); put the file under "for you to do:" if it should be shared.'
@@ -1437,7 +1534,7 @@ export function shellRefusal(role: Role, command: string, protectedBranches: str
       return `On a line that names tools/branch.sh, ${lineRunner} must name the script itself: a program fed to it on stdin, in a heredoc or by a variable can run the script where its words cannot be read.`
     }
     if (hasScript && (BRANCH_SH.test(head.text) || SCRIPT_RUNNERS.has(name) || via !== undefined || INTERPRETER.test(name) || (rawMentionsBranchSh && !TEXT_ONLY.has(name) && !READERS.has(name)))) {
-      const why = branchScriptRefusal(role, words, scopeDir, clone, worktrees)
+      const why = branchScriptRefusal(role, words, scopeDir, clone, worktrees, resolve)
       if (why) return why
     }
     if (via && afterVia.some(w => /\b(git|gh)\b/i.test(w.text))) return `git and gh run only at the head of a command, not through ${baseName(via.text)}.`
@@ -1472,13 +1569,17 @@ export function shellRefusal(role: Role, command: string, protectedBranches: str
     let unpinned: string | undefined
     if (scopeDir && (name === 'git' || name === 'gh')) {
       if (name === 'gh' && rest.some(w => /^-R/.test(w.text) || /^--repo(=|$)/.test(w.text) || (/^-[A-Za-z]+$/.test(w.text) && w.text.includes('R')))) return 'gh -R/--repo is not allowed here: pin the repo with `cd <your repo> && gh ...`.'
-      const dir = pinnedDir(parsed.commands, k, start)
+      const found = pinOf(parsed.commands, k, start)
+      const dir = found?.dir
       const scope = foldPath(scopeDir)
       if (!dir) return `Pin the repo on every ${name} call: \`cd ${scope} && ${name} ...\`${name === 'git' ? ` or \`git -C ${scope} ...\`` : ''}. Your shell may start in another repo.`
       // A Controller's clone may also run from a front's folder, where it lands one level down; nothing else runs there.
       const cloning = role === 'controller' && clone !== undefined && name === 'git' && isClone(rest)
       const outside = outsideScope(dir, scope, role === 'controller' ? clone : undefined, worktrees)
       if (outside && !(cloning && isFrontFolder(dir, clone))) return outside
+      // The folder as text is in scope; where it lands on disk must be too (a link, a folder that is not there).
+      const lands = resolve && found ? landingRefusal(found.paths, resolve, scope, role === 'controller' ? clone : undefined, worktrees, cloning && isFrontFolder(dir, clone)) : undefined
+      if (lands) return lands
       pin = dir
       // A clone's pin decides where it writes, and the guard reads it as text while the disk follows links (a
       // cloned repository can hold one). So it must not hang on a cd that CDPATH could resolve elsewhere, step
@@ -1538,7 +1639,7 @@ const TOOL_PATH_KEYS: Record<string, readonly string[]> = {
  * workflow may start, given only while the founder has turned Controller workflows on
  * (/console workflows on); without it a Controller's Workflow call is refused.
  */
-export function toolRefusal(role: Role, tool: string, input: unknown, protectedBranches: string[], scopeDir?: string, clone?: CloneScope, start?: string, worktrees?: readonly string[], room?: number): string | undefined {
+export function toolRefusal(role: Role, tool: string, input: unknown, protectedBranches: string[], scopeDir?: string, clone?: CloneScope, start?: string, worktrees?: readonly string[], room?: number, resolve?: PathResolver): string | undefined {
   if (tool === 'Workflow') {
     if (role !== 'controller') return 'A back-room agent never runs a workflow; report to your Controller instead.'
     if (room === undefined) return 'Workflows are Flight\'s to run until the founder turns Controller workflows on (/console workflows on); a Controller dispatches its back room with the Agent tool.'
@@ -1550,7 +1651,7 @@ export function toolRefusal(role: Role, tool: string, input: unknown, protectedB
   if (atlassian) return atlassian
   const args = (input ?? {}) as Record<string, unknown>
   if (typeof args.command === 'string') {
-    const why = shellRefusal(role, args.command, protectedBranches, scopeDir, clone, start, worktrees)
+    const why = shellRefusal(role, args.command, protectedBranches, scopeDir, clone, start, worktrees, resolve)
     if (why) return why
   }
   const flat = JSON.stringify(input ?? {})

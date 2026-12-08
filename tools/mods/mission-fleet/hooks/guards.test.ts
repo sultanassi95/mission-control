@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { FLIGHT_ONLY_FILES, fleetSelfApproval, isFlightOnly, isRelayedVerb, RELAY_TTL, splitRelayCode, spendRelayCode, isShellLikeTool, mentionsFlightFile, pinnedDir, protectedFromSpoke, pushDestination, registersWorktree, shellAfter, shellRefusal, tokenize, toolRefusal, unpinnedGitGh } from './guards'
-import type { CloneScope, RelayCodes } from './guards'
+import type { CloneScope, PathResolver, RelayCodes } from './guards'
 
 const C = (cmd: string, prot: string[] = []) => shellRefusal('controller', cmd, prot)
 const B = (cmd: string) => shellRefusal('back room', cmd, [])
@@ -2148,4 +2148,136 @@ test('set -a and set -o allexport (an env load) stay allowed, and a readonly or 
   for (const cmd of ['readonly GIT_DIR=/tmp/x', 'local GIT_SSH_COMMAND=x', 'export GH_TOKEN=x', 'setenv GITHUB_TOKEN x']) {
     expect(`${cmd} -> ${C(cmd) ?? 'allowed'}`).toContain('Setting GH_*, GIT_* or GITHUB_* variables is not allowed')
   }
+})
+
+// ---- A pin is judged by where it lands on disk (MC-149) ----
+
+/**
+ * A disk as a table: the folders that exist, and links (a path that leads to another). It resolves as a disk does,
+ * a link followed where it stands and a `..` taken from where the link led, and throws for a path that leads nowhere.
+ */
+function fakeDisk(folders: string[], links: Record<string, string> = {}): PathResolver {
+  return path => {
+    let out: string[] = []
+    let rest = path.split('/').filter(part => part !== '' && part !== '.')
+    let hops = 0
+    while (rest.length > 0) {
+      const part = rest.shift() as string
+      if (part === '..') {
+        out.pop()
+        continue
+      }
+      out.push(part)
+      const target = links[`/${out.join('/')}`]
+      if (target !== undefined) {
+        if (++hops > 20) throw new Error(`ELOOP ${path}`)
+        out = []
+        rest = [...target.split('/').filter(Boolean), ...rest]
+      }
+    }
+    const real = `/${out.join('/')}`
+    if (!folders.includes(real)) throw new Error(`ENOENT ${path}`)
+    return real
+  }
+}
+
+// acme's console is /w/fronts/acme; globex is another front. `out` is a link inside acme that leads into globex.
+const ACME_DISK = ['/w', '/w/fronts', '/w/fronts/acme', '/w/fronts/acme/sub', '/w/fronts/acme-wt', '/w/fronts/acme-wt/src', '/w/fronts/globex', '/w/fronts/globex/sub']
+const ACME_LINKS = { '/w/fronts/acme/out': '/w/fronts/globex/sub' }
+const ACME_SCOPE: CloneScope = { home: '/w/fronts', fronts: ['acme', 'globex'] }
+const LANDS = (cmd: string, disk: PathResolver = fakeDisk(ACME_DISK, ACME_LINKS), worktrees: string[] = ['/w/fronts/acme-wt']) =>
+  shellRefusal('controller', cmd, [], '/w/fronts/acme', ACME_SCOPE, undefined, worktrees, disk)
+const AS_TEXT = (cmd: string) => shellRefusal('controller', cmd, [], '/w/fronts/acme', ACME_SCOPE, undefined, ['/w/fronts/acme-wt'])
+
+test('a pin through a link that leaves the console directory is refused, by -C, by a cd and by the start', () => {
+  // On disk `out/..` is globex, though as text it folds to acme: only where it lands tells them apart.
+  expect(AS_TEXT('git -C /w/fronts/acme/out/.. commit -m x')).toBeUndefined()
+  expect(LANDS('git -C /w/fronts/acme/out/.. commit -m x')).toContain('/w/fronts/acme/out/.. lands at /w/fronts/globex on disk, outside your console')
+  expect(LANDS('git -C /w/fronts/acme/out status')).toContain('lands at /w/fronts/globex/sub on disk')
+  // A resolver that folds a `..` as text before it follows a link (Node's realpathSync) is refused the same: the guard takes the parent itself.
+  const folding: PathResolver = path => {
+    const kept: string[] = []
+    for (const part of path.split('/').filter(Boolean)) {
+      if (part === '..') kept.pop()
+      else kept.push(part)
+    }
+    return fakeDisk(ACME_DISK, ACME_LINKS)(`/${kept.join('/')}`)
+  }
+  expect(folding('/w/fronts/acme/out/..')).toBe('/w/fronts/acme')
+  expect(LANDS('git -C /w/fronts/acme/out/.. status', folding)).toContain('lands at /w/fronts/globex on disk')
+  expect(LANDS('cd /w/fronts/acme/out && git status')).toContain('lands at /w/fronts/globex/sub on disk')
+  // The cd chain is judged as folded and as written: `cd out && cd ..` ends in globex for a shell that chases links.
+  expect(LANDS('cd /w/fronts/acme && cd out && cd .. && git status')).toContain('on disk, outside your console')
+  expect(LANDS('cd /w/fronts/acme/out/.. && git status')).toContain('lands at /w/fronts/globex on disk')
+  // A bare call runs where the shell started, and a start through a link is judged the same way.
+  expect(shellRefusal('controller', 'git status', [], '/w/fronts/acme', undefined, '/w/fronts/acme/out', [], fakeDisk(ACME_DISK, ACME_LINKS))).toContain('lands at /w/fronts/globex/sub on disk')
+  expect(shellRefusal('controller', 'git status', [], '/w/fronts/acme', undefined, '/w/fronts/acme/sub', [], fakeDisk(ACME_DISK, ACME_LINKS))).toBeUndefined()
+  expect(toolRefusal('controller', 'Bash', { command: 'git -C /w/fronts/acme/out/.. status' }, [], '/w/fronts/acme', undefined, undefined, [], undefined, fakeDisk(ACME_DISK, ACME_LINKS))).toContain('lands at /w/fronts/globex on disk')
+})
+
+test('a pin to a folder that is not there, or whose resolver throws, is refused', () => {
+  expect(AS_TEXT('git -C /w/fronts/acme/ghost status')).toBeUndefined()
+  expect(LANDS('git -C /w/fronts/acme/ghost status')).toContain('/w/fronts/acme/ghost cannot be resolved on disk')
+  expect(LANDS('cd /w/fronts/acme/ghost && git status')).toContain('/w/fronts/acme/ghost cannot be resolved on disk')
+  // A resolver that fails for everything fails closed, scope included.
+  const broken: PathResolver = () => { throw new Error('EIO') }
+  expect(LANDS('git -C /w/fronts/acme/sub status', broken)).toContain('cannot be resolved on disk')
+  expect(LANDS('cd /w/fronts/acme && gh pr list', broken)).toContain('cannot be resolved on disk')
+  // A scope that is not on the disk refuses every pin, in-scope text or not.
+  expect(LANDS('git -C /w/fronts/acme/sub status', fakeDisk(['/w/fronts/acme/sub']))).toContain('cannot be resolved on disk')
+})
+
+test('a pin inside the console directory, and in a registered sibling worktree, still passes with the resolver', () => {
+  expect(LANDS('git -C /w/fronts/acme status')).toBeUndefined()
+  expect(LANDS('git -C /w/fronts/acme/sub log')).toBeUndefined()
+  expect(LANDS('git -C /w/fronts/acme/sub/.. log')).toBeUndefined()
+  expect(LANDS('cd /w/fronts/acme && cd sub && git status')).toBeUndefined()
+  expect(LANDS('cd /w/fronts/acme && gh pr checks 3')).toBeUndefined()
+  expect(LANDS('git -C /w/fronts/acme-wt status')).toBeUndefined()
+  expect(LANDS('cd /w/fronts/acme-wt/src && git status')).toBeUndefined()
+  // Another front, and a folder beside the repo that no worktree list names, stay refused as text.
+  expect(LANDS('git -C /w/fronts/globex status')).toContain('outside your console')
+  expect(LANDS('git -C /w/fronts/acme-wt status', fakeDisk(ACME_DISK, ACME_LINKS), [])).toContain('outside your console')
+  // The invariant: a call with no resolver is judged as before.
+  expect(AS_TEXT('git -C /w/fronts/acme/sub status')).toBeUndefined()
+})
+
+test('the scope root and the worktrees are resolved like the pin: a console under a linked temp folder is not refused', () => {
+  // macOS keeps /tmp at /private/tmp: the pin resolves there, so a scope compared unresolved would refuse every call.
+  const folders = ['/private/tmp', '/private/tmp/w', '/private/tmp/w/acme', '/private/tmp/w/acme/sub', '/private/tmp/w/acme-wt', '/private/tmp/w/globex', '/private/tmp/w/globex/sub']
+  const links = { '/tmp': '/private/tmp', '/private/tmp/w/acme/out': '/private/tmp/w/globex/sub' }
+  const disk = fakeDisk(folders, links)
+  const T = (cmd: string) => shellRefusal('controller', cmd, [], '/tmp/w/acme', { home: '/tmp/w', fronts: ['acme', 'globex'] }, undefined, ['/tmp/w/acme-wt'], disk)
+  expect(T('git -C /tmp/w/acme status')).toBeUndefined()
+  expect(T('cd /tmp/w/acme/sub && git status')).toBeUndefined()
+  expect(T('git -C /tmp/w/acme-wt status')).toBeUndefined()
+  expect(T('git -C /tmp/w/acme/out status')).toContain('lands at /private/tmp/w/globex/sub on disk')
+  expect(T('git -C /tmp/w/acme/out/.. status')).toContain('lands at /private/tmp/w/globex on disk')
+  // The same console under the resolved spelling is judged the same.
+  expect(shellRefusal('controller', 'git -C /private/tmp/w/acme status', [], '/private/tmp/w/acme', { home: '/private/tmp/w', fronts: ['acme'] }, undefined, [], disk)).toBeUndefined()
+})
+
+test('a -C is a pin only among git\'s global options: after the subcommand it is the subcommand\'s own option', () => {
+  expect(unpinnedGitGh('git log -C /w/fronts/acme')).toBe(true)
+  expect(unpinnedGitGh('git log -C /w/fronts/acme', '/w/fronts/acme')).toBe(false)
+  expect(pinnedDir(tokenize('git log -C /w/fronts/acme').commands, 0)).toBeUndefined()
+  expect(pinnedDir(tokenize('git -C /w/fronts/acme log -C').commands, 0)).toBe('/w/fronts/acme')
+  expect(pinnedDir(tokenize('git --namespace x -C /w/fronts/acme log').commands, 0)).toBe('/w/fronts/acme')
+  expect(shellRefusal('controller', 'git log -C /w/fronts/acme', [], '/w/fronts/acme')).toContain('Pin the repo')
+  // It was read as a pin before: -C <commit> on a commit, copy detection on a log, with a real pin by cd.
+  expect(shellRefusal('controller', 'cd /w/fronts/acme && git commit -C HEAD', [], '/w/fronts/acme')).toBeUndefined()
+  expect(shellRefusal('controller', 'cd /w/fronts/acme && git log -C /w/fronts/globex', [], '/w/fronts/acme')).toBeUndefined()
+  expect(shellRefusal('controller', 'git -C /w/fronts/globex log -C /w/fronts/acme', [], '/w/fronts/acme')).toContain('outside your console')
+  // A second global -C still stops the pin, and one after the subcommand does not count as that second.
+  expect(shellRefusal('controller', 'git -C /w/fronts/acme -C /w/fronts/globex status', [], '/w/fronts/acme')).toContain('Pin the repo')
+  expect(shellRefusal('controller', 'git -C /w/fronts/acme log -C /w/fronts/globex', [], '/w/fronts/acme')).toBeUndefined()
+})
+
+test('the branch script\'s --repo through a link that leaves the console directory is refused', () => {
+  const disk = fakeDisk(['/s', '/s/mc', '/s/mc/sub', '/s/other', '/w', '/w/fronts', '/w/fronts/acme'], { '/s/mc/out': '/s/other' })
+  const BD = (cmd: string) => shellRefusal('controller', cmd, [], '/s/mc', ACME, undefined, [], disk)
+  expect(BS('bash tools/branch.sh feat/x-1-y --repo /s/mc/out')).toBeUndefined()
+  expect(BD('bash tools/branch.sh feat/x-1-y --repo /s/mc/out')).toContain('/s/mc/out lands at /s/other on disk')
+  expect(BD('bash tools/branch.sh feat/x-1-y --repo /s/mc/sub')).toBeUndefined()
+  expect(BD('bash tools/branch.sh feat/x-1-y --repo /s/mc/ghost')).toContain('cannot be resolved on disk')
 })

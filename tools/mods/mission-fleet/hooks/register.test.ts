@@ -52,9 +52,29 @@ const DIRS: Record<string, { name: string; kind: 'file' | 'dir'; size: number }[
   '/p/_command/portfolio/fieldkit/web': [{ name: 'web.md', kind: 'file', size: 1 }],
   '/p/_command/portfolio/shelf': [{ name: '_front.md', kind: 'file', size: 1 }, { name: 'shelf.md', kind: 'file', size: 1 }],
 }
+// A disk beneath the plugin for fs.stat, which the guard asks where a pin lands (MC-149): every path is a folder and lands
+// as itself with `.` and `..` folded, except a `links` path, which lands where it leads, and a `missing` one, which is not there.
+type Disk = { links?: Record<string, string>; missing?: string[] }
+// deno-lint-ignore no-explicit-any
+const diskOn = (on: any, disk: Disk = {}) => {
+  on('fs.stat', (_$: unknown, e: { path: string; resolve: boolean }) => {
+    const kept: string[] = []
+    for (const part of e.path.split('/').filter(Boolean)) {
+      if (part === '..') kept.pop()
+      else kept.push(part)
+    }
+    let real = `/${kept.join('/')}`
+    for (const [from, to] of Object.entries(disk.links ?? {})) {
+      if (real === from || real.startsWith(`${from}/`)) real = `${to}${real.slice(from.length)}`
+    }
+    if ((disk.missing ?? []).some(m => real === m || real.startsWith(`${m}/`))) return { deny: `ENOENT ${e.path}` }
+    return { value: { kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false, ...(e.resolve ? { realPath: real } : {}) } }
+  })
+}
 // With unlisted, the portfolio's own folder cannot be listed, as when its permissions shut a reader out.
 // deno-lint-ignore no-explicit-any
-const portfolio = (on: any, unlisted = false) => {
+const portfolio = (on: any, unlisted = false, disk: Disk = {}) => {
+  diskOn(on, disk)
   on('session.root', () => ({ value: '/p/fronts/somewhere' }))
   on('fs.read', (_$: unknown, e: { path: string }) => {
     const text = FILES[e.path]
@@ -1521,6 +1541,7 @@ const API_WT: Console = { ...FK, callSign: 'FIELDKIT-API', project: 'api', name:
 // deno-lint-ignore no-explicit-any
 const worktreeFront = (on: any) => {
   const files: Record<string, string> = { ...FILES, '/p/fronts/fieldkit/api-ven218/.git': 'gitdir: /p/fronts/fieldkit/api/.git/worktrees/api-ven218\n' }
+  diskOn(on)
   on('session.root', () => ({ value: '/p' }))
   on('fs.read', (_$: unknown, e: { path: string }) => (files[e.path] !== undefined ? { value: files[e.path] } : { deny: `ENOENT ${e.path}` }))
   on('fs.list', (_$: unknown, e: { path: string }) => (e.path === '/p/fronts/fieldkit' ? { value: [{ name: 'api', kind: 'dir', size: 0 }, { name: 'api-ven218', kind: 'dir', size: 0 }] } : { deny: `ENOENT ${e.path}` }))
@@ -1718,6 +1739,7 @@ test('the guard admits a folder beside a Controller\'s repo only when its .git f
     '/p/fronts/fieldkit/api-ven45/.git': 'gitdir: /p/fronts/fieldkit/api/.git/worktrees/api-ven45\n',
     '/p/fronts/fieldkit/api-gateway/.git': 'gitdir: /p/fronts/fieldkit/gateway/.git/worktrees/api-gateway\n',
   }
+  diskOn(on)
   on('session.root', () => ({ value: '/p' }))
   // deno-lint-ignore no-explicit-any
   const fsOn = on as any
@@ -1739,6 +1761,26 @@ test('the guard admits a folder beside a Controller\'s repo only when its .git f
     expect(`${dir} ${r.decision}`).toBe(`${dir} deny`)
     expect(r.reason).toContain(`${dir} is outside your console's directory (/p/fronts/fieldkit/api)`)
   }
+})
+
+test('the tool.check hook judges a pin by where it lands on disk, asked of fs.stat, and refuses one that leads out or nowhere (MC-149)', async ($, on) => {
+  // `out` is a link in the Controller's folder that leads into another front; `ghost` is not there.
+  portfolio(on, false, { links: { '/p/fronts/fieldkit/out': '/p/fronts/shelf' }, missing: ['/p/fronts/fieldkit/ghost'] })
+  seed(on, { consoles: [FK] })
+  on('agent.list', () => ({ value: [] }))
+  on('tool.check', () => ({ decision: 'allow' as const }))
+  // The instrument: a pin in the folder, and one that folds back into it, are the Controller's own.
+  expect((await bashBy($, 'git -C /p/fronts/fieldkit status')).decision).toBe('allow')
+  expect((await bashBy($, 'cd /p/fronts/fieldkit && git status')).decision).toBe('allow')
+  const through = await bashBy($, 'git -C /p/fronts/fieldkit/out/.. status')
+  expect(through.decision).toBe('deny')
+  expect(through.reason).toContain('/p/fronts/fieldkit/out/.. lands at /p/fronts on disk, outside your console')
+  const link = await bashBy($, 'cd /p/fronts/fieldkit/out && git status')
+  expect(link.decision).toBe('deny')
+  expect(link.reason).toContain('lands at /p/fronts/shelf on disk')
+  const ghost = await bashBy($, 'git -C /p/fronts/fieldkit/ghost status')
+  expect(ghost.decision).toBe('deny')
+  expect(ghost.reason).toContain('/p/fronts/fieldkit/ghost cannot be resolved on disk')
 })
 
 // ---- Quieter to-dos (MC-170) ----
