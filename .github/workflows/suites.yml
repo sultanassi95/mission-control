@@ -92,7 +92,8 @@ jobs:
           DISABLE_TELEMETRY: "1"
         run: |
           set +e
-          npm install --global @anthropic-ai/claude-code@2.1.337 || exit 1
+          # the engine the mods are typed and tested against; 2.1.337 fails eight pin tests (MC-219)
+          npm install --global @anthropic-ai/claude-code@2.1.296 || exit 1
           fail=0
           out="$RUNNER_TEMP/mod.out"
           shopt -s nullglob
