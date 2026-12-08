@@ -78,6 +78,9 @@ const NO_NAME = /^(\.+|\.git\.*)$/i
 // are all 127.0.0.1), so a numeric host passes only spelled a.b.c.d, and never in 127/8 or 0/8.
 const OCTET = '(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])'
 const QUAD = new RegExp(`^${OCTET}(?:\\.${OCTET}){3}$`)
+// One number part of a host as a URL parser or inet_aton reads it: decimal, or hex led by 0x.
+const NUMBER_PART = '(?:0x[0-9a-f]*|[0-9]+)'
+const NUMBER_LABEL = new RegExp(`^${NUMBER_PART}$`)
 
 /** The fronts folder: the parent of the console's own front folder. */
 function frontsFolder(clone: CloneScope): string {
@@ -165,7 +168,7 @@ function sourceRefusal(source: string): string | undefined {
 function hostRefusal(source: string, host: string): string | undefined {
   const h = host.toLowerCase()
   // As URL parsers read a host: when its last label is a number (decimal, or hex led by 0x), it is an address.
-  const numeric = /^(?:0x[0-9a-f]*|[0-9]+)$/.test(h.slice(h.lastIndexOf('.') + 1))
+  const numeric = NUMBER_LABEL.test(h.slice(h.lastIndexOf('.') + 1))
   if (numeric && !QUAD.test(h)) return `${source} writes its host as a number other than a.b.c.d, a spelling that can name this Mac (127.1 is 127.0.0.1)`
   if (readsAsThisMac(h)) {
     return `${source} names this Mac (localhost, 127.x.x.x or 0.x.x.x): a clone from it reads this Mac's own folders and services`
@@ -173,8 +176,10 @@ function hostRefusal(source: string, host: string): string | undefined {
   return undefined
 }
 
-const NUMBER_PART = '(?:0x[0-9a-f]*|[0-9]+)'
 const NUMERIC_HOST = new RegExp(`^(?:${NUMBER_PART}\\.){0,3}${NUMBER_PART}$`)
+
+/** What a host that is this Mac is: 127/8 and the names for it, 0.0.0.0 and ::, or the rest of 0/8 (which no service answers on, but a clone refuses). */
+type MacKind = 'loopback' | 'unspecified' | 'zero-net'
 
 /** The values one part of a numeric host can take: hex after 0x, octal after a leading 0 (and decimal too, which getaddrinfo reads), else decimal. */
 function partValues(part: string): number[] {
@@ -184,10 +189,15 @@ function partValues(part: string): number[] {
   return values
 }
 
-/** True when a numeric host, read as inet_aton does (1 to 4 parts, the last filling the rest), is in 127/8 or 0/8 under any reading. */
-function numericThisMac(h: string): boolean {
-  if (!NUMERIC_HOST.test(h)) return false
+/**
+ * What a numeric host is, read as inet_aton does (1 to 4 parts, the last filling the rest) under every
+ * reading of a leading-zero part. One number alone past 2^32 is no address the guard models: the resolver
+ * wraps it (0x17f000001 is 127.0.0.1), so it reads as this Mac.
+ */
+function numericMacKind(h: string): MacKind | undefined {
+  if (!NUMERIC_HOST.test(h)) return undefined
   const parts = h.split('.')
+  if (parts.length === 1 && partValues(parts[0] as string).some(v => !(v < 2 ** 32))) return 'loopback'
   let readings: number[] = [0]
   parts.forEach((part, i) => {
     const last = i === parts.length - 1
@@ -195,7 +205,11 @@ function numericThisMac(h: string): boolean {
     const weight = last ? 1 : 256 ** (3 - i)
     readings = readings.flatMap(sum => partValues(part).filter(v => v < room).map(v => sum + v * weight))
   })
-  return readings.some(address => [127, 0].includes(Math.floor(address / 256 ** 3)))
+  const kinds = readings.map((address): MacKind | undefined => {
+    const first = Math.floor(address / 256 ** 3)
+    return first === 127 ? 'loopback' : address === 0 ? 'unspecified' : first === 0 ? 'zero-net' : undefined
+  })
+  return (['loopback', 'unspecified', 'zero-net'] as const).find(k => kinds.includes(k))
 }
 
 /** The eight 16-bit groups of an IPv6 literal (a zone after % dropped, a dotted IPv4 tail read as two groups), or undefined when it is not one. */
@@ -218,47 +232,123 @@ function ipv6Groups(literal: string): number[] | undefined {
   return groups.every(g => /^[0-9a-f]{1,4}$/.test(g)) ? groups.map(g => parseInt(g, 16)) : undefined
 }
 
-/** True for an IPv6 literal that is this Mac: ::, ::1, and ::ffff:a.b.c.d or ::a.b.c.d where the address is in 127/8 or 0/8, in any spelling. */
-function ipv6ThisMac(literal: string): boolean {
+/** What an IPv6 literal is when it is this Mac: ::, ::1, and ::ffff:a.b.c.d or ::a.b.c.d with the address in 127/8 or 0/8, in any spelling. */
+function ipv6MacKind(literal: string): MacKind | undefined {
   const g = ipv6Groups(literal)
-  if (!g || !g.slice(0, 5).every(n => n === 0)) return false
+  if (!g || !g.slice(0, 5).every(n => n === 0) || (g[5] !== 0 && g[5] !== 0xffff)) return undefined
   const v4First = (g[6] ?? 0) >> 8
-  if (g[5] === 0xffff) return v4First === 127 || v4First === 0
-  return g[5] === 0 && (v4First === 127 || (g[6] === 0 && (g[7] ?? 0) <= 1))
+  const zero = g[6] === 0 && g[7] === 0
+  if (v4First === 127 || (g[5] === 0 && g[6] === 0 && g[7] === 1)) return 'loopback'
+  if (zero) return 'unspecified'
+  return g[5] === 0xffff && v4First === 0 ? 'zero-net' : undefined
 }
 
 /**
- * True when a host written anywhere (a clone source, a URL in a command) names this Mac, in any
- * spelling the resolver or curl reads as it: localhost and *.localhost in any case, any number
- * written as inet_aton reads it (127.1, 0, 2130706433, 0x7f.0.0.1, 0177.0.0.1: 127/8 and 0/8), and
- * IPv6 loopback and IPv4-mapped forms. A host is whole labels, so localhost.example.org is not it.
+ * What a host written anywhere (a clone source, a URL in a command) is when it names this Mac, in any
+ * spelling the resolver or curl reads as it: localhost and *.localhost in any case, any number written
+ * as inet_aton reads it (127.1, 0, 2130706433, 0x7f.0.0.1, 0177.0.0.1), and IPv6 loopback and
+ * IPv4-mapped forms. A host is whole labels, so localhost.example.org is not it.
  */
-function readsAsThisMac(host: string): boolean {
+function thisMacKind(host: string): MacKind | undefined {
   const h = host.toLowerCase().replace(/\.+$/, '')
-  if (h.includes(':')) return ipv6ThisMac(h)
-  return h === 'localhost' || h.endsWith('.localhost') || numericThisMac(h)
+  if (h.includes(':')) return ipv6MacKind(h)
+  return h === 'localhost' || h.endsWith('.localhost') ? 'loopback' : numericMacKind(h)
 }
 
-/** The host written just before the colon at `colon`: the bracket's text for [IPv6], else the run of host characters, percent-decoded as curl reads it. */
-function hostBefore(text: string, colon: number): string | undefined {
+/** True when a host names this Mac in any way a clone must refuse: loopback, 0.0.0.0, or any of 0/8. */
+function readsAsThisMac(host: string): boolean {
+  return thisMacKind(host) !== undefined
+}
+
+/** The Mission Control App's ports, 4777 to 4797 inclusive. */
+const APP_PORT_FIRST = 4777
+const APP_PORT_LAST = 4797
+
+/** The text the app-port rule reads: compatibility forms folded (fullwidth letters, digits and dots), and the dots of other scripts made dots, as a URL parser reads them. */
+function foldHostText(text: string): string {
+  return text.normalize('NFKC').replace(/[\u3002\uff61]/g, '.')
+}
+
+/** The ASCII digits of a run of Unicode decimal digits and underscores, as Python reads a port. */
+function asciiDigits(run: string): string {
+  let out = ''
+  for (const ch of run) {
+    if (ch === '_') continue
+    const cp = ch.codePointAt(0) as number
+    let zero = cp
+    while (zero > 0 && /\p{Nd}/u.test(String.fromCodePoint(zero - 1))) zero--
+    out += String((cp - zero) % 10)
+  }
+  return out
+}
+
+/** Where an app port is written in folded text: after a colon, with spaces, a plus sign, underscores and non-ASCII digits as some programs read a port. */
+function appPortsIn(text: string): { colon: number; end: number }[] {
+  const found: { colon: number; end: number }[] = []
+  for (const m of text.matchAll(/:\s*\+?([\p{Nd}_]+)(?![\p{L}\p{Nd}])/gu)) {
+    const port = Number(asciiDigits(m[1] as string))
+    if (port >= APP_PORT_FIRST && port <= APP_PORT_LAST) found.push({ colon: m.index, end: m.index + m[0].length })
+  }
+  return found
+}
+
+/**
+ * The host written just before the colon at `colon`: the bracket's text for [IPv6], else the run of host
+ * characters, percent-decoded as curl reads it. `opens` says the run starts a word, a quoted value, a
+ * value after = or follows // or @, which is where a bare number is a host and not a slice or a ratio.
+ */
+function hostBefore(text: string, colon: number): { host: string; opens: boolean } | undefined {
   if (text[colon - 1] === ']') {
     const open = text.lastIndexOf('[', colon - 1)
-    return open < 0 ? undefined : text.slice(open + 1, colon - 1)
+    return open < 0 ? undefined : { host: text.slice(open + 1, colon - 1), opens: true }
   }
   let start = colon
   while (start > 0 && /[A-Za-z0-9._%-]/.test(text[start - 1] ?? '')) start--
   const run = text.slice(start, colon)
   if (run === '') return undefined
-  try { return decodeURIComponent(run) } catch { return run }
+  const before = text[start - 1] ?? ''
+  const opens = start === 0 || /[\s'"=@]/.test(before) || text.slice(start - 2, start) === '//'
+  try { return { host: decodeURIComponent(run), opens } } catch { return { host: run, opens } }
 }
 
-/** True when a command writes the Mission Control App's port (4777 to 4797) after a host that is this Mac, in any spelling. */
-function namesAppPort(command: string): boolean {
-  for (const m of command.matchAll(/:0*47(?:7[7-9]|8[0-9]|9[0-7])(?![A-Za-z0-9_])/g)) {
-    const host = hostBefore(command, m.index)
-    if (host !== undefined && readsAsThisMac(host)) return true
+/** True when a host written before an app port is this Mac as the app answers on it (not the rest of 0/8), a bare number counting only where `opens`. */
+function appHost(host: string, opens: boolean): boolean {
+  const kind = thisMacKind(host)
+  if (kind !== 'loopback' && kind !== 'unspecified') return false
+  return opens || !NUMBER_LABEL.test(host.toLowerCase().replace(/\.+$/, ''))
+}
+
+/** True when the address written after `HOST:PORT:` (curl --resolve, a list split on commas) is this Mac: a plain a.b.c.d or a bracketed IPv6. */
+function resolveAddressIsMac(after: string): boolean {
+  return (after.split(/[\s'"]/)[0] ?? '').split(',').some(a => {
+    const v6 = /^\+?\[([^\]]*)\]$/.exec(a)?.[1]
+    return v6 !== undefined ? ipv6MacKind(v6) !== undefined : QUAD.test(a.replace(/^\+/, '')) && appHost(a.replace(/^\+/, ''), true)
+  })
+}
+
+/** True when a text writes an app port after a host that is this Mac, in any spelling, or as `HOST:PORT:ADDRESS` with this Mac as the address. */
+function namesAppPort(text: string): boolean {
+  const t = foldHostText(text)
+  return appPortsIn(t).some(({ colon, end }) => {
+    const before = hostBefore(t, colon)
+    return (before !== undefined && appHost(before.host, before.opens)) || (t[end] === ':' && resolveAddressIsMac(t.slice(end + 1)))
+  })
+}
+
+/** True when a word the shell runs holds an app port after this Mac, or after a value the guard cannot read (a variable), or holds a quoted command that does. */
+function wordNamesAppPort(w: Word, depth = 2): boolean {
+  if (namesAppPort(w.text) || (w.dynamic && appPortsIn(foldHostText(w.text)).length > 0)) return true
+  // A string an interpreter runs (bash -c "curl localhost\:4777") is read as a command line of its own.
+  if (depth > 0 && /\s/.test(w.text) && /['"\\]/.test(w.text)) {
+    return tokenize(w.text).commands.some(s => [...s.words, ...s.redirects].some(inner => wordNamesAppPort(inner, depth - 1)))
   }
   return false
+}
+
+/** True when the command line, any word the shell runs, or the program an interpreter reads from a heredoc names an app port at this Mac. */
+function commandNamesAppPort(command: string, parsed: ReturnType<typeof tokenize>, bodiesRun: boolean): boolean {
+  const words = (cmds: ReturnType<typeof tokenize>['commands']) => cmds.some(s => [...s.words, ...s.redirects].some(w => wordNamesAppPort(w)))
+  return namesAppPort(command) || words(parsed.commands) || (bodiesRun && parsed.bodies.some(body => words(tokenize(body).commands)))
 }
 
 /** True when a path has a `..` after a folder name: the disk resolves that `..` from wherever a link there points. */
@@ -1670,12 +1760,14 @@ export function shellRefusal(role: Role, command: string, protectedBranches: str
     return `${names.join(', ')} ${names.length > 1 ? 'are shell expansions' : 'is a shell expansion'} the guard cannot read: on a line that runs git or gh, write the value literally, in single quotes, or as a plain $NAME or \${NAME}.`
   }
   // A heredoc read by an interpreter is a program: its words are checked like the command line's.
-  if (parsed.bodies.length && parsed.commands.some(s => INTERPRETER.test(baseName(headOf(s).head?.text ?? '')) || baseName(runnerOf(s)?.text ?? '') === 'exec' || stringRunnerOf(s) !== undefined)) {
+  const bodiesRun = parsed.bodies.length > 0 && parsed.commands.some(s => INTERPRETER.test(baseName(headOf(s).head?.text ?? '')) || baseName(runnerOf(s)?.text ?? '') === 'exec' || stringRunnerOf(s) !== undefined)
+  if (bodiesRun) {
     for (const body of parsed.bodies) {
       if (APP_HOME.test(body) || tokenize(body).commands.some(s => [...s.words, ...s.redirects].some(w => APP_HOME.test(w.text)))) return APP_HOME_REFUSAL
       if (tokenize(body).commands.some(s => [...s.words, ...s.redirects].some(w => mentionsTaskOutput(w.text)))) return TASK_OUTPUT_REFUSAL
     }
   }
+  const namesApp = commandNamesAppPort(command, parsed, bodiesRun)
   if (parsed.opaque) return 'Commands run plainly here: no $(...), backticks, <(...), heredocs that expand, or a heredoc delimiter other than one plain word, bare or wholly quoted (a commit message may use $(cat <<\'EOF\' ... EOF)).'
   const rawMentionsGit = /\b(git|gh)\b/i.test(command)
   const rawMentionsBranchSh = RAW_BRANCH_SH.test(command) || parsed.commands.some(c => c.words.some(w => BRANCH_SH.test(w.text)))
@@ -1784,7 +1876,7 @@ export function shellRefusal(role: Role, command: string, protectedBranches: str
     // Fail closed: on a line that names git or gh, no interpreter runs at all (a pipe, heredoc, -c, /dev/stdin or option can feed it a program).
     if (SETTERS.has(name) && rest.some(w => /^(GH_|GIT_|GITHUB_)/.test(w.text))) return 'Setting GH_*, GIT_* or GITHUB_* variables is not allowed here: they can redirect git and gh in later commands.'
     if (rawMentionsGit && SETTERS.has(name) && rest.some(w => GIT_LEVER.test(w.text) || w.dynamic)) return LEVER_REFUSAL
-    if (namesAppPort(command) || /(127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\]):47(7[7-9]|8\d|9[0-7])\b/.test(command)) return 'The Mission Control App is the founder\'s: fleet agents never reach it.'
+    if (namesApp) return 'The Mission Control App is the founder\'s: fleet agents never reach it.'
     if ((name === 'ps' && rest.some(w => /^[a-zA-Z]*e[a-zA-Z]*$/.test(w.text) || /^-[A-Za-z]*E/.test(w.text))) || /\/proc\/[^/\s]+\/environ/.test(command)) return 'Reading other processes\' environments is not allowed here.'
     if (name === 'claude') return 'A fleet agent never starts another Claude session: it would run without the fleet guards or budget. Use your back room (the Agent tool) instead.'
     if (rawMentionsGit && (READS_STDIN.test(name) || stringRun !== undefined)) return `git and gh run only as plain commands; ${lineRunner} on the same line is not allowed. Run it as a separate command.`
