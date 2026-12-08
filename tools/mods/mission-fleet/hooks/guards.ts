@@ -959,26 +959,64 @@ function landing(path: string, resolve: PathResolver): string {
  * console's directory that leads out of it, `<dir>/link/..` (folded to `<dir>` as text, the parent of the link's
  * target on disk), a folder that is not there. The scope, the clone folder and the worktrees are resolved with the
  * same resolver as the pin, since a folder is reached by more than one name (macOS keeps /tmp at /private/tmp).
- * Any path it cannot resolve is refused. `paths` are the spellings the disk follows; `front` admits a front's folder.
+ * A pin or scope it cannot resolve is refused. The clone folder and each worktree are only allowances, so one that is
+ * not there is left out (a front with no `fronts/<front>` folder has no clone allowance, and its in-scope pins pass).
+ * `paths` are the spellings the disk follows; `front` admits a front's folder.
+ *
+ * The disk is read when the hook runs, not when git does: a link made earlier on the same line is caught by
+ * changesPinWay, and one made by a background job started by an earlier call is not.
  */
 function landingRefusal(paths: readonly string[], resolve: PathResolver, scope: string, clone: CloneScope | undefined, worktrees: readonly string[] | undefined, front: boolean): string | undefined {
-  let at = scope
+  let realScope: string
   try {
-    const realScope = resolve(scope)
-    at = clone?.home ?? scope
-    const realClone = clone ? { ...clone, home: resolve(clone.home) } : undefined
-    const realWorktrees = (worktrees ?? []).flatMap(w => {
-      try { return [resolve(w)] } catch { return [] }
-    })
-    for (const path of paths) {
-      at = path
-      const land = landing(path, resolve)
-      if (outsideScope(land, realScope, realClone, realWorktrees) && !(front && isFrontFolder(land, realClone))) {
-        return `${path} lands at ${land} on disk, outside your console's directory (${scope}): a link on the way leads out of it.`
+    realScope = resolve(scope)
+  } catch {
+    return `Your console's directory (${scope}) cannot be resolved on disk (it is not there, or a link on the way leads nowhere), so no pin in it can be trusted.`
+  }
+  let realClone: CloneScope | undefined
+  try {
+    realClone = clone ? { ...clone, home: resolve(clone.home) } : undefined
+  } catch {
+    realClone = undefined
+  }
+  const realWorktrees = (worktrees ?? []).flatMap(w => {
+    try { return [resolve(w)] } catch { return [] }
+  })
+  for (const path of paths) {
+    let land: string
+    try {
+      land = landing(path, resolve)
+    } catch {
+      return `The folder ${path} cannot be resolved on disk (it is not there, or a link on the way leads nowhere), so it does not pin the repo. If this line creates it, create it in a separate command first.`
+    }
+    if (outsideScope(land, realScope, realClone, realWorktrees) && !(front && isFrontFolder(land, realClone))) {
+      return `${path} lands at ${land} on disk, outside your console's directory (${scope}): a link on the way leads out of it.`
+    }
+  }
+  return undefined
+}
+
+/** Programs that move, replace or remove a folder or make a link, which a pin must not depend on earlier on its own line. */
+const CHANGES_FOLDERS = new Set(['ln', 'mv', 'rm', 'rmdir', 'cp'])
+
+/**
+ * The refusal for a call earlier on a git or gh call's line that changes the folder the call is pinned to, or one
+ * above it (`rm -rf A/x && ln -s <out> A/x && git -C A/x commit`): the disk was read before that ran, so what the
+ * guard resolved is not what git will find. A folder inside the pin (`rm -rf node_modules && git status`) is no
+ * such change. Only operands written literally are read; a relative one is taken from the pin.
+ */
+function changesPinWay(commands: Simple[], index: number, found: Pin): string | undefined {
+  const spellings = [found.dir, ...found.paths.map(foldPath)]
+  for (let j = 0; j < index; j++) {
+    const { head, rest } = headOf(commands[j] as Simple)
+    if (!head || head.dynamic || head.glob || !CHANGES_FOLDERS.has(baseName(head.text))) continue
+    for (const operand of rest) {
+      if (operand.dynamic || operand.glob || operand.text.startsWith('-')) continue
+      const folded = foldPath(operand.text.startsWith('/') ? operand.text : `${found.dir}/${operand.text}`)
+      if (spellings.some(p => p === folded || p.startsWith(`${folded}/`) || folded === '/')) {
+        return `${baseName(head.text)} ${operand.text} changes the folder your call is pinned to (${found.dir}), or one above it, before the call runs, so where it lands on disk cannot be judged. Run it as a separate command first.`
       }
     }
-  } catch {
-    return `${at} cannot be resolved on disk (it is not there, or a link on the way leads nowhere), so it does not pin the repo.`
   }
   return undefined
 }
@@ -1578,6 +1616,8 @@ export function shellRefusal(role: Role, command: string, protectedBranches: str
       const outside = outsideScope(dir, scope, role === 'controller' ? clone : undefined, worktrees)
       if (outside && !(cloning && isFrontFolder(dir, clone))) return outside
       // The folder as text is in scope; where it lands on disk must be too (a link, a folder that is not there).
+      const moved = resolve && found ? changesPinWay(parsed.commands, k, found) : undefined
+      if (moved) return moved
       const lands = resolve && found ? landingRefusal(found.paths, resolve, scope, role === 'controller' ? clone : undefined, worktrees, cloning && isFrontFolder(dir, clone)) : undefined
       if (lands) return lands
       pin = dir

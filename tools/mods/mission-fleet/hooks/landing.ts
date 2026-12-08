@@ -1,0 +1,34 @@
+import type { PathResolver } from './guards'
+
+/** The most rounds of asking the disk a judgement gets before it is judged with only the answers it has. */
+export const LANDING_ROUNDS = 6
+
+/**
+ * Runs a pure judgement that wants to know where paths land on disk. A hooks module has no file system of its own,
+ * only the engine's `$.fs.stat`, which is asynchronous, so the judgement runs with a resolver that records the paths
+ * it asks about, `landsAt` answers for them, and it runs again until a run asks about nothing new. `landsAt` gives
+ * where a path lands, or undefined when it leads nowhere or the engine would not say; the resolver then throws,
+ * which the guard reads as a refusal. A judgement still asking about new paths after LANDING_ROUNDS rounds is run
+ * once more with no more answers than it has, so it refuses rather than trust a path it never saw.
+ */
+export async function judgedOnDisk<R>(landsAt: (path: string) => Promise<string | undefined>, judge: (resolve: PathResolver) => R): Promise<R> {
+  const landed = new Map<string, string | undefined>()
+  const known = (path: string): string => {
+    const real = landed.get(path)
+    if (real === undefined) throw new Error(`${path} leads nowhere`)
+    return real
+  }
+  for (let round = 0; round < LANDING_ROUNDS; round++) {
+    const asked = new Set<string>()
+    const result = judge(path => {
+      if (landed.has(path)) return known(path)
+      asked.add(path)
+      return path
+    })
+    if (asked.size === 0) return result
+    await Promise.all([...asked].map(async path => {
+      landed.set(path, await landsAt(path))
+    }))
+  }
+  return judge(known)
+}

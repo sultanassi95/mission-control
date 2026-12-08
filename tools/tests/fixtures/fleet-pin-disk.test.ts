@@ -13,7 +13,7 @@ import { shellRefusal } from '../../mods/mission-fleet/hooks/guards'
 // acme/out is a link into globex, and <root>/linked is a link to the fronts folder (a linked folder as /tmp is on macOS).
 const root = mkdtempSync(join(tmpdir(), 'fleet-pin-disk-'))
 const real = realpathSync(root)
-for (const dir of ['fronts/acme/sub', 'fronts/acme-wt/src', 'fronts/globex/sub']) mkdirSync(join(real, dir), { recursive: true })
+for (const dir of ['fronts/acme/sub', 'fronts/acme/x', 'fronts/acme-wt/src', 'fronts/globex/sub']) mkdirSync(join(real, dir), { recursive: true })
 symlinkSync(join(real, 'fronts/globex/sub'), join(real, 'fronts/acme/out'))
 symlinkSync(join(real, 'fronts'), join(real, 'linked'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -63,4 +63,16 @@ test('a console spelled through a linked folder is judged against the same landi
   expect(judge(base, `git -C ${join(base, 'acme/out')} status`, native)).toContain(`lands at ${join(real, 'fronts/globex/sub')} on disk`)
   // The temp folder as the platform spells it (a link on macOS), against its resolved form.
   expect(judge(join(root, 'fronts'), `git -C ${join(root, 'fronts/acme')} status`, native)).toBeUndefined()
+})
+
+test('a line that swaps the pinned folder for a link before its call is refused, and a front with no folder of its own is not', () => {
+  const base = join(real, 'fronts')
+  const swap = `rm -rf ${base}/acme/x && ln -s ${base}/globex ${base}/acme/x && git -C ${base}/acme/x commit -m y`
+  // The instrument: before the swap the folder is a real one in scope, and the resolved pin passes alone.
+  expect(judge(base, `git -C ${base}/acme/x status`, native)).toBeUndefined()
+  expect(judge(base, swap, native)).toContain('changes the folder your call is pinned to')
+  expect(judge(base, `cd ${base}/acme && rm -rf node_modules && git status`, native)).toBeUndefined()
+  // A clone folder that is not there (research has none) leaves a pin in scope allowed.
+  const noHome = shellRefusal('controller', `git -C ${base}/acme status`, [], join(base, 'acme'), { home: join(base, 'research'), fronts: ['research'] }, undefined, [], native)
+  expect(noHome).toBeUndefined()
 })

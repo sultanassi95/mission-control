@@ -7,9 +7,10 @@ import { commonDir, CONTROLLER_PROMPT, CONTROLLER_TYPE, DEFAULT_BUDGET, EFFORTS,
 
 const APP_PORT = 4777
 const MODEL_LIST = Object.keys(MODEL_IDS).join(', ')
+import { judgedOnDisk } from './landing'
 import { workflowCheck } from './workflow'
 import { fleetSelfApproval, isRelayedVerb, protectedFromSpoke, leadingCd, registersWorktree, RELAY_TTL, shellAfter, splitRelayCode, spendRelayCode, toolRefusal, unpinnedGitGh } from './guards'
-import type { CloneScope, PathResolver, RelayCodes } from './guards'
+import type { CloneScope, RelayCodes } from './guards'
 import { advisoryText, answerWord, askPrompt, asSlots, callSignOf, choiceOf, decisionText, dependentsOf, freeSign, isAsked, isNothing, liveSeat, matchAnswers, migratePoll, newTodos, nextAsks, optionsOf, outcomeText, parseReport, parseStatus, placeSlots, plainReason, POLL_ID, pollId, prSignature, prsIn, sameItem } from './loops'
 import type { StoredPollItem } from './loops'
 import type { Role as GuardRole } from './guards'
@@ -308,7 +309,7 @@ export const register: Register = on => {
     const { clone, worktrees } = await guardScope($, c, JSON.stringify(e.input ?? {}), start)
     const room = e.tool === 'Workflow' && role.kind === 'controller' && (await $.store.get(WORKFLOWS).catch(() => false)) === true ? workflowRoom(c, await $.agent.list()) : undefined
     // A workflow whose call has no id could not be told apart from another's, so its agents could not be guarded.
-    const why = (await judgedOnDisk($, resolve => toolRefusal(role.kind, e.tool, e.input, c.protectedBranches, c.cwd, clone, start, worktrees, room, resolve))) ??
+    const why = (await judgedOnDisk(landsAt($), resolve => toolRefusal(role.kind, e.tool, e.input, c.protectedBranches, c.cwd, clone, start, worktrees, room, resolve))) ??
       (room !== undefined && !e.tool_use_id ? 'This Workflow call has no id the guard can follow its agents by, so it is refused.' : undefined)
     // An admitted workflow is remembered by its tool call, so each agent it starts is known as this Controller's.
     if (!why && room !== undefined) {
@@ -340,7 +341,7 @@ export const register: Register = on => {
     if (dir !== undefined && /^\/[A-Za-z0-9._\/+@-]*$/.test(dir) && unpinnedGitGh(e.command)) {
       const command = `cd ${dir} && ${e.command}`
       const { clone, worktrees } = await guardScope($, c, command, dir)
-      const why = await judgedOnDisk($, resolve => toolRefusal(role.kind, 'Bash', { command }, c.protectedBranches, c.cwd, clone, undefined, worktrees, undefined, resolve))
+      const why = await judgedOnDisk(landsAt($), resolve => toolRefusal(role.kind, 'Bash', { command }, c.protectedBranches, c.cwd, clone, undefined, worktrees, undefined, resolve))
       if (why) {
         await log($, 'guard', c.callSign, `${role.kind} Bash denied: ${why}`)
         return { deny: why }
@@ -841,34 +842,9 @@ async function guardScope($: EngineInterface, c: Console, text: string, start: s
   return { clone, worktrees }
 }
 
-/**
- * Runs a pure judgement that wants to know where paths land on disk. A hooks module has no file system of its own, only
- * `$.fs.stat`, which is asynchronous, so the judgement runs with a resolver that records the paths it asks about, those
- * paths are resolved, and it runs again until a run asks about nothing new. A path that leads nowhere, or one the engine
- * would not resolve, makes the resolver throw, which the guard reads as a refusal. A run that still asks about new paths
- * after six rounds is judged with no more answers than it has, so it refuses rather than trust a path it never saw.
- */
-async function judgedOnDisk<R>($: EngineInterface, judge: (resolve: PathResolver) => R): Promise<R> {
-  const landed = new Map<string, string | undefined>()
-  const known = (path: string): string => {
-    const real = landed.get(path)
-    if (real === undefined) throw new Error(`${path} leads nowhere`)
-    return real
-  }
-  for (let round = 0; round < 6; round++) {
-    const asked = new Set<string>()
-    const result = judge(path => {
-      if (landed.has(path)) return known(path)
-      asked.add(path)
-      return path
-    })
-    if (asked.size === 0) return result
-    await Promise.all([...asked].map(async path => {
-      landed.set(path, (await $.fs.stat(path, { resolve: true }).catch(() => undefined))?.realPath)
-    }))
-  }
-  return judge(known)
-}
+/** Where the engine says a path lands (every link followed), or undefined when it leads nowhere or the engine will not say. */
+const landsAt = ($: EngineInterface) => async (path: string): Promise<string | undefined> =>
+  (await $.fs.stat(path, { resolve: true }).catch(() => undefined))?.realPath
 
 const ACTIVE_STATUS = new Set(['pending', 'running', 'waiting'])
 

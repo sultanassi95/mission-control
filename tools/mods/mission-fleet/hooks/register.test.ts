@@ -52,9 +52,12 @@ const DIRS: Record<string, { name: string; kind: 'file' | 'dir'; size: number }[
   '/p/_command/portfolio/fieldkit/web': [{ name: 'web.md', kind: 'file', size: 1 }],
   '/p/_command/portfolio/shelf': [{ name: '_front.md', kind: 'file', size: 1 }, { name: 'shelf.md', kind: 'file', size: 1 }],
 }
-// A disk beneath the plugin for fs.stat, which the guard asks where a pin lands (MC-149): every path is a folder and lands
-// as itself with `.` and `..` folded, except a `links` path, which lands where it leads, and a `missing` one, which is not there.
-type Disk = { links?: Record<string, string>; missing?: string[] }
+// A disk beneath the plugin for fs.stat, which the guard asks where a pin lands (MC-149). It holds the portfolio folder, the
+// fronts folder and each front folder the tests work in with everything beneath it (WORLD, and `present` for more); any
+// other path is not there and rejects ENOENT, as the engine's does. A path lands as itself with `.` and `..` folded, except
+// a `links` path, which lands where it leads, and a `missing` one beneath a folder of the world, which is not there.
+const WORLD = ['/p/fronts/fieldkit', '/p/fronts/kiln', '/p/fronts/shelf', '/p/fronts/globex', '/p/fronts/mission-control', '/p/fronts/field kit']
+type Disk = { links?: Record<string, string>; missing?: string[]; present?: string[] }
 // deno-lint-ignore no-explicit-any
 const diskOn = (on: any, disk: Disk = {}) => {
   on('fs.stat', (_$: unknown, e: { path: string; resolve: boolean }) => {
@@ -67,7 +70,8 @@ const diskOn = (on: any, disk: Disk = {}) => {
     for (const [from, to] of Object.entries(disk.links ?? {})) {
       if (real === from || real.startsWith(`${from}/`)) real = `${to}${real.slice(from.length)}`
     }
-    if ((disk.missing ?? []).some(m => real === m || real.startsWith(`${m}/`))) return { deny: `ENOENT ${e.path}` }
+    const there = real === '/p' || real === '/p/fronts' || [...WORLD, ...(disk.present ?? [])].some(w => real === w || real.startsWith(`${w}/`))
+    if (!there || (disk.missing ?? []).some(m => real === m || real.startsWith(`${m}/`))) return { deny: `ENOENT ${e.path}` }
     return { value: { kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false, ...(e.resolve ? { realPath: real } : {}) } }
   })
 }
@@ -1781,6 +1785,20 @@ test('the tool.check hook judges a pin by where it lands on disk, asked of fs.st
   const ghost = await bashBy($, 'git -C /p/fronts/fieldkit/ghost status')
   expect(ghost.decision).toBe('deny')
   expect(ghost.reason).toContain('/p/fronts/fieldkit/ghost cannot be resolved on disk')
+})
+
+test('a Controller on a front with no folder of its own under fronts/ is not refused an in-scope pin (MC-149)', async ($, on) => {
+  // research has no code: its console is the portfolio folder and its clone home, /p/fronts/research, is not on the disk.
+  const RS: Console = { ...FK, callSign: 'RESEARCH', front: 'research', name: 'console-research', agentId: 'r1', cwd: '/p', cloneHome: '/p/fronts/research', cloneFronts: ['research'] }
+  portfolio(on)
+  seed(on, { consoles: [RS] })
+  on('agent.list', () => ({ value: [] }))
+  on('tool.check', () => ({ decision: 'allow' as const }))
+  // The instrument: the strict disk does reject the folder, and a pin there is refused as not there.
+  expect((await bashBy($, 'cd /p/fronts/research && git status', 'r1')).reason).toContain('/p/fronts/research cannot be resolved on disk')
+  expect((await bashBy($, 'cd /p && git status', 'r1')).decision).toBe('allow')
+  expect((await bashBy($, 'git -C /p log', 'r1')).decision).toBe('allow')
+  expect((await bashBy($, 'cd /p && gh search repos demand', 'r1')).decision).toBe('allow')
 })
 
 // ---- Quieter to-dos (MC-170) ----
