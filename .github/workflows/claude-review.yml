@@ -27,7 +27,7 @@
 # check. A pull request from a fork is never reviewed (the action refuses
 # them, and this job skips the model step before the action runs); the job
 # prints
-#   DEGRADED: fork pull request - review skipped
+#   DEGRADED: fork pull request access unavailable - review skipped
 # and goes green. The model step runs only on the cap step's positive
 # `ok=true`, so a cap step that did not run, or failed, never reaches the
 # model. The action works with the workflow's own token
@@ -109,7 +109,7 @@ jobs:
             --jq '"\(.changedFiles) \(.additions + .deletions) \(.isCrossRepository)"')
           read -r files lines fork <<< "$counts"
           if [ "$fork" = "true" ]; then
-            echo "DEGRADED: fork pull request - review skipped"
+            echo "DEGRADED: fork pull request access unavailable - review skipped"
             echo "ok=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi

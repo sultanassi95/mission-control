@@ -26,7 +26,7 @@ file:line; an absent tool names the manifest checked.
 | Token ratchet | `bash tools/token-lint.sh tools/app` | tools/README.md:606-607 |
 | Tests, shell | `bash tools/tests/<name>.tests.sh`, one file per tool | tools/tests/leak-guard.tests.sh:4 |
 | Tests, docs viewer | `MC_MMDC=<path to mmdc> bash tools/tests/docs-viewer-degraded.tests.sh`; exits 2 without it | tools/tests/docs-viewer-degraded.tests.sh:13 |
-| Tests, skills | `bun test tools/tests/skill-coverage.test.ts`, from the repository root | tools/tests/skill-coverage.test.ts:1 |
+| Tests, skills | `bun test ./tools/tests/skill-coverage.test.ts`, run as a file path from any root | tools/tests/skill-coverage.test.ts:1 |
 | Tests, app | `node --test tools/tests/app-*.tests.mjs`; one file: node --test tools/tests/app-badge.tests.mjs | tools/tests/app-badge.tests.mjs:3 |
 | Tests, mod mission-fleet | `DISABLE_TELEMETRY=1 claude plugin test tools/mods/mission-fleet` | tools/README.md:543-548 |
 | Tests, mod spend-recorder | `DISABLE_TELEMETRY=1 claude plugin test tools/mods/spend-recorder` | tools/README.md:587-591 |

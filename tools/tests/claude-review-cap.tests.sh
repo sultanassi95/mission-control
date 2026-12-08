@@ -109,7 +109,7 @@ t "the break applied: the fail-open copy gates on the absence of a skip" 0 \
 t "NEGATIVE CONTROL: the fail-open copy fails the positive-ok check" 1 \
   grep -q "if: env.HAS_KEY == 'true' && steps.cap.outputs.ok == 'true'" "$W/fail-open.yml"
 t "fork pull requests print their own DEGRADED line" 0 \
-  grep -q 'DEGRADED: fork pull request - review skipped' "$KITWF"
+  grep -q 'DEGRADED: fork pull request access unavailable - review skipped' "$KITWF"
 sed "s/^  pull-requests: write/  pull-requests: write\\
   id-token: write/; /github_token: /d; /CLAUDE_CODE_SUBPROCESS_ENV_SCRUB/d" "$KITWF" > "$W/wide.yml"
 t "the break applied: the wide copy grants id-token: write" 0 grep -Eq '^ *id-token: write' "$W/wide.yml"

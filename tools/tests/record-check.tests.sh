@@ -217,14 +217,14 @@ REVIEW_TPL="$ROOT/framework/kit/templates/_review.template.md"
 t "the constants cover the schema's fences and the review template's stances" 0 "SCHEMA-SYNC CLEAN" -- python3 -I -c "$SYNC" "$HERE/../record-check.py" "$SCHEMA" "$REVIEW_TPL"
 # the research tuple against the common fence: Sources deleted from the tuple on a scratch copy is red
 cp "$HERE/../record-check.py" "$W/rc-no-sources.py"
-sed -i '' 's/"Findings", "Sources", "Notes for orchestrator"/"Findings", "Notes for orchestrator"/' "$W/rc-no-sources.py"
+sed -i.bak 's/"Findings", "Sources", "Notes for orchestrator"/"Findings", "Notes for orchestrator"/' "$W/rc-no-sources.py"
 cmp -s "$HERE/../record-check.py" "$W/rc-no-sources.py" && bad "sync-no-sources" "the break changed nothing: sed on the research tuple"
 t "the constants miss Sources when the research tuple loses it" 1 "SCHEMA-SYNC MISSING: research section Sources" -- python3 -I -c "$SYNC" "$W/rc-no-sources.py" "$SCHEMA" "$REVIEW_TPL"
 # each break below deletes ONE entry on a scratch copy of the script and names it in the output
-cp "$HERE/../record-check.py" "$W/rc-no-verdict.py"; sed -i '' 's/"principles": ("Findings", "Verdict", "Notes for orchestrator")/"principles": ("Findings", "Notes for orchestrator")/' "$W/rc-no-verdict.py"
+cp "$HERE/../record-check.py" "$W/rc-no-verdict.py"; sed -i.bak 's/"principles": ("Findings", "Verdict", "Notes for orchestrator")/"principles": ("Findings", "Notes for orchestrator")/' "$W/rc-no-verdict.py"
 cmp -s "$HERE/../record-check.py" "$W/rc-no-verdict.py" && bad "sync-principles" "the break changed nothing"
 t "SYNC sees a principles section the script lacks" 1 "SCHEMA-SYNC MISSING: principles section Verdict" -- python3 -I -c "$SYNC" "$W/rc-no-verdict.py" "$SCHEMA" "$REVIEW_TPL"
-cp "$HERE/../record-check.py" "$W/rc-no-skeptic.py"; sed -i '' 's/("skeptic", "The skeptic")/("skeptic", "The doubter")/' "$W/rc-no-skeptic.py"
+cp "$HERE/../record-check.py" "$W/rc-no-skeptic.py"; sed -i.bak 's/("skeptic", "The skeptic")/("skeptic", "The doubter")/' "$W/rc-no-skeptic.py"
 cmp -s "$HERE/../record-check.py" "$W/rc-no-skeptic.py" && bad "sync-stance" "the break changed nothing"
 t "SYNC sees a review template stance the script lacks" 1 "SCHEMA-SYNC MISSING: stance The skeptic, review template stance The skeptic" -- python3 -I -c "$SYNC" "$W/rc-no-skeptic.py" "$SCHEMA" "$REVIEW_TPL"
 
