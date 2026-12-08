@@ -1,7 +1,7 @@
 """Reads a markdown file as lines and tells which lines sit outside a code fence.
 
 The one place the line reader and the fence rule live; tools/check-refs.py,
-tools/record-check.py and tools/dod-check.py import it by explicit path (their
+tools/check-counts.py, tools/record-check.py and tools/dod-check.py import it by explicit path (their
 wrappers run python3 -I, which keeps the script's folder off sys.path).
 tools/gauntlet.sh keeps the same fence rule in awk and tools/check-refs.ps1
 keeps it by hand for the kit README rows, so a change to the rule here must

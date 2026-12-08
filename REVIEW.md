@@ -20,6 +20,7 @@ file:line; an absent tool names the manifest checked.
 | Lint | absent - no lint config or script: the tree has no root manifest, and the mod's only config extends the engine's (`tsconfig.json`) | tools/mods/mission-fleet/tsconfig.json:2 |
 | Format | absent - same manifests checked as Lint; no formatter config ships | tools/mods/mission-fleet/tsconfig.json:2 |
 | References | `bash tools/check-refs.sh` | tools/check-refs.sh:3 |
+| Skill counts | `bash tools/check-counts.sh` | tools/check-counts.sh:3 |
 | Ignore rules | `bash tools/check-ignores.sh` | tools/check-ignores.py:4 |
 | Publish sweep | `LEAK_SWEEP_PRIVATE_LIST=<the operator's private list> bash tools/leak-sweep.sh promote`; without a list it exits 2 | tools/leak-sweep.sh:5, tools/leak-sweep.sh:17-18 |
 | Publish sweep, CI form | `LEAK_SWEEP_PRIVATE_LIST=/dev/null bash tools/leak-sweep.sh promote` | .github/workflows/leak-sweep.yml:28 |
@@ -35,7 +36,7 @@ file:line; an absent tool names the manifest checked.
 ## Idioms
 
 - **Naming:** a tool is `tools/<tool>.sh`. The python-backed tools
-  (`check-refs`, `check-ignores`, `check-fronts`, `record-check`, `dod-check`,
+  (`check-refs`, `check-counts`, `check-ignores`, `check-fronts`, `record-check`, `dod-check`,
   `token-lint`, `epic-coverage`) are a thin entry that execs `tools/<tool>.py`; the others
   (`leak-sweep`, `leak-guard`, `check-mod-types`, `status-after-pipe-guard`,
   `front-context`, `suites`) are full bash. A `.ps1` twin exists for some. A tool's suite
@@ -52,11 +53,11 @@ file:line; an absent tool names the manifest checked.
   .claude/skills/standards-adopt/SKILL.md:2.
 - **Shell safety:** `set -uo pipefail` in the hooks, `check-mod-types` and most
   suites (the leak-guard suite is the exception, at `set -u`); `set -eu` or `set -euo pipefail` in `leak-sweep`, `token-lint` and
-  `epic-coverage`. The python entry wrappers of the five check tools (`check-refs`,
-  `check-ignores`, `check-fronts`, `record-check`, `dod-check`) run
-  `python3 -I` (`check-refs`, `record-check` and `dod-check` add `-B`, since they load a sibling module); `token-lint` and `epic-coverage` run plain `python3` -
+  `epic-coverage`. The python entry wrappers of the six check tools (`check-refs`,
+  `check-counts`, `check-ignores`, `check-fronts`, `record-check`, `dod-check`) run
+  `python3 -I` (`check-refs`, `check-counts`, `record-check` and `dod-check` add `-B`, since they load a sibling module); `token-lint` and `epic-coverage` run plain `python3` -
   tools/leak-guard.sh:6, tools/check-mod-types.sh:18,
-  tools/tests/leak-guard.tests.sh:5, tools/leak-sweep.sh:19, tools/token-lint.sh:4, tools/check-refs.sh:5, tools/token-lint.sh:5,
+  tools/tests/leak-guard.tests.sh:5, tools/leak-sweep.sh:19, tools/token-lint.sh:4, tools/check-refs.sh:5, tools/check-counts.sh:5, tools/token-lint.sh:5,
   tools/epic-coverage.sh:5, tools/record-check.sh:6, tools/dod-check.sh:7.
 - **Error handling:** exit 0 clean, 1 findings, 2 cannot run; a check that
   cannot run is reported and never counted as a pass -
@@ -157,7 +158,9 @@ file:line; an absent tool names the manifest checked.
 - tools/check-mod-types.sh:19 - TypeScript 5.6.3 pin
 - tools/check-mod-types.sh:66 - the `CHECK-MOD-TYPES CLEAN:` line
 - tools/check-refs.sh:3 - check-refs usage
+- tools/check-counts.sh:3 - check-counts usage
 - tools/check-refs.sh:5 - `exec python3 -I` wrapper
+- tools/check-counts.sh:5 - `exec python3 -I -B` wrapper
 - tools/check-refs.py:4-5 - what check-refs checks and its exit codes
 - tools/check-refs.py:28 - the path pattern, which stops at the extension
 - tools/check-refs.py:53-54 - exit 2 for a path that does not exist
