@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { fleetSelfApproval, isFlightOnly, isRelayedVerb, RELAY_TTL, splitRelayCode, spendRelayCode, isShellLikeTool, pinnedDir, protectedFromSpoke, pushDestination, registersWorktree, shellAfter, shellRefusal, tokenize, toolRefusal, unpinnedGitGh } from './guards'
+import { FLIGHT_ONLY_FILES, fleetSelfApproval, isFlightOnly, isRelayedVerb, RELAY_TTL, splitRelayCode, spendRelayCode, isShellLikeTool, mentionsFlightFile, pinnedDir, protectedFromSpoke, pushDestination, registersWorktree, shellAfter, shellRefusal, tokenize, toolRefusal, unpinnedGitGh } from './guards'
 import type { CloneScope, RelayCodes } from './guards'
 
 const C = (cmd: string, prot: string[] = []) => shellRefusal('controller', cmd, prot)
@@ -1495,4 +1495,196 @@ test('MC-209 naming without running: reading, searching or adding the script is 
   expect(B('cat tools/branch.sh | grep -n repo')).toBeUndefined()
   expect(BS('grep -n x tools/branch.sh')).toBeUndefined()
   expect(BS('cd /s/mc && git add tools/branch.sh && git commit -m x')).toBeUndefined()
+})
+
+// ---- a file tool is judged by the path it acts on, not by text that names a Flight-only file (MC-157) ----
+// Paths come from FLIGHT_ONLY_FILES and the joins above, so a third owner-only file added there gets every case here.
+
+const OWNED: readonly string[] = FLIGHT_ONLY_FILES
+const WRITERS: [string, string][] = [['Edit', 'file_path'], ['Write', 'file_path'], ['MultiEdit', 'file_path'], ['NotebookEdit', 'notebook_path']]
+const verdict = (tool: string, input: unknown) => toolRefusal('controller', tool, input, []) ?? 'allowed'
+
+test('an Edit on another file is allowed when its new text names a Flight-only file', () => {
+  for (const f of OWNED) {
+    expect(`${f} -> ${verdict('Edit', { file_path: '/p/notes/progress.md', old_string: 'a', new_string: `see ${f} for the pointer` })}`).toBe(`${f} -> allowed`)
+    expect(`${f} -> ${verdict('MultiEdit', { file_path: '/p/notes.md', edits: [{ old_string: 'a', new_string: `row in ${f}` }] })}`).toBe(`${f} -> allowed`)
+    expect(`${f} -> ${verdict('NotebookEdit', { notebook_path: '/p/n.ipynb', new_source: `# ${f}` })}`).toBe(`${f} -> allowed`)
+  }
+})
+
+test('a Write on another file is allowed when its content names a Flight-only file', () => {
+  for (const f of OWNED) {
+    expect(`${f} -> ${verdict('Write', { file_path: '/p/notes/plan.md', content: `Flight writes ${f}; a plan names it.` })}`).toBe(`${f} -> allowed`)
+  }
+})
+
+test('an Agent prompt and a SendMessage message that name a Flight-only file are allowed', () => {
+  for (const f of OWNED) {
+    expect(`${f} -> ${verdict('Agent', { description: 'review', prompt: `Do not edit ${f}.`, subagent_type: 'general-purpose' })}`).toBe(`${f} -> allowed`)
+    expect(`${f} -> ${verdict('SendMessage', { to: 'main', message: `Flight owns ${f}.` })}`).toBe(`${f} -> allowed`)
+  }
+})
+
+/** Each way to spell a Flight-only file `f` that a write tool or the shell reaches the same file by. */
+const spellingsOf = (f: string): [string, string][] => {
+  const dir = f.slice(0, f.lastIndexOf('/') + 1)
+  const name = f.slice(f.lastIndexOf('/') + 1)
+  const [root, ...below] = f.split('/')
+  return [
+    ['plain', `/p/${f}`], ['bare relative', f], ['dot-slash', `./${f}`], ['upper case', `/p/${f.toUpperCase()}`],
+    ['backslashes', `C:\\p\\${f.replace(/\//g, '\\')}`], ['double slash', `/p//${f}`], ['slash-dot-slash', `/p/./${f}`],
+    ['x/../ before the name', `/p/${dir}x/../${name}`], ['x/../ after the root folder', `/p/${root}/x/../${below.join('/')}`],
+    ['trailing slash', `/p/${f}/`], ['trailing /.', `/p/${f}/.`], ['trailing /x/..', `/p/${f}/x/..`],
+    ['dot-led segment before ..', `/p/${dir}.x/../${name}`], ['dot-led segment in the root folder', `/p/${root}/.x/../${below.join('/')}`],
+    ['seventeen x/../ hops', `/p/${dir}${'x/../'.repeat(17)}${name}`], ['forty x/../ hops', `/p/${dir}${'x/../'.repeat(40)}${name}`],
+    ['long s in the name', `/p/${dir}${name.replace(/s/g, '\u017f')}`], ['long s in every segment', `/p/${f.replace(/s/g, '\u017f')}`],
+    ['Kelvin sign', `/p/${f.replace(/k/g, '\u212a')}`], ['fullwidth letters', `/p/${f.replace(/[a-z]/g, c => String.fromCharCode(c.charCodeAt(0) + 0xfee0))}`],
+  ]
+}
+
+test('every write tool refuses a Flight-only file spelled any way the file system resolves it', () => {
+  for (const f of OWNED) {
+    for (const [how, spelling] of spellingsOf(f)) {
+      for (const [tool, key] of WRITERS) {
+        expect(`${tool} ${how} ${spelling} -> ${verdict(tool, { [key]: spelling, new_string: 'x', content: 'x', new_source: 'x', edits: [] })}`).toContain(FLIGHT)
+      }
+    }
+  }
+})
+
+test('the shell refuses a redirect into a Flight-only file spelled any way the file system resolves it', () => {
+  for (const f of OWNED) {
+    // A backslash is an escape in the shell, not a separator, so that one spelling is a file tool's alone.
+    for (const [how, spelling] of spellingsOf(f).filter(([how]) => how !== 'backslashes')) {
+      expect(`Bash ${how} ${spelling} -> ${verdict('Bash', { command: `echo x > ${spelling}` })}`).toContain(FLIGHT)
+    }
+  }
+})
+
+test('a write tool names the path it refused', () => {
+  const target = `/p/${TODAY}/.`
+  expect(verdict('Write', { file_path: target, content: 'x' })).toContain(target)
+})
+
+test('an unlisted tool that carries a Flight-only file under any key is still refused', () => {
+  for (const f of OWNED) {
+    expect(`${f} -> ${verdict('mcp__plugin_x_y__write_note', { target: `/p/${f}`, text: 'x' })}`).toContain(FLIGHT)
+    expect(`${f} -> ${verdict('mcp__plugin_x_y__write_note', { target: '/p/notes.md', text: `names ${f}` })}`).toContain(FLIGHT)
+  }
+})
+
+test('a write to another file in the daily or trackers folder is allowed: only the files FLIGHT_ONLY_FILES lists are owner-only', () => {
+  for (const f of OWNED) {
+    const other = `/p/${f.slice(0, f.lastIndexOf('/') + 1)}other.md`
+    expect(`Write ${other} -> ${verdict('Write', { file_path: other, content: 'x' })}`).toBe(`Write ${other} -> allowed`)
+    expect(`Edit ${other} -> ${verdict('Edit', { file_path: other, old_string: 'a', new_string: 'b' })}`).toBe(`Edit ${other} -> allowed`)
+  }
+})
+
+// A `..` resolves inside the path that holds it, never across the words of a line: a stray `/../..` argument beside
+// a Flight-only file must not climb its name out of the line.
+test('a stray .. argument beside a Flight-only file cannot hide it from the shell guard', () => {
+  for (const f of OWNED) {
+    const abs = `/w/${f}`
+    for (const hops of ['/../..', '/../../..', '/..', '../..']) {
+      for (const line of [`sed -i '' s/a/b/ ${abs} ${hops}`, `cp /tmp/x ${abs} ${hops}`, `echo x | tee ${abs} ${hops}`, `echo x > ${abs} ${hops}`]) {
+        expect(`${line} -> ${verdict('Bash', { command: line })}`).toContain(FLIGHT)
+      }
+    }
+  }
+})
+
+test('a stray .. value beside a Flight-only file cannot hide it from the scan of an unlisted tool or of text', () => {
+  for (const f of OWNED) {
+    const abs = `/w/${f}`
+    expect(`${f} -> ${verdict('mcp__plugin_x_y__write_note', { path: abs, note: '/../..' })}`).toContain(FLIGHT)
+    expect(`${f} -> ${verdict('mcp__plugin_x_y__write_note', { path: abs, note: '/../../..' })}`).toContain(FLIGHT)
+    expect(`${f} -> ${mentionsFlightFile(`see ${abs} /../..`)}`).toBe(`${f} -> true`)
+  }
+})
+
+test('a Flight-only file a .. climbs out of inside its own argument is still seen by the shell guard', () => {
+  for (const f of OWNED) {
+    expect(`${f} -> ${verdict('Bash', { command: `rm /w/${f}/../..` })}`).toContain(FLIGHT)
+  }
+})
+
+// ---- a newer view can only add refusals: the old fold stays one view (MC-157) ----
+// Each case below was refused before the resolver was added and was allowed once NFKC ran before resolution and the
+// candidate cut split a quoted path at a space.
+
+const ROOT = (f: string) => f.slice(0, f.indexOf('/'))
+const BELOW = (f: string) => f.slice(f.indexOf('/') + 1)
+/** `<root>/a<glue>b/../<below>`: resolves to the file whatever the glue is, because the disk keeps the glue in a name. */
+const climb = (f: string, glue: string) => `/w/${ROOT(f)}/a${glue}b/../${BELOW(f)}`
+const GLUES: [string, string][] = [['space', ' '], ['equals', '='], ['comma', ','], ['open paren', '('], ['semicolon', ';'], ['newline', '\n'], ['ideographic space', '　']]
+
+test('a write tool refuses a path where a compatibility form stands in a separator or a dot segment the disk keeps as a name', () => {
+  for (const f of OWNED) {
+    const dir = f.slice(0, f.lastIndexOf('/') + 1)
+    const name = f.slice(f.lastIndexOf('/') + 1)
+    for (const [how, target] of [['fullwidth solidus', `/w/${dir}q／r/../${name}`], ['two-dot leader', `/w/${dir}‥/../${name}`]] as const) {
+      for (const [tool, key] of WRITERS) {
+        expect(`${tool} ${how} ${target} -> ${verdict(tool, { [key]: target, new_string: 'x', content: 'x', new_source: 'x', edits: [] })}`).toContain(FLIGHT)
+      }
+    }
+  }
+})
+
+test('the shell refuses a redirect through a quoted path that holds a break character and climbs back into a Flight-only file', () => {
+  for (const f of OWNED) {
+    for (const [how, glue] of GLUES) {
+      expect(`${how} -> ${verdict('Bash', { command: `echo x > "${climb(f, glue)}"` })}`).toContain(FLIGHT)
+    }
+    expect(`unquoted equals -> ${verdict('Bash', { command: `cp /tmp/x ${climb(f, '=')}` })}`).toContain(FLIGHT)
+    expect(`unquoted comma -> ${verdict('Bash', { command: `cp /tmp/x ${climb(f, ',')}` })}`).toContain(FLIGHT)
+    expect(`brace glue -> ${verdict('Bash', { command: `tee /w/${ROOT(f)}/{a,b}/../${BELOW(f)}` })}`).toContain(FLIGHT)
+    expect(`option value -> ${verdict('Bash', { command: `sort "--output=${climb(f, ' ')}" /tmp/x` })}`).toContain(FLIGHT)
+    expect(`two-dot leader -> ${verdict('Bash', { command: `echo x > /w/${ROOT(f)}/q/‥/../../${BELOW(f)}` })}`).toContain(FLIGHT)
+    expect(`fullwidth solidus -> ${verdict('Bash', { command: `echo x > /w/${ROOT(f)}/q／r/../${BELOW(f)}` })}`).toContain(FLIGHT)
+  }
+})
+
+test('an unlisted tool whose path holds a break character or a compatibility form and climbs back into a Flight-only file is refused', () => {
+  for (const f of OWNED) {
+    for (const glue of [' ', '=', ',']) {
+      expect(`${JSON.stringify(glue)} -> ${verdict('mcp__filesystem__write_file', { path: climb(f, glue), content: 'x' })}`).toContain(FLIGHT)
+    }
+    expect(`two-dot leader -> ${verdict('mcp__filesystem__write_file', { path: `/w/${ROOT(f)}/q/‥/../../${BELOW(f)}`, content: 'x' })}`).toContain(FLIGHT)
+  }
+})
+
+// The old fold's own rules, restated here as the reference. Only the two files and their folders are covered: a
+// line that names the other protected folder cannot be written into this file, so that scan holds by construction alone.
+test('every line the old fold refused is refused now, whatever the new views add', () => {
+  const legacyFold = (p: string) => {
+    let s = p.toLowerCase().replace(/\\/g, '/').replace(/\/+/g, '/').replace(/\/\.\//g, '/')
+    for (let k = 0; k < 16 && /\/[^/]+\/\.\.\//.test(s); k++) s = s.replace(/\/[^/.][^/]*\/\.\.\//, '/')
+    return s
+  }
+  const folders = new RegExp(`${ROOT(OWNED[0]!)}/(${OWNED.map(f => f.split('/')[1]).join('|')})\\b`)
+  const legacyMentions = (t: string) => { const n = legacyFold(t); return OWNED.some(f => n.includes(f)) || folders.test(n) }
+  const legacyOnly = (p: string) => { const n = legacyFold(p); return OWNED.some(f => n === f || n.endsWith(`/${f}`)) }
+  const pieces = [
+    ...OWNED.flatMap(f => [`/w/${f}`, f, `${f}/..`, `${f}/../..`, `/w/${ROOT(f)}`, `/w/${f.slice(0, f.lastIndexOf('/'))}`]),
+    '/../..', '/..', '../..', '..', '.', './', '/./', 'x/..', '/x/..', '.x/..', 'a', 'b/', '/tmp/x', '//', '/',
+    ' ', '=', ',', '(', ')', ';', '|', '&', '<', '>', '"', "'", '`', '\n', '\t', '　', '‥', '／', 'ſ', 'K', '{a,b}', ':', '$', '[', '\\',
+  ]
+  let seed = 20261208
+  const next = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff
+  let refused = 0
+  const lost: string[] = []
+  for (let i = 0; i < 30000; i++) {
+    const n = 1 + Math.floor(next() * 7)
+    let line = ''
+    for (let j = 0; j < n; j++) line += pieces[Math.floor(next() * pieces.length)]
+    if (legacyMentions(line)) {
+      refused++
+      if (!mentionsFlightFile(line)) lost.push(JSON.stringify(line))
+    }
+    if (legacyOnly(line) && !isFlightOnly(line)) lost.push(JSON.stringify(line))
+  }
+  // The corpus must reach the refused side, or the loop above proves nothing.
+  expect(refused).toBeGreaterThan(1000)
+  expect(lost.slice(0, 5)).toEqual([])
 })

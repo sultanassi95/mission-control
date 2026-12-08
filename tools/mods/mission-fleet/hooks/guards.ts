@@ -30,6 +30,7 @@ export const FLIGHT_ONLY_FILES = ['_command/trackers/fronts.md', '_command/daily
 // leading dot keeps the workspace folder named mission-control readable. The cost, accepted: a
 // Controller on the mission-control front cannot edit the few lines that name this path.
 const APP_HOME = /(?<![A-Za-z0-9_-])\.mission-control(\/|\b|$)|(?<![A-Za-z0-9_-])app-token\b/i
+const FLIGHT_REFUSAL = `${FLIGHT_ONLY_FILES.map(f => f.slice(f.lastIndexOf('/') + 1)).join(' and ')} are Flight's to write.`
 const APP_HOME_REFUSAL = 'The app\'s token and session registry (~/.mission-control) are the founder\'s: fleet agents do not read them.'
 
 export type Role = 'controller' | 'back room'
@@ -894,22 +895,67 @@ function ghRefusal(rest: Word[]): string | undefined {
   return undefined
 }
 
-/** Lower case, `\` to `/`, `//` and `/./` folded, `x/../` collapsed. */
-export function normalisePath(p: string): string {
+/**
+ * The fold the guard applied before the file system's own rules were added, kept verbatim as one view: lower
+ * case, `\` to `/`, `//` and `/./` folded, `x/../` collapsed (up to 16 times, never a dot-led segment). A newer
+ * view can only add names to a scan, so no line this fold made refused can become allowed.
+ */
+function legacyFold(p: string): string {
   let s = p.toLowerCase().replace(/\\/g, '/').replace(/\/+/g, '/').replace(/\/\.\//g, '/')
   for (let k = 0; k < 16 && /\/[^/]+\/\.\.\//.test(s); k++) s = s.replace(/\/[^/.][^/]*\/\.\.\//, '/')
   return s
 }
 
+/** Folds one name the way the disk compares names: compatibility forms (a long s is an s, the Kelvin sign a k) and case. */
+const foldSegment = (p: string) => p.normalize('NFKC').toLowerCase()
+
+/**
+ * The name the disk would open for ONE path. It splits on the raw `/` and `\` and takes the exact segments `.` and
+ * `..` as the file system does (empty and `.` segments dropped, each `..` removing the segment before it, no cap),
+ * and only then folds each surviving segment, so a compatibility form (a fullwidth solidus, a two-dot leader)
+ * never becomes a separator or a dot segment the disk does not see. A leading and a trailing `/` are kept.
+ */
+export function normalisePath(raw: string): string {
+  const s = raw.replace(/\\/g, '/')
+  const out: string[] = []
+  for (const part of s.split('/')) {
+    if (part === '' || part === '.') continue
+    if (part === '..' && out.length > 0 && out[out.length - 1] !== '..') out.pop()
+    else out.push(part)
+  }
+  return `${s.startsWith('/') ? '/' : ''}${out.map(foldSegment).join('/')}${s.endsWith('/') && out.length > 0 ? '/' : ''}`
+}
+
+/**
+ * Where a text is cut into candidates. The cut is for one job: a stray `..` argument (`<name> /../..`) must not
+ * climb into the name beside it. It makes no claim about what a path can hold: a quoted or JSON path holds every
+ * one of these, and the legacy fold and the whole-input resolution in normaliseText still read such a path whole.
+ */
+const PATH_BREAK = /[\s'"`;|&<>()=,]+/
+
+/**
+ * Free text (a shell line, a tool's JSON) as the views a scan reads, joined by spaces: the legacy fold of the whole
+ * text, the text folded as written, the whole text resolved as one path, and each candidate resolved on its
+ * own. Every view only adds names, so a scan over the joined text refuses at least what each view refuses alone.
+ */
+export function normaliseText(text: string): string {
+  const folded = foldSegment(text).replace(/\\/g, '/')
+  const candidates = text.split(PATH_BREAK).filter(c => c !== '').map(normalisePath).join(' ')
+  return [legacyFold(text), folded, normalisePath(text), candidates].join(' ')
+}
+
 export function mentionsFlightFile(text: string): boolean {
-  const n = normalisePath(text)
+  const n = normaliseText(text)
   return FLIGHT_ONLY_FILES.some(f => n.includes(f)) || /_command\/(daily|trackers|fleet)\b/.test(n)
 }
 
 /** True for a file path only Flight writes. */
 export function isFlightOnly(path: string): boolean {
-  const n = normalisePath(path)
-  return FLIGHT_ONLY_FILES.some(f => n === f || n.endsWith(`/${f}`)) || /(^|\/)_command\/fleet\//.test(n)
+  // The legacy fold and the resolver are two views; either one naming the file is enough.
+  return [legacyFold(path), normalisePath(path)].some(n => {
+    const bare = n.endsWith('/') ? n.slice(0, -1) : n
+    return FLIGHT_ONLY_FILES.some(f => bare === f || bare.endsWith(`/${f}`)) || /(^|\/)_command\/fleet\//.test(n)
+  })
 }
 
 /** Folds `a/./b`, `a//b` and `a/x/../b`, keeping case (paths on disk; normalisePath lower-cases for matching). */
@@ -1075,7 +1121,7 @@ export function shellRefusal(role: Role, command: string, protectedBranches: str
   if (APP_HOME.test(command)) return APP_HOME_REFUSAL
   // The share list opens a file to the phone; adding to it is the founder's or Flight's (/share).
   if (/\bshare\.mjs\b/.test(command)) return 'Sharing a file with the phone is the founder\'s or Flight\'s (/share <path>); put the file under "for you to do:" if it should be shared.'
-  if (/_command\/fleet\b/.test(normalisePath(command)) || /\.claude[^/\s]*\/projects\b/.test(command)) return 'The fleet folder and Claude session transcripts are Flight\'s: fleet agents do not read them.'
+  if (/_command\/fleet\b/.test(normaliseText(command)) || /\.claude[^/\s]*\/projects\b/.test(command)) return 'The fleet folder and Claude session transcripts are Flight\'s: fleet agents do not read them.'
   const parsed = tokenize(command)
   if (parsed.commands.some(s => [...s.words, ...s.redirects].some(w => APP_HOME.test(w.text)))) return APP_HOME_REFUSAL
   // The Bash tool's shell is zsh: its $=X, $^X, ${=X} and =cmd expand to words the guard would read as text.
@@ -1123,7 +1169,7 @@ export function shellRefusal(role: Role, command: string, protectedBranches: str
       if (name === 'sed') return !rest.some(w => /^(-[A-Za-z]*[iI]|--in-place)/.test(w.text))
       return true
     })
-    if (!pureRead) return 'fronts.md and today.md are Flight\'s to write.'
+    if (!pureRead) return FLIGHT_REFUSAL
   }
   for (let k = 0; k < parsed.commands.length; k++) {
     const s = parsed.commands[k] as Simple
@@ -1224,6 +1270,16 @@ function atlassianRefusal(tool: string, input: unknown): string | undefined {
 }
 
 /**
+ * Every key a tool writes a Flight-only file through, in one table. A listed tool is judged by those keys
+ * alone; an empty list means the tool carries text only (a brief) and the agent it reaches is guarded when
+ * it acts. A tool missing here is scanned whole in toolRefusal, so a new entry can only allow.
+ */
+const TOOL_PATH_KEYS: Record<string, readonly string[]> = {
+  Edit: ['file_path'], Write: ['file_path'], MultiEdit: ['file_path'], NotebookEdit: ['notebook_path'],
+  Agent: [], SendMessage: [],
+}
+
+/**
  * The refusal for any tool call by a fleet role, if any. `room` is how many agents a Controller's
  * workflow may start, given only while the founder has turned Controller workflows on
  * (/console workflows on); without it a Controller's Workflow call is refused.
@@ -1245,8 +1301,20 @@ export function toolRefusal(role: Role, tool: string, input: unknown, protectedB
   }
   const flat = JSON.stringify(input ?? {})
   if (APP_HOME.test(flat)) return APP_HOME_REFUSAL
-  if (tool !== 'Bash' && (/_command\/fleet\b/.test(normalisePath(flat)) || /\.claude[^/\\"]*\/projects\b/.test(flat))) return 'The fleet folder and Claude session transcripts are Flight\'s: fleet agents do not read them.'
-  if (!['Read', 'Grep', 'Glob', 'Bash'].includes(tool) && mentionsFlightFile(flat)) return 'fronts.md and today.md are Flight\'s to write.'
+  if (tool !== 'Bash' && (/_command\/fleet\b/.test(normaliseText(flat)) || /\.claude[^/\\"]*\/projects\b/.test(flat))) return 'The fleet folder and Claude session transcripts are Flight\'s: fleet agents do not read them.'
+  // A listed tool is judged by the path it acts on, never by the text it carries (new text, a brief).
+  const keys = TOOL_PATH_KEYS[tool]
+  if (keys) {
+    for (const key of keys) {
+      const value = args[key]
+      if (value === undefined) continue
+      const judged = typeof value === 'string' ? value : JSON.stringify(value)
+      if (typeof value === 'string' ? isFlightOnly(judged) : mentionsFlightFile(judged)) return `${FLIGHT_REFUSAL} (refused: ${judged.slice(0, 160)})`
+    }
+    return undefined
+  }
+  // A tool the table does not list keeps the whole-input scan: it may carry a path under a key nobody listed.
+  if (!['Read', 'Grep', 'Glob', 'Bash'].includes(tool) && mentionsFlightFile(flat)) return FLIGHT_REFUSAL
   return undefined
 }
 
