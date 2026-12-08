@@ -143,7 +143,13 @@
     return min < 1440 ? `${Math.floor(min / 60)} h` : `${Math.floor(min / 1440)} d`
   }
 
-  const reportOf = sign => consoles().find(c => c.callSign === sign)?.report ?? {}
+  // The record a call sign names. A kept stood-down record (an ended agent that may still be resumed) can share its sign with the
+  // console staffed after it, and sits first in the list, so the live record wins and a stood-down one is reached only when none is.
+  const recordOf = sign => {
+    const held = consoles().filter(c => c.callSign === sign)
+    return held.find(c => c.status !== 'stood-down') ?? held[0]
+  }
+  const reportOf = sign => recordOf(sign)?.report ?? {}
 
 
   // ---------- views ----------
@@ -250,7 +256,7 @@
       }
       if (!cmds.length) body += '<p class="empty">No command matches.</p>'
     } else if (S.sheet === 'console') {
-      const c = consoles().find(x => x.callSign === S.sel)
+      const c = recordOf(S.sel)
       if (!c) return ''
       const r = reportOf(c.callSign)
       head = `${call(c.callSign)} ${pill(statusOf(c))}`
@@ -258,7 +264,7 @@
         <p class="hint">${esc(c.front)}${c.project ? `/${esc(c.project)}` : ''} · ${esc(c.applied ?? c.model)} · budget ${esc(c.budget)} · ${esc(c.cwd)}</p>
         ${c.status === 'stood-down' ? '<p class="hint">This console is stood down. Staff it again from Flight.</p>' : `<div class="btnrow"><button class="ghost" type="button" data-a="callc">Call</button><button class="ghost" type="button" data-a="retune">Retune</button><button class="danger" type="button" data-a="standdown">Stand down</button></div>`}`
     } else if (S.sheet === 'retune') {
-      const c = consoles().find(x => x.callSign === S.sel)
+      const c = recordOf(S.sel)
       if (!c) return ''
       const t = (S.tune ??= { model: 'sonnet', effort: 'medium' })
       head = `Retune ${call(c.callSign)}`

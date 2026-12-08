@@ -12,6 +12,7 @@ import { workflowCheck } from './workflow'
 import { fleetSelfApproval, isRelayedVerb, protectedFromSpoke, leadingCd, registersWorktree, RELAY_TTL, shellAfter, splitRelayCode, spendRelayCode, toolRefusal, unpinnedGitGh } from './guards'
 import type { CloneScope, RelayCodes } from './guards'
 import { advisoryText, answerWord, askPrompt, asSlots, callSignOf, choiceOf, decisionText, dependentsOf, freeSign, isAsked, isNothing, liveSeat, matchAnswers, migratePoll, newTodos, nextAsks, optionsOf, outcomeText, parseReport, parseStatus, placeSlots, plainReason, POLL_ID, pollId, prSignature, prsIn, sameItem } from './loops'
+import { ACTIVE_STATUS, claimsSign, listState, signsTaken, stoodDownOf, withoutGone } from './seats'
 import type { StoredPollItem } from './loops'
 import type { Role as GuardRole } from './guards'
 
@@ -623,7 +624,7 @@ async function runConsole($: EngineInterface, args: string, fromPerson: boolean)
     return fleet
       .map(c => {
         const a = agents.find(x => x.id === c.agentId)
-        const state = c.status === 'staffed' ? (a?.status ?? 'unknown') : c.status
+        const state = listState(c, agents)
         const ran = c.applied ? `ran ${c.applied}` : c.model
         return `${c.callSign.padEnd(14)} ${state}  ${ran}  ${a?.type ?? '-'}  ${c.project ? `${c.front}/${c.project}` : c.front}  agent ${c.agentId}`
       })
@@ -653,7 +654,7 @@ async function runConsole($: EngineInterface, args: string, fromPerson: boolean)
       ...(model === '-' ? (c.tune?.model ? { model: c.tune.model } : {}) : { model: MODEL_IDS[model] }),
       ...(effort ? { effort } : c.tune?.effort ? { effort: c.tune.effort } : {}),
     }
-    await update($, consoles, list => list.map(x => (x.callSign === c.callSign ? { ...x, tune } : x)))
+    await update($, consoles, list => list.map(x => (x.agentId === c.agentId && x.callSign === c.callSign ? { ...x, tune } : x)))
     const label = `${tune.model ?? 'its model'} ${tune.effort ?? 'its effort'}`
     await log($, 'retune', c.callSign, label)
     return `${c.callSign} retuned to ${label}, from its next model request. /console list shows what its last request ran on.`
@@ -739,7 +740,7 @@ async function runConsole($: EngineInterface, args: string, fromPerson: boolean)
       await log($, verb, c.callSign, `refused: ${sent.reason}`)
       return `${verb === 'dismiss' ? 'Dismissal' : 'Stand-down'} to ${c.callSign} not delivered: ${sent.reason}. It is still listed as staffed.`
     }
-    await update($, consoles, list => list.map(x => (x.callSign === c.callSign ? { ...x, status: 'stood-down' as const } : x)))
+    await update($, consoles, list => list.map(x => (x.agentId === c.agentId && x.callSign === c.callSign ? { ...x, status: 'stood-down' as const } : x)))
     await log($, verb, c.callSign, verb === 'dismiss' ? 'dismissed, nothing written' : 'handoff requested')
     return verb === 'dismiss' ? `${c.callSign} dismissed; nothing is written.` : `${c.callSign}: handoff requested; it stands down once the handoff is written.`
   }
@@ -845,8 +846,6 @@ async function guardScope($: EngineInterface, c: Console, text: string, start: s
 /** Where the engine says a path lands (every link followed), or undefined when it leads nowhere or the engine will not say. */
 const landsAt = ($: EngineInterface) => async (path: string): Promise<string | undefined> =>
   (await $.fs.stat(path, { resolve: true }).catch(() => undefined))?.realPath
-
-const ACTIVE_STATUS = new Set(['pending', 'running', 'waiting'])
 
 /**
  * Who an agent is in the fleet, read live from the engine's own parent chain:
@@ -1009,15 +1008,30 @@ async function staff($: EngineInterface, front: string | undefined, flags: Recor
 
   // Choose and reserve the call sign inside the state write, so two overlapping staff calls cannot take one sign.
   // A sign is taken while a live console holds it, and for good once a console of another scope has had it.
+  // A stood-down record of this scope stays while the engine lists its agent, ended or not, because a message may resume an
+  // ended one and it must still be guarded as a Controller; it holds its sign only while the agent has not ended. Once the
+  // agent has left the list the record is dropped here. The list is read live and only when such a record exists. An
+  // unreadable list counts as unread: every record is kept and holds its sign. A record whose agent is missing from this
+  // snapshot is dropped, so the snapshot is taken just before the write.
+  let listFailed = false
+  const agentsSeen = (await read($, consoles)).some(c => stoodDownOf(c, front, project))
+    ? await $.agent.list().catch(() => {
+      listFailed = true
+      return undefined
+    })
+    : undefined
   let holder: Console | undefined
   let foreign = false
+  let running: Console | undefined
   await update($, consoles, list => {
-    const live = list.filter(c => c.status === 'staffed' || c.status === 'staffing')
-    const elsewhere = new Set(list.filter(c => c.front !== front || c.project !== project).map(c => c.callSign))
-    callSign = freeSign(scope, label, new Set([...live.map(c => c.callSign), ...elsewhere]))
+    const kept = withoutGone(list, front, project, agentsSeen)
+    const live = kept.filter(c => c.status === 'staffed' || c.status === 'staffing')
+    const elsewhere = new Set(kept.filter(c => c.front !== front || c.project !== project).map(c => c.callSign))
+    callSign = freeSign(scope, label, signsTaken(kept, front, project, agentsSeen))
     foreign = elsewhere.has(callSign)
     holder = live.find(c => c.callSign === callSign)
-    if (foreign || holder) return list
+    running = kept.find(c => stoodDownOf(c, front, project) && c.callSign === callSign && claimsSign(c, agentsSeen))
+    if (foreign || holder || running) return list
     name = `console-${callSign.toLowerCase()}`
     siblings = live.filter(c => c.front === front && c.project === project).map(c => c.callSign)
     const reserved: Console = {
@@ -1025,10 +1039,13 @@ async function staff($: EngineInterface, front: string | undefined, flags: Recor
       protectedBranches: [...new Set(spokes.flatMap(x => protectedFromSpoke(x.base)))], cloneHome, cloneFronts,
       model: flags.model ?? 'default', ...(flags.effort ? { tune: { effort: flags.effort } } : {}), staffedAt: new Date().toISOString(), status: 'staffing',
     }
-    return [...list.filter(c => c.callSign !== callSign), reserved]
+    // A stood-down record of an ended agent that is still listed stays beside it under the same call sign, for its guard.
+    return [...kept, reserved]
   })
+  if (listFailed) await log($, 'staff', callSign, 'agent list not read: stood-down records kept, their signs held')
   if (foreign) return `${callSign} already names a console of another front or project; pick another label.`
   if (holder) return `${callSign} is already ${holder.status} (agent ${holder.agentId || 'starting'}). Use /console call ${callSign} <message>.`
+  if (running) return `${callSign} is stood down but its agent ${running.agentId} still runs, and stays guarded as a Controller. Pick another label; this one frees when that agent ends, once it finishes its handoff or is stopped.`
   const mark = label ?? (callSign === callSignOf(scope) ? undefined : callSign.slice(callSignOf(scope).length + 1))
   // Its colour in the app: the one it had before, unless a console staffed earlier holds it.
   await keepSlots($).catch((err: unknown) => log($, 'slots', callSign, `not kept: ${String(err).slice(0, 120)}`))
