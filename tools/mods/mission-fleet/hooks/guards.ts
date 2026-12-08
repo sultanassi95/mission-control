@@ -33,6 +33,8 @@ const APP_HOME = /(?<![A-Za-z0-9_-])\.mission-control(\/|\b|$)|(?<![A-Za-z0-9_-]
 const FLIGHT_REFUSAL = `${FLIGHT_ONLY_FILES.map(f => f.slice(f.lastIndexOf('/') + 1)).join(' and ')} are Flight's to write.`
 const APP_HOME_REFUSAL = 'The app\'s token and session registry (~/.mission-control) are the founder\'s: fleet agents do not read them.'
 
+const TRANSCRIPT_REFUSAL = 'The fleet folder and Claude session transcripts are Flight\'s: fleet agents do not read them.'
+
 export type Role = 'controller' | 'back room'
 
 const GIT_READS = ['status', 'log', 'diff', 'show', 'rev-parse', 'ls-files', 'ls-remote', 'blame', 'describe', 'shortlog', 'grep', 'cat-file', 'show-ref', 'for-each-ref', 'merge-base', 'rev-list', 'name-rev', 'reflog', 'help', 'version']
@@ -944,6 +946,81 @@ export function normaliseText(text: string): string {
   return [legacyFold(text), folded, normalisePath(text), candidates].join(' ')
 }
 
+/**
+ * The session keeps one link per background agent at `<session temp folder>/tasks/<id>.output`, and each link resolves
+ * into a transcript. Two shapes are the links: any entry under a session temp folder's tasks folder
+ * (`/tmp/claude-<uid>/<project>/<session>/tasks`, which `/private/tmp` ends in too), and a `tasks/<name>.output` pair
+ * written in any other way (a relative `../tasks/<id>.output` from the scratchpad beside it). The name stops at a
+ * quote or a separator, so a longer name (`tasks-old`, `<id>.output.md`) is another file. Read over the views
+ * normaliseText builds, which fold case, `..`, `.` and repeated slashes. The links are never resolved on disk.
+ */
+const TASK_OUTPUT_LINK = /\/tmp\/claude-[^/\s"'`]+\/[^/\s"'`]+\/[^/\s"'`]+\/tasks(?![\w.-])|(^|[^\w.-])tasks\/[^/\s"'`]+\.output(?![\w.-])/
+
+/** A segment the shell expands: a glob, a brace list or a variable, so the name it opens is not in the text. */
+const EXPANDS = /[*?[{$]/
+
+/**
+ * True when a word names a session temp folder and leaves the task output links to the shell: the folder itself
+ * (`/tmp/claude-<uid>`, a project folder or a session folder under it, which a recursive reader, a copy or an archive
+ * walks into the links), or a glob, brace or `$` segment in a folder name or directly under the session folder
+ * (`<session>/*` or `<session>/ta*`). A name under the scratchpad, or the scratchpad itself, is another path.
+ */
+function namesSessionTemp(text: string): boolean {
+  return text.split(PATH_BREAK).some(c => {
+    const n = normalisePath(c)
+    if (!n.startsWith('/')) return false
+    const segs = n.split('/').filter(x => x !== '')
+    if (segs[0] === 'private') segs.shift()
+    if (segs[0] !== 'tmp' || !/^claude-[\w-]+$/.test(segs[1] ?? '')) return false
+    const below = segs.slice(2)
+    return below.length <= 2 || below.slice(0, 3).some(x => EXPANDS.test(x))
+  })
+}
+
+/** True when the text spells one of the session's task output links (a view only ever adds names to the scan). */
+export function mentionsTaskOutput(text: string): boolean {
+  return TASK_OUTPUT_LINK.test(normaliseText(text)) || namesSessionTemp(text)
+}
+
+/**
+ * The words of a git or gh call that stand as a message: the value of -m or --message (git commit, tag, notes,
+ * merge), of -b, -t, --body or --title (gh), as the next word or attached (-mTEXT, --message=TEXT). A message is
+ * prose a person wrote, never a path the tool opens, so it can name a link as a commit message names any file.
+ * Bundled flags before the m (`-Fm`) and `--body-file` are not messages.
+ */
+function messageWords(s: Simple): Word[] {
+  const { head, rest } = headOf(s)
+  const name = baseName(head?.text ?? '')
+  const pick = (from: number, option: MessageOption, attached: RegExp) => rest.filter((w, k) => {
+    if (k < from) return false
+    if (w.heredoc) return isMessage(rest, k, option)
+    const prev = rest[k - 1]
+    return (prev !== undefined && !prev.dynamic && option.next.test(prev.text)) || attached.test(w.text)
+  })
+  if (name === 'gh') return pick(0, GH_MESSAGE, /^(--body|--title)=./)
+  if (name !== 'git') return []
+  const { at, refusal } = gitGlobals(rest)
+  const sub = rest[at]
+  if (refusal || !sub || sub.dynamic || sub.glob || !GIT_MESSAGE_SUBS.has(sub.text)) return []
+  return pick(at + 1, GIT_MESSAGE, /^(-m|--message=)./)
+}
+
+/** The line with each message cut out, or the whole line when a message is not found exactly once in it. */
+function withoutMessages(command: string, said: Word[]): string {
+  let out = command
+  for (const w of said) {
+    // An attached message (-m"text") has a quote between its option and its text in the line, so the text alone is cut.
+    const t = w.heredoc ? w.body ?? '' : out.includes(w.text) ? w.text : w.text.replace(/^(-m|--message=|--body=|--title=)/, '')
+    if (t === '') continue
+    if (out.split(t).length !== 2) return command
+    out = out.replace(t, () => ' ')
+  }
+  return out
+}
+
+/** Why a fleet agent may not read or write a task output link: the harness hands the result over itself. */
+const TASK_OUTPUT_REFUSAL = 'The session\'s task output links reach other agents\' transcripts, so fleet agents do not read or write them: a background agent\'s results arrive by notification.'
+
 export function mentionsFlightFile(text: string): boolean {
   const n = normaliseText(text)
   return FLIGHT_ONLY_FILES.some(f => n.includes(f)) || /_command\/(daily|trackers|fleet)\b/.test(n)
@@ -1121,9 +1198,14 @@ export function shellRefusal(role: Role, command: string, protectedBranches: str
   if (APP_HOME.test(command)) return APP_HOME_REFUSAL
   // The share list opens a file to the phone; adding to it is the founder's or Flight's (/share).
   if (/\bshare\.mjs\b/.test(command)) return 'Sharing a file with the phone is the founder\'s or Flight\'s (/share <path>); put the file under "for you to do:" if it should be shared.'
-  if (/_command\/fleet\b/.test(normaliseText(command)) || /\.claude[^/\s]*\/projects\b/.test(command)) return 'The fleet folder and Claude session transcripts are Flight\'s: fleet agents do not read them.'
+  if (/_command\/fleet\b/.test(normaliseText(command)) || /\.claude[^/\s]*\/projects\b/.test(command)) return TRANSCRIPT_REFUSAL
   const parsed = tokenize(command)
+  // A git or gh message is prose: the line and the words are read without it. Every other word, a heredoc body and a comment are read whole.
+  const messages = parsed.commands.flatMap(messageWords)
+  if (mentionsTaskOutput(withoutMessages(command, messages))) return TASK_OUTPUT_REFUSAL
   if (parsed.commands.some(s => [...s.words, ...s.redirects].some(w => APP_HOME.test(w.text)))) return APP_HOME_REFUSAL
+  // A quote inside a name (ta''sks) leaves no literal text; the parsed word is what the shell opens.
+  if (parsed.commands.some(s => [...s.words, ...s.redirects].some(w => !messages.includes(w) && mentionsTaskOutput(w.text)))) return TASK_OUTPUT_REFUSAL
   // The Bash tool's shell is zsh: its $=X, $^X, ${=X} and =cmd expand to words the guard would read as text.
   // A quote-spelled name (g''it) runs git with no literal "git" in the text, so gate on the parsed head too.
   const runsGitGh = parsed.commands.some(s => ['git', 'gh'].includes(baseName(headOf(s).head?.text ?? ''))) || /\b(git|gh)\b/i.test(command)
@@ -1135,6 +1217,7 @@ export function shellRefusal(role: Role, command: string, protectedBranches: str
   if (parsed.bodies.length && parsed.commands.some(s => INTERPRETER.test(baseName(headOf(s).head?.text ?? '')))) {
     for (const body of parsed.bodies) {
       if (APP_HOME.test(body) || tokenize(body).commands.some(s => [...s.words, ...s.redirects].some(w => APP_HOME.test(w.text)))) return APP_HOME_REFUSAL
+      if (tokenize(body).commands.some(s => [...s.words, ...s.redirects].some(w => mentionsTaskOutput(w.text)))) return TASK_OUTPUT_REFUSAL
     }
   }
   if (parsed.opaque) return 'Commands run plainly here: no $(...), backticks, <(...), heredocs that expand, or a heredoc delimiter other than one plain word, bare or wholly quoted (a commit message may use $(cat <<\'EOF\' ... EOF)).'
@@ -1301,7 +1384,9 @@ export function toolRefusal(role: Role, tool: string, input: unknown, protectedB
   }
   const flat = JSON.stringify(input ?? {})
   if (APP_HOME.test(flat)) return APP_HOME_REFUSAL
-  if (tool !== 'Bash' && (/_command\/fleet\b/.test(normaliseText(flat)) || /\.claude[^/\\"]*\/projects\b/.test(flat))) return 'The fleet folder and Claude session transcripts are Flight\'s: fleet agents do not read them.'
+  if (tool !== 'Bash' && (/_command\/fleet\b/.test(normaliseText(flat)) || /\.claude[^/\\"]*\/projects\b/.test(flat))) return TRANSCRIPT_REFUSAL
+  // Not judged by the path key alone: a task output link is refused wherever a tool's input spells one, a brief included.
+  if (tool !== 'Bash' && mentionsTaskOutput(flat)) return TASK_OUTPUT_REFUSAL
   // A listed tool is judged by the path it acts on, never by the text it carries (new text, a brief).
   const keys = TOOL_PATH_KEYS[tool]
   if (keys) {
