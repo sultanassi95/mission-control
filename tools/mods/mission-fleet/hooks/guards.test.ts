@@ -2315,8 +2315,7 @@ test('a call earlier on the line that changes the folder a git or gh call is pin
   expect(S('rm -rf /w/fronts/acme/x && ln -s /w/fronts/globex /w/fronts/acme/x && git -C /w/fronts/acme/x commit -m y')).toContain('rm /w/fronts/acme/x changes the folder your call is pinned to')
   expect(S('rmdir /w/fronts/acme/x && mv /w/fronts/acme/out /w/fronts/acme/x && git -C /w/fronts/acme/x commit -m y')).toContain('rmdir /w/fronts/acme/x changes the folder your call is pinned to')
   expect(S('rmdir /w/fronts/acme/y && ln -s /w/fronts/globex /w/fronts/acme/y && cd /w/fronts/acme/y && git commit -m z')).toContain('changes the folder your call is pinned to')
-  expect(S('cp -r /w/fronts/globex/sub /w/fronts/acme/x && git -C /w/fronts/acme/x status')).toContain('cp /w/fronts/acme/x changes the folder your call is pinned to')
-  // A folder above the pin counts, and a relative operand is taken from the pin.
+  // A folder above the pin counts, and a relative operand is taken from the cwd the line has at that command.
   expect(S('rm -rf /w/fronts/acme && git -C /w/fronts/acme/x status')).toContain('rm /w/fronts/acme changes the folder')
   expect(S('rm -rf /w/fronts/acme/x/.. && git -C /w/fronts/acme/x status')).toContain('changes the folder')
   expect(S('cd /w/fronts/acme/x && rm -rf . && git status')).toContain('rm . changes the folder')
@@ -2326,6 +2325,77 @@ test('a call earlier on the line that changes the folder a git or gh call is pin
   expect(S('rm -rf /w/fronts/acme/x/build && git -C /w/fronts/acme/x status')).toBeUndefined()
   expect(S('mv /w/fronts/acme/y/a /w/fronts/acme/y/b && git -C /w/fronts/acme/x status')).toBeUndefined()
   expect(S('rm /tmp/scratch.log && git -C /w/fronts/acme status')).toBeUndefined()
-  expect(S('rm -rf $DIR && git -C /w/fronts/acme status')).toBeUndefined()
   expect(AS_TEXT('rm -rf /w/fronts/acme/x && ln -s /w/fronts/globex /w/fronts/acme/x && git -C /w/fronts/acme/x commit -m y')).toBeUndefined()
+})
+
+// The disk the cwd and fail-closed cases run against: the pin and the folders around it exist when the hook runs.
+const SWAP_DISK = fakeDisk([...ACME_DISK, '/w/fronts/acme/x', '/w/fronts/acme/pin', '/w/fronts/acme/other', '/w/fronts/acme/other/deep'], ACME_LINKS)
+const SW = (cmd: string) => LANDS(cmd, SWAP_DISK)
+const CHANGES = 'changes the folder your call is pinned to'
+
+test('a relative operand of a folder change is taken from the cwd the line has at that command, not from the pin', () => {
+  // The cd to the pin comes last, so ../../pin is the pin from where the line is when rm and ln run.
+  expect(SW('cd /w/fronts/acme/other/deep && rm -rf ../../pin && ln -s /w/fronts/globex ../../pin && cd /w/fronts/acme/pin && git push origin feat/x')).toContain(CHANGES)
+  expect(SW('cd /w/fronts/acme/other/deep && mv ../../pin ../../gone && cd /w/fronts/acme/pin && git status')).toContain(CHANGES)
+  // Controls: beside the pin, or inside it, from the same cwd.
+  expect(SW('cd /w/fronts/acme/other/deep && rm -rf ../build && cd /w/fronts/acme/pin && git status')).toBeUndefined()
+  expect(SW('cd /w/fronts/acme/other/deep && rm -rf ../../pin/build && cd /w/fronts/acme/pin && git status')).toBeUndefined()
+  // With no cd on the line the shell is where the scope is, or where the engine says (start).
+  expect(SW('rm -rf ../acme/x && git -C /w/fronts/acme/x status')).toContain(CHANGES)
+  expect(shellRefusal('controller', 'rm -rf ../x && git -C /w/fronts/acme/x status', [], '/w/fronts/acme', ACME_SCOPE, '/w/fronts/acme/sub', ['/w/fronts/acme-wt'], SWAP_DISK)).toContain(CHANGES)
+  // A cwd the guard cannot follow (a subshell, a pipe) refuses a relative operand of a folder change.
+  expect(SW('(cd /w/fronts/acme/other/deep && rm -rf ../../pin) && git -C /w/fronts/acme/pin status')).toContain('cannot read')
+  expect(SW('cd /w/fronts/acme/other/deep | cat && rm -rf ../../pin && git -C /w/fronts/acme/pin status')).toContain('cannot read')
+})
+
+test('a folder change before a pinned call whose operand the guard cannot read refuses, and its option words are skipped', () => {
+  // A variable, a glob that could match the pin or a folder above it, and a tilde.
+  expect(SW('rm -rf $DIR && git -C /w/fronts/acme/x status')).toContain('cannot read')
+  expect(SW('rm -rf "$DIR/x" && git -C /w/fronts/acme/x status')).toContain('cannot read')
+  expect(SW('rm -rf /w/fronts/acme/* && git -C /w/fronts/acme/x status')).toContain('cannot read')
+  expect(SW('rm -rf *.log && git -C /w/fronts/acme/x status')).toContain('cannot read')
+  expect(SW('mv /w/fronts/acme/x* /w/elsewhere && git -C /w/fronts/acme/x status')).toContain('cannot read')
+  expect(SW('rm -rf ~/x && git -C /w/fronts/acme/x status')).toContain('cannot read')
+  // A glob below the pin, or beside it in another folder, matches nothing that is the pin or above it.
+  expect(SW('rm -rf /w/fronts/acme/x/*.tmp && git -C /w/fronts/acme/x status')).toBeUndefined()
+  expect(SW('cd /w/fronts/acme/x && rm -rf build/* && git status')).toBeUndefined()
+  expect(SW('rm -rf /w/fronts/globex/sub/* && git -C /w/fronts/acme/x status')).toBeUndefined()
+  // Option words are skipped: they name no folder.
+  expect(SW('rm -rf --one-file-system /w/fronts/acme/x/build && git -C /w/fronts/acme/x status')).toBeUndefined()
+  // A command name built from a variable is refused earlier on the line, by VARIABLE_COMMAND (guards.ts, the head check).
+  expect(SW('$RM -rf /w/fronts/acme/x && git -C /w/fronts/acme/x status')).toContain('never a command name built from a variable')
+})
+
+test('a writer before a pinned call is judged by what it can do to the pin folder, and an unlisted writer fails closed', () => {
+  // These can remove, rename or replace the folder, or a folder above it.
+  for (const line of [
+    'ln -sfn /w/fronts/globex /w/fronts/acme/x',
+    'unlink /w/fronts/acme/x',
+    'find /w/fronts/acme/x -delete',
+    'find /w/fronts/acme -name x -exec rm -rf {} +',
+    'rsync -a --delete /w/fronts/globex/ /w/fronts/acme/',
+    'tar -x -C /w/fronts/acme -f out.tar',
+    'unzip -o out.zip -d /w/fronts/acme',
+    'ditto /w/fronts/globex /w/fronts/acme',
+    'install -d /w/fronts/acme/..',
+    'chmod -R u+w /w/fronts/acme/x',
+  ]) expect(`${line} -> ${SW(`${line} && git -C /w/fronts/acme/x status`) ?? 'allowed'}`).toContain(CHANGES)
+  // These write into the pin and cannot replace it, so a destination that is the pin or inside it passes: a copy into
+  // a folder leaves the folder where it is.
+  for (const line of [
+    'cp x.txt /w/fronts/acme/x',
+    'cp -r /w/fronts/globex/sub /w/fronts/acme/x',
+    'rsync -a --delete /w/fronts/globex/ /w/fronts/acme/x/',
+    'install -d /w/fronts/acme/x/build',
+    'tar -x -C /w/fronts/acme/x -f out.tar',
+    'unzip -o out.zip -d /w/fronts/acme/x',
+    'ditto /w/fronts/globex /w/fronts/acme/x',
+    'find /w/fronts/acme/x -name y',
+    'ls /w/fronts/acme/x',
+    'cat /w/fronts/acme/x/README.md',
+    'mkdir -p /w/fronts/acme/x/build',
+    'touch /w/fronts/acme/x/y',
+  ]) expect(`${line} -> ${SW(`${line} && git -C /w/fronts/acme/x status`) ?? 'allowed'}`).toBe(`${line} -> allowed`)
+  expect(SW('cd /w/fronts/acme/x && cp x.txt . && git add x.txt')).toBeUndefined()
+  expect(SW('cd /w/fronts/acme/x && ls . && git status')).toBeUndefined()
 })

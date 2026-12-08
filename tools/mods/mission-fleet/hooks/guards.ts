@@ -996,25 +996,86 @@ function landingRefusal(paths: readonly string[], resolve: PathResolver, scope: 
   return undefined
 }
 
-/** Programs that move, replace or remove a folder or make a link, which a pin must not depend on earlier on its own line. */
-const CHANGES_FOLDERS = new Set(['ln', 'mv', 'rm', 'rmdir', 'cp'])
+/**
+ * Programs whose operands are only read, printed or created, or that the guard judges on their own line (git, gh):
+ * none removes, renames or replaces a folder, so an operand that names the pin or a folder above it is no change.
+ * `mkdir` and `touch` make or stamp a folder that is there already; `sed` and `awk` write files, never folders.
+ */
+const FOLDER_SAFE = new Set([...READERS, ...PURE_READERS, 'gh', 'cd', 'echo', 'printf', 'true', 'false', 'test', '[', 'pwd', 'mkdir', 'touch', 'sleep', 'date', 'tee'])
+
+/**
+ * Programs that copy or extract into a destination folder: onto the pin itself, or into a folder inside it, they
+ * write beneath the folder and leave it where it is (`cp x.txt .`, `rsync -a --delete /out/ <pin>/`, `tar -x -C <pin>`,
+ * `unzip -d <pin>`, `ditto src <pin>`, `install -d <pin>`). A folder above the pin is not safe: `rsync --delete` there
+ * removes the pin, and an archive extracted there can replace it with a link.
+ */
+const WRITES_INTO = new Set(['cp', 'install', 'rsync', 'tar', 'unzip', 'ditto'])
+
+/**
+ * Programs that can remove, rename or replace a folder: rm, rmdir, unlink, mv, ln (`ln -sfn` over a link), find with an
+ * action, and WRITES_INTO above a pin. Their operands the guard cannot read (a variable, a glob that could match the
+ * pin, a tilde, a relative path from a cwd it cannot follow) refuse. Any other program with a literal operand on the pin
+ * or above it refuses too: an unlisted writer fails closed.
+ */
+const CHANGES_FOLDERS = new Set(['rm', 'rmdir', 'unlink', 'mv', 'ln', 'find', ...WRITES_INTO])
+const FIND_ACTIONS = new Set(['-delete', '-exec', '-execdir', '-ok', '-okdir'])
+/** External programs, which run as a child of the shell and cannot move its directory, beside the ones in STAYS. */
+const CHILD_PROGRAMS = new Set(['ln', 'rmdir', 'unlink', ...WRITES_INTO])
 
 /**
  * The refusal for a call earlier on a git or gh call's line that changes the folder the call is pinned to, or one
  * above it (`rm -rf A/x && ln -s <out> A/x && git -C A/x commit`): the disk was read before that ran, so what the
  * guard resolved is not what git will find. A folder inside the pin (`rm -rf node_modules && git status`) is no
- * such change. Only operands written literally are read; a relative one is taken from the pin.
+ * such change. A relative operand is taken from the cwd the line has at that command: `scope` or `start` where the
+ * line begins, then each `cd` before it; where that cannot be followed, a relative operand of a folder change refuses.
+ * What it does not see: a program the line runs by path (`./swap`), and a background job an earlier call started.
  */
-function changesPinWay(commands: Simple[], index: number, found: Pin): string | undefined {
+function changesPinWay(commands: Simple[], index: number, found: Pin, scope: string, start?: string): string | undefined {
   const spellings = [found.dir, ...found.paths.map(foldPath)]
+  const compound = commands.some(s => s.sep === '(' || s.sep === ')' || SHELL_KEYWORDS.has(s.words[0]?.text ?? ''))
+  let cwd: string | undefined = compound ? undefined : start?.startsWith('/') ? foldPath(start) : scope
+  const refuse = (name: string, operand: string, why: string) =>
+    `${name} ${operand} ${why}, and it runs before your call pinned to ${found.dir} runs, so where that folder lands on disk cannot be judged. Run it as a separate command first.`
   for (let j = 0; j < index; j++) {
-    const { head, rest } = headOf(commands[j] as Simple)
-    if (!head || head.dynamic || head.glob || !CHANGES_FOLDERS.has(baseName(head.text))) continue
+    const s = commands[j] as Simple
+    const { head, rest } = headOf(s)
+    if (!head || head.dynamic || head.glob) continue
+    const name = baseName(head.text)
+    if (name === 'cd') {
+      const joined = j === 0 || THEN.has((commands[j - 1] as Simple).sep)
+      const to = rest[0]
+      cwd = cwd !== undefined && to !== undefined && rest.length === 1 && joined && !['|', '|&', '&'].includes(s.sep) ? cdTo(cwd, to) : undefined
+      continue
+    }
+    const acts = name === 'find' ? rest.some(w => FIND_ACTIONS.has(w.text)) : CHANGES_FOLDERS.has(name)
+    const here = cwd
+    if (!(staysPut(head) || CHILD_PROGRAMS.has(name) || FOLDER_SAFE.has(name))) cwd = undefined
+    if (FOLDER_SAFE.has(name) || (name === 'find' && !acts)) continue
     for (const operand of rest) {
-      if (operand.dynamic || operand.glob || operand.text.startsWith('-')) continue
-      const folded = foldPath(operand.text.startsWith('/') ? operand.text : `${found.dir}/${operand.text}`)
-      if (spellings.some(p => p === folded || p.startsWith(`${folded}/`) || folded === '/')) {
-        return `${baseName(head.text)} ${operand.text} changes the folder your call is pinned to (${found.dir}), or one above it, before the call runs, so where it lands on disk cannot be judged. Run it as a separate command first.`
+      if (operand.text.startsWith('-')) continue
+      const unread = operand.dynamic || operand.text.startsWith('~')
+      const meta = operand.glob ? operand.text.search(/[*?[{]/) : -1
+      if (unread) {
+        if (acts) return refuse(name, operand.text, 'has an operand the guard cannot read (a variable or a tilde)')
+        continue
+      }
+      // A glob names the children of the folder before it: the pin, or one above it, only when that folder is above the pin.
+      const literal = meta >= 0 ? operand.text.slice(0, operand.text.slice(0, meta).lastIndexOf('/') + 1) : operand.text
+      if (meta >= 0 && operand.text.slice(meta).includes('..')) {
+        if (acts) return refuse(name, operand.text, 'has a glob with a .. after it, which the guard cannot read')
+        continue
+      }
+      if (!literal.startsWith('/') && here === undefined) {
+        if (acts) return refuse(name, operand.text, 'is a relative path from a folder the guard cannot read (it cannot follow the line\'s cd)')
+        continue
+      }
+      const folded = foldPath(literal.startsWith('/') ? literal : `${here}/${literal}`)
+      const above = folded === '/' || spellings.some(p => p.startsWith(`${folded}/`))
+      const onPin = spellings.includes(folded)
+      if (meta >= 0 ? above && acts : above || (onPin && !WRITES_INTO.has(name))) {
+        return meta >= 0
+          ? refuse(name, operand.text, 'has a glob the guard cannot read, which could match the pin or a folder above it')
+          : `${name} ${operand.text} changes the folder your call is pinned to (${found.dir}), or one above it, before the call runs, so where it lands on disk cannot be judged. Run it as a separate command first.`
       }
     }
   }
@@ -1616,7 +1677,7 @@ export function shellRefusal(role: Role, command: string, protectedBranches: str
       const outside = outsideScope(dir, scope, role === 'controller' ? clone : undefined, worktrees)
       if (outside && !(cloning && isFrontFolder(dir, clone))) return outside
       // The folder as text is in scope; where it lands on disk must be too (a link, a folder that is not there).
-      const moved = resolve && found ? changesPinWay(parsed.commands, k, found) : undefined
+      const moved = resolve && found ? changesPinWay(parsed.commands, k, found, scope, start) : undefined
       if (moved) return moved
       const lands = resolve && found ? landingRefusal(found.paths, resolve, scope, role === 'controller' ? clone : undefined, worktrees, cloning && isFrontFolder(dir, clone)) : undefined
       if (lands) return lands
