@@ -441,6 +441,13 @@ refusedAt('a spelling only an interpreter reads is refused', [
 refusedAt('--resolve to this Mac at an app port is refused', [
   'curl --resolve example.org:4777:127.0.0.1 http://example.org:4777/', 'curl --resolve example.org:4777:[::1] http://example.org:4777/',
   'curl --resolve example.org:4780:10.0.0.5,127.0.0.2 http://example.org:4780/', 'curl --resolve example.org:4790:[::ffff:127.0.0.1] http://example.org:4790/',
+  'curl --resolve example.org:4777:[0:0:0:0:0:0:0:1] http://example.org:4777/',
+])
+// The address is read as any host is, so every spelling of this Mac connects the same way: curl takes a short, hex, octal or single-number address and the resolver reads it as 127.0.0.1.
+refusedAt('--resolve to this Mac written as a number is refused', [
+  'curl --resolve app.example:4777:127.1 http://app.example:4777/state.json', 'curl --resolve app.example:4777:0x7f000001 http://app.example:4777/state.json',
+  'curl --resolve app.example:4777:0177.0.0.1 http://app.example:4777/state.json', 'curl --resolve app.example:4777:2130706433 http://app.example:4777/state.json',
+  'curl --resolve app.example:4777:0 http://app.example:4777/state.json', 'curl --resolve app.example:4780:10.0.0.5,0x7f.1 http://app.example:4780/',
 ])
 // A variable's value is unreadable: an app port after one is refused, in the line or inside a quoted string.
 refusedAt('an app port after a value the guard cannot read is refused', [
@@ -464,7 +471,8 @@ test('the app\'s port on a host that is not this Mac, and this Mac on another po
     // 0/8 other than 0.0.0.0 is no address a service answers on, and a name that only ends in a spelling is its own host: no longer refused (the pattern that refused them is gone).
     'curl http://0.1:4777/', 'curl http://0.1.2.3:4780/', 'curl http://xlocalhost:4777/', 'curl http://1127.0.0.1:4777/',
     // A variable at another port, and --resolve to a host on the network or at another port.
-    'curl http://$H:3000/', 'curl --resolve example.org:4777:10.0.0.5 http://example.org:4777/', 'curl --resolve example.org:3000:127.0.0.1 http://example.org:3000/',
+    'curl http://$H:3000/', 'curl --resolve example.org:4777:10.0.0.5 http://example.org:4777/', 'curl --resolve example.org:4777:0x0a000005 http://example.org:4777/',
+    'curl --resolve example.org:4777:134744072 http://example.org:4777/', 'curl --resolve example.org:4777:0.1.2.3 http://example.org:4777/', 'curl --resolve example.org:3000:127.0.0.1 http://example.org:3000/',
     'rg -n foo guards.ts:4780:12',
   ]) expect(`${cmd} -> ${C(cmd) ?? 'allowed'}`).toBe(`${cmd} -> allowed`)
 })

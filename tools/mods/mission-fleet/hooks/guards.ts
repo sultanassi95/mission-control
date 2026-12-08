@@ -311,18 +311,21 @@ function hostBefore(text: string, colon: number): { host: string; opens: boolean
   try { return { host: decodeURIComponent(run), opens } } catch { return { host: run, opens } }
 }
 
-/** True when a host written before an app port is this Mac as the app answers on it (not the rest of 0/8), a bare number counting only where `opens`. */
-function appHost(host: string, opens: boolean): boolean {
-  const kind = thisMacKind(host)
-  if (kind !== 'loopback' && kind !== 'unspecified') return false
-  return opens || !NUMBER_LABEL.test(host.toLowerCase().replace(/\.+$/, ''))
+/** True for the kinds of this Mac the app answers on: loopback and 0.0.0.0 or ::, not the rest of 0/8. */
+function answersApp(kind: MacKind | undefined): boolean {
+  return kind === 'loopback' || kind === 'unspecified'
 }
 
-/** True when the address written after `HOST:PORT:` (curl --resolve, a list split on commas) is this Mac: a plain a.b.c.d or a bracketed IPv6. */
+/** True when a host written before an app port is this Mac as the app answers on it, a bare number counting only where `opens`. */
+function appHost(host: string, opens: boolean): boolean {
+  return answersApp(thisMacKind(host)) && (opens || !NUMBER_LABEL.test(host.toLowerCase().replace(/\.+$/, '')))
+}
+
+/** True when the address written after `HOST:PORT:` (curl --resolve, a list split on commas, IPv6 in brackets) is this Mac, read by the one model every host is. */
 function resolveAddressIsMac(after: string): boolean {
   return (after.split(/[\s'"]/)[0] ?? '').split(',').some(a => {
-    const v6 = /^\+?\[([^\]]*)\]$/.exec(a)?.[1]
-    return v6 !== undefined ? ipv6MacKind(v6) !== undefined : QUAD.test(a.replace(/^\+/, '')) && appHost(a.replace(/^\+/, ''), true)
+    const address = a.replace(/^\+/, '')
+    return answersApp(thisMacKind(/^\[.*\]$/.test(address) ? address.slice(1, -1) : address))
   })
 }
 
