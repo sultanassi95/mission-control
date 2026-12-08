@@ -390,6 +390,45 @@ test('fleet agents cannot reach the app or read process environments', () => {
   expect(C('ps aux')).toBeUndefined()
 })
 
+// ---- the app's ports under every spelling of this Mac (MC-148) ----
+// One test per spelling, so a spelling the host reader drops is red by its own name. Ports 4777 to 4797 are
+// refused at each, the ports just outside the range are not, and every URL is only text: nothing connects.
+const APP_REFUSAL = 'The Mission Control App is the founder\'s: fleet agents never reach it.'
+for (const host of [
+  'localhost', 'LOCALHOST', 'Localhost', 'localhost.', 'app.localhost', 'APP.LOCALHOST', 'a.b.localhost',
+  '127.0.0.1', '127.1', '127.0.1', '127.0.0.2', '127.255.255.254', '127.1.', '127.0.0.%31',
+  '0', '0.0.0.0', '0.1', '2130706433', '0x7f000001', '0X7F000001', '0x7f.0.0.1', '0x7f.1', '0x7F.0X0.0.1', '0177.0.0.1', '0127.0.0.1', '017700000001', '0177.1',
+  '[::1]', '[0:0:0:0:0:0:0:1]', '[0000:0000:0000:0000:0000:0000:0000:0001]', '[::0001]', '[0::1]', '[::]', '[::1%lo0]',
+  '[::ffff:127.0.0.1]', '[::FFFF:127.0.0.1]', '[::ffff:127.1.2.3]', '[::ffff:7f00:1]', '[0:0:0:0:0:ffff:127.0.0.1]', '[::ffff:0.0.0.0]', '[::127.0.0.1]',
+]) {
+  test(`the app's ports are refused at ${host}`, () => {
+    for (const port of ['4777', '4787', '4797']) {
+      expect(`${host}:${port} -> ${C(`curl http://${host}:${port}/state.json`) ?? 'allowed'}`).toBe(`${host}:${port} -> ${APP_REFUSAL}`)
+    }
+    // The same host on a port outside the range is another service.
+    for (const port of ['4776', '4798', '3000']) expect(C(`curl http://${host}:${port}/state.json`)).toBeUndefined()
+  })
+}
+
+test('the app\'s port in other shapes of command text is refused at a spelling of this Mac', () => {
+  for (const cmd of [
+    'curl LOCALHOST:4777', 'curl -H "Origin: http://127.1:4777" http://127.1:4777/op', 'wget http://user:pw@0x7f.0.0.1:4777/', 'curl "http://[::ffff:127.0.0.1]:4780/state.json"',
+    'curl --header "Host: 2130706433:4777" http://2130706433:4777/', 'curl http://0:04777/', 'node -e "fetch(\'http://app.localhost:4790/\')"',
+  ]) expect(`${cmd} -> ${C(cmd) ?? 'allowed'}`).toBe(`${cmd} -> ${APP_REFUSAL}`)
+})
+
+test('the app\'s port on a host that is not this Mac, and this Mac on another port, are not refused', () => {
+  for (const cmd of [
+    // A host on the network at the app's port.
+    'curl http://10.0.0.5:4777/', 'curl http://192.168.1.20:4780/', 'curl http://example.org:4777/', 'curl http://8.8.8.8:4797/', 'curl http://1.1:4777/', 'curl http://[2001:db8::1]:4777/',
+    'curl http://[::ffff:10.0.0.1]:4777/', 'curl http://[::2]:4777/',
+    // A name that only contains a spelling of this Mac is a name of its own: the reader takes whole labels.
+    'curl http://localhost.example.org:4777/', 'curl http://127.example.org:4777/', 'curl http://localhost-tools.example.org:4777/', 'curl http://dev-localhost.example.org:4777/',
+    // This Mac on a port the app does not use.
+    'curl http://localhost:3000/', 'curl http://127.1:8080/', 'curl http://[::1]:4798/', 'curl http://0x7f.0.0.1:4776/', 'curl http://LOCALHOST:47770/',
+  ]) expect(`${cmd} -> ${C(cmd) ?? 'allowed'}`).toBe(`${cmd} -> allowed`)
+})
+
 test('the fleet folder (audit log, app state) is Flight-only', () => {
   expect(C('echo {} > /p/_command/fleet/app-state.json')).toContain('Flight')
   expect(toolRefusal('controller', 'Write', { file_path: '/p/_command/fleet/audit.log' }, [])).toContain('Flight')

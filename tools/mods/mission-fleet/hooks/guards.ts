@@ -167,10 +167,98 @@ function hostRefusal(source: string, host: string): string | undefined {
   // As URL parsers read a host: when its last label is a number (decimal, or hex led by 0x), it is an address.
   const numeric = /^(?:0x[0-9a-f]*|[0-9]+)$/.test(h.slice(h.lastIndexOf('.') + 1))
   if (numeric && !QUAD.test(h)) return `${source} writes its host as a number other than a.b.c.d, a spelling that can name this Mac (127.1 is 127.0.0.1)`
-  if (h === 'localhost' || h.endsWith('.localhost') || (numeric && /^(?:127|0)\./.test(h))) {
+  if (readsAsThisMac(h)) {
     return `${source} names this Mac (localhost, 127.x.x.x or 0.x.x.x): a clone from it reads this Mac's own folders and services`
   }
   return undefined
+}
+
+const NUMBER_PART = '(?:0x[0-9a-f]*|[0-9]+)'
+const NUMERIC_HOST = new RegExp(`^(?:${NUMBER_PART}\\.){0,3}${NUMBER_PART}$`)
+
+/** The values one part of a numeric host can take: hex after 0x, octal after a leading 0 (and decimal too, which getaddrinfo reads), else decimal. */
+function partValues(part: string): number[] {
+  if (part.startsWith('0x')) return [part.length === 2 ? 0 : parseInt(part.slice(2), 16)]
+  const values = [parseInt(part, 10)]
+  if (part.length > 1 && part.startsWith('0') && /^[0-7]+$/.test(part)) values.push(parseInt(part, 8))
+  return values
+}
+
+/** True when a numeric host, read as inet_aton does (1 to 4 parts, the last filling the rest), is in 127/8 or 0/8 under any reading. */
+function numericThisMac(h: string): boolean {
+  if (!NUMERIC_HOST.test(h)) return false
+  const parts = h.split('.')
+  let readings: number[] = [0]
+  parts.forEach((part, i) => {
+    const last = i === parts.length - 1
+    const room = last ? 256 ** (4 - i) : 256
+    const weight = last ? 1 : 256 ** (3 - i)
+    readings = readings.flatMap(sum => partValues(part).filter(v => v < room).map(v => sum + v * weight))
+  })
+  return readings.some(address => [127, 0].includes(Math.floor(address / 256 ** 3)))
+}
+
+/** The eight 16-bit groups of an IPv6 literal (a zone after % dropped, a dotted IPv4 tail read as two groups), or undefined when it is not one. */
+function ipv6Groups(literal: string): number[] | undefined {
+  let s = literal.split('%')[0] ?? ''
+  const dotted = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(s)
+  if (dotted) {
+    const [a, b, c, d] = dotted.slice(1).map(Number) as [number, number, number, number]
+    if ([a, b, c, d].some(n => n > 255)) return undefined
+    s = `${s.slice(0, dotted.index)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`
+  }
+  const halves = s.split('::')
+  if (halves.length > 2) return undefined
+  const side = (t: string) => (t === '' ? [] : t.split(':'))
+  const head = side(halves[0] ?? '')
+  const tail = halves.length === 2 ? side(halves[1] ?? '') : []
+  const room = 8 - head.length - tail.length
+  if (halves.length === 1 ? room !== 0 : room < 1) return undefined
+  const groups = [...head, ...Array<string>(halves.length === 2 ? room : 0).fill('0'), ...tail]
+  return groups.every(g => /^[0-9a-f]{1,4}$/.test(g)) ? groups.map(g => parseInt(g, 16)) : undefined
+}
+
+/** True for an IPv6 literal that is this Mac: ::, ::1, and ::ffff:a.b.c.d or ::a.b.c.d where the address is in 127/8 or 0/8, in any spelling. */
+function ipv6ThisMac(literal: string): boolean {
+  const g = ipv6Groups(literal)
+  if (!g || !g.slice(0, 5).every(n => n === 0)) return false
+  const v4First = (g[6] ?? 0) >> 8
+  if (g[5] === 0xffff) return v4First === 127 || v4First === 0
+  return g[5] === 0 && (v4First === 127 || (g[6] === 0 && (g[7] ?? 0) <= 1))
+}
+
+/**
+ * True when a host written anywhere (a clone source, a URL in a command) names this Mac, in any
+ * spelling the resolver or curl reads as it: localhost and *.localhost in any case, any number
+ * written as inet_aton reads it (127.1, 0, 2130706433, 0x7f.0.0.1, 0177.0.0.1: 127/8 and 0/8), and
+ * IPv6 loopback and IPv4-mapped forms. A host is whole labels, so localhost.example.org is not it.
+ */
+function readsAsThisMac(host: string): boolean {
+  const h = host.toLowerCase().replace(/\.+$/, '')
+  if (h.includes(':')) return ipv6ThisMac(h)
+  return h === 'localhost' || h.endsWith('.localhost') || numericThisMac(h)
+}
+
+/** The host written just before the colon at `colon`: the bracket's text for [IPv6], else the run of host characters, percent-decoded as curl reads it. */
+function hostBefore(text: string, colon: number): string | undefined {
+  if (text[colon - 1] === ']') {
+    const open = text.lastIndexOf('[', colon - 1)
+    return open < 0 ? undefined : text.slice(open + 1, colon - 1)
+  }
+  let start = colon
+  while (start > 0 && /[A-Za-z0-9._%-]/.test(text[start - 1] ?? '')) start--
+  const run = text.slice(start, colon)
+  if (run === '') return undefined
+  try { return decodeURIComponent(run) } catch { return run }
+}
+
+/** True when a command writes the Mission Control App's port (4777 to 4797) after a host that is this Mac, in any spelling. */
+function namesAppPort(command: string): boolean {
+  for (const m of command.matchAll(/:0*47(?:7[7-9]|8[0-9]|9[0-7])(?![A-Za-z0-9_])/g)) {
+    const host = hostBefore(command, m.index)
+    if (host !== undefined && readsAsThisMac(host)) return true
+  }
+  return false
 }
 
 /** True when a path has a `..` after a folder name: the disk resolves that `..` from wherever a link there points. */
@@ -1696,7 +1784,7 @@ export function shellRefusal(role: Role, command: string, protectedBranches: str
     // Fail closed: on a line that names git or gh, no interpreter runs at all (a pipe, heredoc, -c, /dev/stdin or option can feed it a program).
     if (SETTERS.has(name) && rest.some(w => /^(GH_|GIT_|GITHUB_)/.test(w.text))) return 'Setting GH_*, GIT_* or GITHUB_* variables is not allowed here: they can redirect git and gh in later commands.'
     if (rawMentionsGit && SETTERS.has(name) && rest.some(w => GIT_LEVER.test(w.text) || w.dynamic)) return LEVER_REFUSAL
-    if (/(127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\]):47(7[7-9]|8\d|9[0-7])\b/.test(command)) return 'The Mission Control App is the founder\'s: fleet agents never reach it.'
+    if (namesAppPort(command) || /(127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\]):47(7[7-9]|8\d|9[0-7])\b/.test(command)) return 'The Mission Control App is the founder\'s: fleet agents never reach it.'
     if ((name === 'ps' && rest.some(w => /^[a-zA-Z]*e[a-zA-Z]*$/.test(w.text) || /^-[A-Za-z]*E/.test(w.text))) || /\/proc\/[^/\s]+\/environ/.test(command)) return 'Reading other processes\' environments is not allowed here.'
     if (name === 'claude') return 'A fleet agent never starts another Claude session: it would run without the fleet guards or budget. Use your back room (the Agent tool) instead.'
     if (rawMentionsGit && (READS_STDIN.test(name) || stringRun !== undefined)) return `git and gh run only as plain commands; ${lineRunner} on the same line is not allowed. Run it as a separate command.`
