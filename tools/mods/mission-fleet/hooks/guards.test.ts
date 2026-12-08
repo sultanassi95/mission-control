@@ -1728,15 +1728,17 @@ const READERS: [string, (p: string) => unknown][] = [
 ]
 
 test('every spelling of a task output link is refused through each tool, and the refusal says results arrive by notification', () => {
+  // Every failing spelling is listed, not only the first.
+  const bad: string[] = []
+  const check = (label: string, got: string | undefined) => { if (!(got ?? '').includes(TASK_NOTICE)) bad.push(`${label} -> ${got ?? 'allowed'}`) }
   for (const [how, p] of LINK_SPELLINGS) {
-    for (const [tool, input] of READERS) {
-      expect(`${how} ${tool} -> ${verdict(tool, input(p))}`).toContain(TASK_NOTICE)
-    }
+    for (const [tool, input] of READERS) check(`${how} ${tool}`, verdict(tool, input(p)))
     for (const cmd of [`cat ${p}`, `cat "${p}"`, `tail -n 5 ${p}`, `grep -r x ${p}`, `sed -n 1,5p < ${p}`, `echo x > ${p}`, `cd ${SESSION}/scratchpad && cat ${p}`]) {
-      expect(`${how} Bash ${cmd} -> ${C(cmd) ?? 'allowed'}`).toContain(TASK_NOTICE)
-      expect(`${how} back room ${cmd} -> ${B(cmd) ?? 'allowed'}`).toContain(TASK_NOTICE)
+      check(`${how} Bash ${cmd}`, C(cmd))
+      check(`${how} back room ${cmd}`, B(cmd))
     }
   }
+  expect(bad).toEqual([])
 })
 
 test('a task output link is refused when a quote splits the word the shell would read whole', () => {
@@ -1760,7 +1762,7 @@ test('a file with a similar name elsewhere is allowed (control)', () => {
     `${SESSION}/tasks.d/${TASK_ID}.output`,
     `/w/docs/tasks/${TASK_ID}.output.md`,
     `/w/docs/tasks/notes.txt`,
-    `/private/tmp/claude-501/-Users-x-proj/${TASK_ID}.output`,
+    `/private/tmp/other-501/-Users-x-proj/${TASK_ID}.output`,
     `/tmp/other/s/tasks-x`,
     `../scratchpad/${TASK_ID}.output`,
   ]
@@ -1768,4 +1770,101 @@ test('a file with a similar name elsewhere is allowed (control)', () => {
     for (const [tool, input] of READERS.slice(0, 4)) expect(`${tool} ${p} -> ${verdict(tool, input(p))}`).toBe(`${tool} ${p} -> allowed`)
     expect(`cat ${p} -> ${C(`cat ${p}`) ?? 'allowed'}`).toBe(`cat ${p} -> allowed`)
   }
+})
+
+// ---- a git or gh message is prose, not a path (MC-159) ----
+
+const GIT = 'git -C /w/fronts/acme/api'
+const PROSE = `a relative ../tasks/${TASK_ID}.output from the scratchpad is caught`
+
+test('a commit or PR message that names a task output link is allowed', () => {
+  const allowed: [string, string][] = [
+    ['commit -m', `${GIT} commit -m "${PROSE}"`],
+    ['commit -m attached', `${GIT} commit -m"${PROSE}"`],
+    ['commit --message', `${GIT} commit --message "${PROSE}"`],
+    ['commit --message=', `${GIT} commit --message="${PROSE}"`],
+    ['commit heredoc', `${GIT} commit -m "$(cat <<'EOF'\n${PROSE}\nEOF\n)"`],
+    ['tag -m', `${GIT} tag -m "${PROSE}" v1`],
+    ['gh title and body', `gh pr create --title "${PROSE}" --body "${SESSION}/tasks/${TASK_ID}.output"`],
+    ['gh --body=', `gh pr create --body="${PROSE}"`],
+  ]
+  const bad = allowed.map(([how, cmd]) => `${how} -> ${C(cmd) ?? 'allowed'}`).filter(l => !l.endsWith('-> allowed'))
+  expect(bad).toEqual([])
+})
+
+test('a message does not excuse a path the same git or gh call opens, or another command on the line', () => {
+  const refused: [string, string][] = [
+    ['commit -F', `${GIT} commit -F ../tasks/${TASK_ID}.output`],
+    ['commit -F with a message', `${GIT} commit -m ok -F ../tasks/${TASK_ID}.output`],
+    ['commit pathspec', `${GIT} commit -m ok ../tasks/${TASK_ID}.output`],
+    ['commit -Fm', `${GIT} commit -Fm../tasks/${TASK_ID}.output`],
+    ['gh --body-file', `gh pr create --body-file ../tasks/${TASK_ID}.output`],
+    ['another command', `${GIT} commit -m "${PROSE}" && cat ${SESSION}/tasks/${TASK_ID}.output`],
+    ['a comment', `${GIT} commit -m ok # ../tasks/${TASK_ID}.output`],
+    ['a quote-split word', `${GIT} commit -m "${PROSE}" && cat ../ta''sks/${TASK_ID}.output`],
+    ['a git read', `${GIT} show ../tasks/${TASK_ID}.output`],
+  ]
+  const bad = refused.map(([how, cmd]) => `${how} -> ${C(cmd) ?? 'allowed'}`).filter(l => !l.includes(TASK_NOTICE))
+  expect(bad).toEqual([])
+})
+
+// ---- an interpreter's heredoc is read whole, and its words one by one (MC-159) ----
+
+test('an interpreter heredoc that opens a task output link is refused, and so is a heredoc or a comment that names one', () => {
+  const bad = [
+    `python3 - <<'EOF'\nprint(open('${SESSION}/tasks/${TASK_ID}.output').read())\nEOF`,
+    `node <<'EOF'\nrequire('fs').readFileSync('../tasks/${TASK_ID}.output')\nEOF`,
+    `cat <<'EOF'\n${SESSION}/tasks/${TASK_ID}.output\nEOF`,
+    `ls /w # ../tasks/${TASK_ID}.output`,
+  ].map(cmd => `${cmd} -> ${C(cmd) ?? 'allowed'}`).filter(l => !l.includes(TASK_NOTICE))
+  expect(bad).toEqual([])
+})
+
+test('a task output link split by a quote inside an interpreter heredoc is refused', () => {
+  const bad = [
+    `bash <<'EOF'\ncat ${SESSION}/ta''sks/${TASK_ID}.output\nEOF`,
+    `sh <<'EOF'\ncat ../"task"s/${TASK_ID}.output\nEOF`,
+  ].map(cmd => `${cmd} -> ${C(cmd) ?? 'allowed'}`).filter(l => !l.includes(TASK_NOTICE))
+  expect(bad).toEqual([])
+})
+
+// ---- a word that names the session temp folder leaves the links to the shell (MC-159) ----
+
+const SCRATCH = `${SESSION}/scratchpad`
+
+test('a word that names the session temp folder, or expands under it, is refused', () => {
+  const T = '/tmp/claude-501'
+  const cmds = [
+    `cat ${SESSION}/*/*.output`, `cat ${SESSION}/ta*/*`, `cat ${SESSION}/tas?s/${TASK_ID}.output`, `cat ${SESSION}/[t]asks/${TASK_ID}.output`,
+    `cat ${SESSION}/{tasks,x}/${TASK_ID}.output`, `cat ${SESSION}/$T/${TASK_ID}.output`, `cat ${SESSION}/\${T}s/${TASK_ID}.output`, `head -c 9 ${SESSION}/t*/*`,
+    `find ${SESSION} -name '*.output' -exec cat {} +`, `find ${SESSION}/ -name '*.output'`, `grep -rS secret ${SESSION}`, `cp -RL ${SESSION} ${SCRATCH}/copy`,
+    `tar -chf ${SCRATCH}/s.tar -C ${SESSION} .`, `rsync -aL ${SESSION}/ ${SCRATCH}/copy/`, `ln -s ${SESSION} ${SCRATCH}/s`, `cd ${SESSION} && ls`,
+    `ls ${SCRATCH}/..`, `ls ${SCRATCH}/../`, `ls ${T}`, `ls ${T}/-Users-x-proj`, `ls ${SESSION.replace('/private', '')}`, `cat ${T}/*/*/tasks/${TASK_ID}.output`,
+    `cat ${T}/-Users-x-proj/*/${TASK_ID}.output`, `cat ${SESSION.toUpperCase()}/*`, `cat ${SESSION}//*/x`,
+  ]
+  const bad: string[] = []
+  for (const cmd of cmds) { const got = C(cmd) ?? 'allowed'; if (!got.includes(TASK_NOTICE)) bad.push(`${cmd} -> ${got}`) }
+  const tools: [string, unknown][] = [
+    ['Grep', { pattern: 'x', path: SESSION, glob: '*.output' }], ['Grep', { pattern: 'x', path: SESSION, glob: 'ta*/*' }], ['Glob', { path: SESSION, pattern: '*/*.output' }],
+    ['Glob', { pattern: `${SESSION}/*/*.output` }], ['Read', { file_path: `${SESSION}/*` }], ['mcp__filesystem__search_files', { path: SESSION, pattern: '*.output' }],
+  ]
+  for (const [tool, input] of tools) { const got = verdict(tool, input); if (!got.includes(TASK_NOTICE)) bad.push(`${tool} ${JSON.stringify(input)} -> ${got}`) }
+  expect(bad).toEqual([])
+})
+
+test('the scratchpad, a glob inside it, and a prose mention of it are allowed (control)', () => {
+  const cmds = [
+    `ls ${SCRATCH}`, `ls ${SCRATCH}/`, `ls ${SCRATCH}/*.md`, `cat ${SCRATCH}/notes.md`, `find ${SCRATCH} -name '*.md'`, `cp ${SCRATCH}/a ${SCRATCH}/b`,
+    `cat ${SCRATCH}/{a,b}.md`, `cat ${SESSION.replace('/private', '')}/scratchpad/x.md`, `ls /tmp/other/*/*`, `ls /tmp/claude-/x`, `ls /tmp/claude/x/*`,
+  ]
+  const bad: string[] = []
+  for (const cmd of cmds) { const got = C(cmd) ?? 'allowed'; if (got !== 'allowed') bad.push(`${cmd} -> ${got}`) }
+  const tools: [string, unknown][] = [
+    ['Read', { file_path: `${SCRATCH}/notes.md` }], ['Grep', { pattern: 'x', path: SCRATCH, glob: '*.md' }], ['Glob', { path: SCRATCH, pattern: '**/*.md' }],
+    ['Write', { file_path: `${SCRATCH}/out.md`, content: 'x' }],
+    ['Agent', { description: 'review', prompt: `Write notes under ${SCRATCH} and read ${SCRATCH}/*.md. The temp folder is /tmp/claude-<uid>/<project>/<session>/scratchpad.`, subagent_type: 'general-purpose' }],
+    ['SendMessage', { to: 'main', message: `Notes are in ${SCRATCH}/mc159.md` }],
+  ]
+  for (const [tool, input] of tools) { const got = verdict(tool, input); if (got !== 'allowed') bad.push(`${tool} ${JSON.stringify(input)} -> ${got}`) }
+  expect(bad).toEqual([])
 })
