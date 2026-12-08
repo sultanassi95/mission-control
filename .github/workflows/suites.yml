@@ -1,20 +1,22 @@
 # Every suite in the repository on every push and pull request.
 #
-# Suites are found by glob, never listed here: a new tools/tests/*.tests.sh,
+# The runner is tools/suites.sh, the same script a laptop runs: it finds suites
+# by glob, never listed here (a new tools/tests/*.tests.sh,
 # tools/tests/app-*.tests.mjs or tools/mods/* directory runs with no edit to
-# this file. Each prints `<suite>=<status>` on its own line, and the step ends
-# red after printing every line if any status is non-zero, so an early red is
-# never hidden by a later green.
+# this file), prints `<suite>=<status>` on its own line, ends red after
+# printing every line if any suite is red, and fails on a test file no runner
+# claims. This file only sets up the toolchains. Details: tools/README.md#suites.
 #
 # An optional augmentation (framework/engineering-standard.md, "Optional
-# augmentation") passes only by printing its DEGRADED line:
-#   docs-viewer-degraded needs an mmdc install (MC_MMDC), verify-web needs the
-#   app's npm install and a launchable chromium; both exit 2 with CANNOT VERIFY
-#   without them, and that exit alone is turned into the DEGRADED line. Any
-#   other exit 2, or a different exit from either, is red.
+# augmentation") passes as `degraded` only when it exits 2 and prints its one
+# expected first-gate line:
+#   docs-viewer-degraded needs an mmdc install (MC_MMDC) and verify-web needs
+#   the app's npm install and a launchable chromium. Neither is installed in
+#   this job, so both stop at their first gate and run nothing; the DEGRADED
+#   line says so. Any other exit 2 is red.
 #   The mod suites run under `claude plugin test`, which needs the claude CLI
 #   but no session, sign-in, API key or network, so they are required, not
-#   optional.
+#   optional. The CLI declares node >= 22, so they run on node 22.
 name: suites
 
 on:
@@ -41,70 +43,16 @@ jobs:
           bun-version: 1.3.14
 
       - name: Shell, app and skill suites
-        run: |
-          set +e
-          fail=0
-          out="$RUNNER_TEMP/suite.out"
-          # run <name> <command...>: output in a log group, then `<name>=<status>`; rc holds the status.
-          run() {
-            local name=$1; shift
-            "$@" >"$out" 2>&1; rc=$?
-            echo "::group::$name"; cat "$out"; echo "::endgroup::"
-            echo "$name=$rc"
-          }
-          # degraded <line>: an exit 2 that says CANNOT VERIFY is the absent optional tool; pass it by its line.
-          degraded() {
-            if [ "$rc" -eq 2 ] && grep -q '^CANNOT VERIFY' "$out"; then echo "$1"; rc=0; fi
-          }
-          shopt -s nullglob
-          shell=(tools/tests/*.tests.sh)
-          app=(tools/tests/app-*.tests.mjs)
-          if [ ${#shell[@]} -eq 0 ] || [ ${#app[@]} -eq 0 ]; then echo "no suites matched: shell=${#shell[@]} app=${#app[@]}"; fail=1; fi
+        run: bash tools/suites.sh
 
-          run check-refs bash tools/check-refs.sh
-          [ "$rc" -eq 0 ] || fail=1
-
-          for f in "${shell[@]}"; do
-            name=$(basename "$f" .tests.sh)
-            run "$name" bash "$f"
-            case "$name" in
-              docs-viewer-degraded) degraded "DEGRADED: mmdc unavailable - the present-tool run was skipped, no MC_MMDC install in this job" ;;
-              verify-web) degraded "DEGRADED: chromium unavailable - the browser run was skipped, no app install or browser in this job" ;;
-            esac
-            [ "$rc" -eq 0 ] || fail=1
-          done
-
-          for f in "${app[@]}"; do
-            name=$(basename "$f" .tests.mjs)
-            run "$name" node --test "$f"
-            [ "$rc" -eq 0 ] || fail=1
-          done
-
-          run skill-coverage bun test ./tools/tests/skill-coverage.test.ts
-          [ "$rc" -eq 0 ] || fail=1
-
-          [ "$fail" -eq 0 ] || echo "at least one suite is red"
-          exit "$fail"
-
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: ${{ !cancelled() }}
+        with:
+          node-version: 22.12.0
+      - name: Install the engine
+        if: ${{ !cancelled() }}
+        # the engine the mods are typed and tested against; 2.1.337 fails eight pin tests (MC-219)
+        run: npm install --global @anthropic-ai/claude-code@2.1.296
       - name: Mod suites
         if: ${{ !cancelled() }}
-        env:
-          DISABLE_TELEMETRY: "1"
-        run: |
-          set +e
-          # the engine the mods are typed and tested against; 2.1.337 fails eight pin tests (MC-219)
-          npm install --global @anthropic-ai/claude-code@2.1.296 || exit 1
-          fail=0
-          out="$RUNNER_TEMP/mod.out"
-          shopt -s nullglob
-          mods=(tools/mods/*/)
-          [ ${#mods[@]} -gt 0 ] || { echo "no mods matched"; fail=1; }
-          for m in "${mods[@]}"; do
-            name="mod-$(basename "$m")"
-            claude plugin test "$m" >"$out" 2>&1; rc=$?
-            echo "::group::$name"; cat "$out"; echo "::endgroup::"
-            echo "$name=$rc"
-            [ "$rc" -eq 0 ] || fail=1
-          done
-          [ "$fail" -eq 0 ] || echo "at least one suite is red"
-          exit "$fail"
+        run: bash tools/suites.sh --mods
