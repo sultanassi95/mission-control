@@ -1224,6 +1224,16 @@ function atlassianRefusal(tool: string, input: unknown): string | undefined {
 }
 
 /**
+ * Every key a tool writes a Flight-only file through, in one table. A listed tool is judged by those keys
+ * alone; an empty list means the tool carries text only (a brief) and the agent it reaches is guarded when
+ * it acts. A tool missing here is scanned whole in toolRefusal, so a new entry can only allow.
+ */
+const TOOL_PATH_KEYS: Record<string, readonly string[]> = {
+  Edit: ['file_path'], Write: ['file_path'], MultiEdit: ['file_path'], NotebookEdit: ['notebook_path'],
+  Agent: [], SendMessage: [],
+}
+
+/**
  * The refusal for any tool call by a fleet role, if any. `room` is how many agents a Controller's
  * workflow may start, given only while the founder has turned Controller workflows on
  * (/console workflows on); without it a Controller's Workflow call is refused.
@@ -1246,6 +1256,18 @@ export function toolRefusal(role: Role, tool: string, input: unknown, protectedB
   const flat = JSON.stringify(input ?? {})
   if (APP_HOME.test(flat)) return APP_HOME_REFUSAL
   if (tool !== 'Bash' && (/_command\/fleet\b/.test(normalisePath(flat)) || /\.claude[^/\\"]*\/projects\b/.test(flat))) return 'The fleet folder and Claude session transcripts are Flight\'s: fleet agents do not read them.'
+  // A listed tool is judged by the path it acts on, never by the text it carries (new text, a brief).
+  const keys = TOOL_PATH_KEYS[tool]
+  if (keys) {
+    for (const key of keys) {
+      const value = args[key]
+      if (value === undefined) continue
+      const owned = typeof value === 'string' ? isFlightOnly(value) : mentionsFlightFile(JSON.stringify(value))
+      if (owned) return 'fronts.md and today.md are Flight\'s to write.'
+    }
+    return undefined
+  }
+  // A tool the table does not list keeps the whole-input scan: it may carry a path under a key nobody listed.
   if (!['Read', 'Grep', 'Glob', 'Bash'].includes(tool) && mentionsFlightFile(flat)) return 'fronts.md and today.md are Flight\'s to write.'
   return undefined
 }
