@@ -342,6 +342,7 @@ test('staffing again replaces a stood-down record with one carrying its front\'s
   portfolio(on)
   // FIELDKIT was staffed before clones were allowed, then stood down.
   seed(on, { consoles: [{ ...legacy(FK), status: 'stood-down' }] })
+  on('agent.list', () => ({ value: [] }))
   const seen = writes(on, 'consoles')
   const prompts: string[] = []
   on('agent.spawn', (_$, e) => {
@@ -518,6 +519,7 @@ test('a call sign staffed again keeps its colour, and a staffed console that had
   portfolio(on)
   // SHELF was staffed before colours were kept; FIELDKIT stood down remembering 3.
   seed(on, { consoles: [SH, { ...FK, status: 'stood-down' }] })
+  on('agent.list', () => ({ value: [] }))
   const sets = storeOf(on, { callSignSlots: { FIELDKIT: 3 } })
   on('agent.spawn', () => ({ deny: 'stop here' }))
   expect((await run($, 'staff fieldkit')).text).toContain('Could not staff FIELDKIT: stop here')
@@ -622,6 +624,7 @@ test('--name 2 is a label like any other, and the numbered signs then skip -2', 
 test('a stood-down -2 is replaced by the next unlabelled staff, which takes -2 again and keeps its colour', async ($, on) => {
   portfolio(on)
   seed(on, { consoles: [FK, { ...FK2, status: 'stood-down' }] })
+  on('agent.list', () => ({ value: [] }))
   const seen = writes(on, 'consoles')
   const sets = storeOf(on, { callSignSlots: { 'FIELDKIT-2': 3 } })
   on('agent.spawn', () => ({ deny: 'stop here' }))
@@ -629,6 +632,71 @@ test('a stood-down -2 is replaced by the next unlabelled staff, which takes -2 a
   const reservation = (seen.get('consoles') as Console[][])[0] ?? []
   expect(reservation.filter(c => c.callSign === 'FIELDKIT-2').map(c => c.status)).toEqual(['staffing'])
   expect(slotWrites(sets).at(-1)).toEqual({ FIELDKIT: 0, 'FIELDKIT-2': 3 })
+})
+
+// The agent list as the engine answers it, one agent per [id, status].
+// deno-lint-ignore no-explicit-any
+const agentRows = (agents: [string, string][]) => agents.map(([id, status]) => ({ id, status: status as 'running', description: '', type: 'mission-fleet:controller' }))
+// deno-lint-ignore no-explicit-any
+const agentsAre = (on: any, ...agents: [string, string][]) => on('agent.list', () => ({ value: agentRows(agents) }))
+
+test('staffing again while a stood-down Controller\'s agent still runs keeps that agent guarded, and gives the new console the next free sign', async ($, on) => {
+  portfolio(on)
+  seed(on, { consoles: [{ ...FK, status: 'stood-down' }] })
+  agentsAre(on, ['f1', 'running'])
+  const seen = writes(on, 'consoles')
+  const names: string[] = []
+  on('agent.spawn', (_$, e) => { names.push(e.name ?? ''); return { deny: 'stop here' } })
+  // Beneath the plugin everything is allowed, so a deny is the fleet guard's own.
+  on('tool.check', () => ({ decision: 'allow' as const }))
+  const push = 'cd /p/fronts/fieldkit && git push --force origin feat/x'
+  // The instrument: before the restaff the running agent is judged as the Controller's.
+  expect((await bashBy($, push)).reason).toContain('force pushes are not allowed')
+  expect((await run($, 'staff fieldkit')).text).toContain('Could not staff FIELDKIT-2: stop here')
+  expect(names).toEqual(['console-fieldkit-2'])
+  // The old record is not replaced in the reservation, so the agent is still a Controller afterwards.
+  const lists = seen.get('consoles') as Console[][]
+  expect(lists.length).toBeGreaterThan(0)
+  for (const list of lists) expect(list.filter(c => c.callSign === 'FIELDKIT').map(c => c.status)).toEqual(['stood-down'])
+  const after = await bashBy($, push)
+  expect(after.decision).toBe('deny')
+  expect(after.reason).toContain('force pushes are not allowed')
+  expect((await run($, 'list')).text).toMatch(/^FIELDKIT +stood-down \(running\) .* agent f1$/)
+})
+
+test('once a stood-down Controller\'s agent has ended or left the list, its record is dropped and its sign is free on the next staff', async ($, on) => {
+  portfolio(on)
+  seed(on, { consoles: [{ ...FK, status: 'stood-down' }] })
+  let state: [string, string][] = [['f1', 'running']]
+  on('agent.list', () => ({ value: agentRows(state) }))
+  const names: string[] = []
+  on('agent.spawn', (_$, e) => { names.push(e.name ?? ''); return { deny: 'stop here' } })
+  expect((await run($, 'staff fieldkit')).text).toContain('Could not staff FIELDKIT-2: stop here')
+  // The agent ends: the next staff reads the list live, drops the record and takes the plain sign.
+  state = [['f1', 'completed']]
+  const seen = writes(on, 'consoles')
+  expect((await run($, 'staff fieldkit')).text).toContain('Could not staff FIELDKIT: stop here')
+  expect(names).toEqual(['console-fieldkit-2', 'console-fieldkit'])
+  expect((seen.get('consoles') as Console[][])[0]?.map(c => `${c.callSign}:${c.status}`)).toEqual(['FIELDKIT:staffing'])
+})
+
+test('a stood-down Controller whose agent has left the list is as ended: its sign is free on the next staff', async ($, on) => {
+  portfolio(on)
+  seed(on, { consoles: [{ ...FK, status: 'stood-down' }] })
+  agentsAre(on)
+  on('agent.spawn', () => ({ deny: 'stop here' }))
+  expect((await run($, 'staff fieldkit')).text).toContain('Could not staff FIELDKIT: stop here')
+})
+
+test('a --name whose stood-down Controller still runs is refused, and its record is kept', async ($, on) => {
+  portfolio(on)
+  seed(on, { consoles: [{ ...FK2, callSign: 'FIELDKIT-ALPHA', name: 'console-fieldkit-alpha', agentId: 'fa', status: 'stood-down' }] })
+  agentsAre(on, ['fa', 'idle'])
+  let spawns = 0
+  on('agent.spawn', () => { spawns++; return { deny: 'unexpected' } })
+  expect((await run($, 'staff fieldkit --name alpha')).text).toContain('FIELDKIT-ALPHA is stood down but its agent fa still runs')
+  expect(spawns).toBe(0)
+  expect((await run($, 'list')).text).toMatch(/^FIELDKIT-ALPHA +stood-down \(running\) .* agent fa$/)
 })
 
 test('a project console takes a --name the same way', async ($, on) => {
