@@ -363,8 +363,10 @@ const LEVER_REFUSAL = 'On a line that names git or gh, nothing sets HOME, PATH, 
  * because unquoted the shell splits that output into words of its own. `splits` marks a heredoc that
  * was NOT inside double quotes, so at run time it word-splits into several arguments: it may not stand
  * as a message, since a message option would take only its first word and the rest ride in as options.
+ * `out` marks a redirect target the shell opens for writing (`>`, `>>`, `>&`, `>|`, `&>`, `&>>`, and `<>`, which
+ * opens read-write); an input target (`<`, `<&`, `<<<`) carries no mark.
  */
-export type Word = { text: string; dynamic: boolean; glob: boolean; quoted?: boolean; heredoc?: true; body?: string; splits?: true }
+export type Word = { text: string; dynamic: boolean; glob: boolean; quoted?: boolean; heredoc?: true; body?: string; splits?: true; out?: true }
 export type Simple = { words: Word[]; redirects: Word[]; sep: string }
 export type Parsed = { commands: Simple[]; opaque: boolean; bodies: string[]; unread: string[] }
 
@@ -403,9 +405,11 @@ export function tokenize(text: string): Parsed {
   let redirects: Word[] = []
   let cur: Word | undefined
   let redirecting = false
+  let redirectOut = false
   const heredocs: { delim: string; quoted: boolean; dash: boolean }[] = []
   const bodies: string[] = []
   const end = () => {
+    if (cur && redirecting && redirectOut) cur.out = true
     if (cur) (redirecting ? redirects : words).push(cur)
     if (cur) redirecting = false
     cur = undefined
@@ -476,6 +480,7 @@ export function tokenize(text: string): Parsed {
       i++
       if (ch(i + 1) === '>') i++
       redirecting = true
+      redirectOut = true
       continue
     }
     if (c === ';' || c === '|' || c === '&' || c === '(' || c === ')') {
@@ -499,6 +504,7 @@ export function tokenize(text: string): Parsed {
         // `<<<` is a here-string: its target is a redirect, not a word.
         i = j
         redirecting = true
+        redirectOut = false
         continue
       }
       const dash = ch(j) === '-'
@@ -517,6 +523,8 @@ export function tokenize(text: string): Parsed {
       // An input redirect's target is a redirect too, so both directions set `redirecting`.
       dropFd()
       end()
+      // `<>` opens its target read-write, so a `>` anywhere in the operator makes it an output redirect.
+      redirectOut = c === '>' || ch(i + 1) === '>'
       if (ch(i + 1) === '>' || ch(i + 1) === '&' || ch(i + 1) === '|') i++
       redirecting = true
       continue
@@ -1079,7 +1087,8 @@ export function shellRefusal(role: Role, command: string, protectedBranches: str
     const pureRead = parsed.commands.every(s => {
       const { head, rest } = headOf(s)
       const name = head ? baseName(head.text) : ''
-      if (s.redirects.length || !READERS.has(name) || head?.dynamic || head?.glob) return false
+      // An output redirect can write; an input redirect only reads, so it disqualifies a reader only when its own target is a Flight-only file.
+      if (s.redirects.some(w => w.out || mentionsFlightFile(w.text)) || !READERS.has(name) || head?.dynamic || head?.glob) return false
       if (name === 'git') return rest.some(w => ['log', 'show', 'diff', 'blame', 'status'].includes(w.text)) && !rest.some(w => w.text.startsWith('--output'))
       if (name === 'sed') return !rest.some(w => /^(-[a-z]*i|--in-place)/.test(w.text))
       if (name === 'awk') return !rest.some(w => w.text === 'inplace' || /^-i/.test(w.text))
