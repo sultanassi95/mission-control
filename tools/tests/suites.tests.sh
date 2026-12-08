@@ -52,7 +52,7 @@ CHR='CANNOT VERIFY: no chromium can launch, so the present run cannot happen.'
 
 # --- a green tree: one status line per suite
 tree "$W/green"
-t "check-refs prints its status" 0 "check-refs=0" -- run "$W/green"
+t "check-refs-tree prints its status" 0 "check-refs-tree=0" -- run "$W/green"
 t "a shell suite prints its status" 0 "a=0" -- run "$W/green"
 t "an app suite prints its status" 0 "app-a=0" -- run "$W/green"
 t "skill-coverage prints its status" 0 "skill-coverage=0" -- run "$W/green"
@@ -67,7 +67,7 @@ t "a green suite after the red one still runs" 1 "z=0" -- run "$W/early"
 t "the run ends with the red summary" 1 "suites: at least one suite is red" -- run "$W/early"
 t "a suite's output is printed" 1 "early-marker" -- run "$W/early"
 tree "$W/refs"; rm "$W/refs/tools/check-refs.sh"
-t "a missing check-refs is red, not skipped" 1 "check-refs=127" -- run "$W/refs"
+t "a missing check-refs is red, not skipped" 1 "check-refs-tree=127" -- run "$W/refs"
 tree "$W/nocov"; rm "$W/nocov/tools/tests/skill-coverage.test.ts"
 t "a renamed skill-coverage is red" 1 "skill-coverage=1" -- run "$W/nocov"
 tree "$W/appred"; printf 'import test from "node:test"\ntest("a", () => { throw new Error("no") })\n' > "$W/appred/tools/tests/app-a.tests.mjs"

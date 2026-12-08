@@ -2,9 +2,9 @@
 # suites.sh - runs every suite of this repository and prints one
 # `<suite>=<status>` line each; the same run CI makes (.github/workflows/suites.yml).
 # Usage: bash tools/suites.sh [--mods] [--root <dir>]
-#   (no flag)  check-refs, every tools/tests/*.tests.sh, every
-#              tools/tests/app-*.tests.mjs and skill-coverage, then the
-#              unclaimed-suite guard
+#   (no flag)  check-refs-tree (check-refs.sh on the tree), every
+#              tools/tests/*.tests.sh, every tools/tests/app-*.tests.mjs and
+#              skill-coverage, then the unclaimed-suite guard
 #   --mods     every tools/mods/*/ under `claude plugin test` (needs claude on
 #              PATH; CI runs it on its own node, apart from the rest)
 #   --root     the tree to run in; the default is this script's repository
@@ -94,8 +94,8 @@ else
   if [ ${#shell[@]} -eq 0 ]; then echo "shell-glob=no suites matched tools/tests/*.tests.sh"; FAIL=1; fi
   if [ ${#app[@]} -eq 0 ]; then echo "app-glob=no suites matched tools/tests/app-*.tests.mjs"; FAIL=1; fi
 
-  run check-refs bash tools/check-refs.sh
-  settle check-refs
+  run check-refs-tree bash tools/check-refs.sh
+  settle check-refs-tree
 
   for f in ${shell[@]+"${shell[@]}"}; do
     name="$(basename "$f" .tests.sh)"

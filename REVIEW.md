@@ -41,7 +41,7 @@ file:line; an absent tool names the manifest checked.
   `front-context`, `suites`) are full bash. A `.ps1` twin exists for some. A tool's suite
   is `tools/tests/<tool>.tests.sh`; app suites are `app-<name>.tests.mjs`; a
   mod's tests sit beside the code as `hooks/<name>.test.ts`; a skill is
-  `.claude/skills/<name>/SKILL.md` - tools/check-refs.sh:4,
+  `.claude/skills/<name>/SKILL.md` - tools/check-refs.sh:5,
   tools/check-ignores.sh:4, tools/check-fronts.sh:4, tools/token-lint.sh:5,
   tools/epic-coverage.sh:5, tools/record-check.sh:6, tools/dod-check.sh:7,
   tools/leak-sweep.sh:19, tools/leak-guard.sh:6,
@@ -54,20 +54,20 @@ file:line; an absent tool names the manifest checked.
   suites (the leak-guard suite is the exception, at `set -u`); `set -eu` or `set -euo pipefail` in `leak-sweep`, `token-lint` and
   `epic-coverage`. The python entry wrappers of the five check tools (`check-refs`,
   `check-ignores`, `check-fronts`, `record-check`, `dod-check`) run
-  `python3 -I` (`record-check` and `dod-check` add `-B`, since they load a sibling module); `token-lint` and `epic-coverage` run plain `python3` -
+  `python3 -I` (`check-refs`, `record-check` and `dod-check` add `-B`, since they load a sibling module); `token-lint` and `epic-coverage` run plain `python3` -
   tools/leak-guard.sh:6, tools/check-mod-types.sh:18,
-  tools/tests/leak-guard.tests.sh:5, tools/leak-sweep.sh:19, tools/token-lint.sh:4, tools/check-refs.sh:4, tools/token-lint.sh:5,
+  tools/tests/leak-guard.tests.sh:5, tools/leak-sweep.sh:19, tools/token-lint.sh:4, tools/check-refs.sh:5, tools/token-lint.sh:5,
   tools/epic-coverage.sh:5, tools/record-check.sh:6, tools/dod-check.sh:7.
 - **Error handling:** exit 0 clean, 1 findings, 2 cannot run; a check that
   cannot run is reported and never counted as a pass -
-  tools/check-mod-types.sh:14-17, tools/check-refs.py:29-30,
+  tools/check-mod-types.sh:14-17, tools/check-refs.py:53-54,
   tools/leak-sweep.sh:35-36.
 - **Logging and metrics:** one fixed-prefix result line per run
   (`CHECK-REFS CLEAN:`, `CHECK-REFS FAILED:`, `CHECK-MOD-TYPES CLEAN:`) and
   `file:line` per finding, diagnostics on stderr; an absent optional tool
   prints one `DEGRADED: <tool> unavailable - <what was skipped>` line.
   Metrics: none observed in `tools/*.sh` and `tools/*.py` -
-  tools/check-refs.py:77, tools/check-refs.py:79, tools/check-mod-types.sh:66,
+  tools/check-refs.py:145, tools/check-refs.py:147, tools/check-mod-types.sh:66,
   framework/engineering-standard.md:125-126,
   .claude/skills/docs-viewer/SKILL.md:72.
 - **Test layout:** a `t <name> <want exit> <command>` runner that counts
@@ -126,9 +126,9 @@ file:line; an absent tool names the manifest checked.
   tools/leak-sweep.sh:2-4, .github/workflows/leak-sweep.yml:32-34.
 - A source in this file moved: `check-refs` resolves the path but not the line
   after it, so a drifted `file:line` is invisible to it; was each cited line
-  re-read and `sources_checked` updated? tools/check-refs.py:9.
+  re-read and `sources_checked` updated? tools/check-refs.py:28.
 - A new python entry wrapper: does it copy `python3 -I` (check-refs) or plain
-  `python3` (token-lint)? tools/check-refs.sh:4, tools/token-lint.sh:5.
+  `python3` (token-lint)? tools/check-refs.sh:5, tools/token-lint.sh:5.
 
 ### The skeptic
 
@@ -157,12 +157,12 @@ file:line; an absent tool names the manifest checked.
 - tools/check-mod-types.sh:19 - TypeScript 5.6.3 pin
 - tools/check-mod-types.sh:66 - the `CHECK-MOD-TYPES CLEAN:` line
 - tools/check-refs.sh:3 - check-refs usage
-- tools/check-refs.sh:4 - `exec python3 -I` wrapper
+- tools/check-refs.sh:5 - `exec python3 -I` wrapper
 - tools/check-refs.py:4-5 - what check-refs checks and its exit codes
-- tools/check-refs.py:9 - the path pattern, which stops at the extension
-- tools/check-refs.py:29-30 - exit 2 for a path that does not exist
-- tools/check-refs.py:77 - the `CHECK-REFS FAILED:` line
-- tools/check-refs.py:79 - the `CHECK-REFS CLEAN:` line
+- tools/check-refs.py:28 - the path pattern, which stops at the extension
+- tools/check-refs.py:53-54 - exit 2 for a path that does not exist
+- tools/check-refs.py:145 - the `CHECK-REFS FAILED:` line
+- tools/check-refs.py:147 - the `CHECK-REFS CLEAN:` line
 - tools/check-ignores.py:4 - check-ignores usage and exit codes
 - tools/leak-sweep.sh:2-4 - the `.ps1` twin must be kept in step
 - tools/leak-sweep.sh:5 - sweep usage
