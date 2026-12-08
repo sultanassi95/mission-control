@@ -204,8 +204,9 @@ catch.
   is the exception: it resolves only against `framework/kit/` or the doc's own
   folder, never through the gitignore escape, which passes anything at the
   repository root. A template named bare (`_task.template.md`) is read against
-  `framework/kit/templates/`, and each first-column file of the kit README's
-  tables against that section's folder. Code fences are read by `mdlines`.
+  `framework/kit/templates/`, `framework/kit/` and the doc's own folder, and
+  each first-column file of the kit README's tables against that section's
+  folder (any `## ` heading ends the section before it). Code fences are read by `mdlines`.
   It takes files or folders (default: every tracked `.md`).
 - `tools/check-refs.ps1` is the original PowerShell form for Windows. It
   checks the `framework/`, `.claude/skills/` and `kit/` paths, the bare
@@ -323,6 +324,13 @@ wrappers run `python3 -I -B`: `-I` ignores `PYTHONDONTWRITEBYTECODE`, so `-B` is
 what keeps a `__pycache__` out of `tools/` (a run of the `.py` by hand can leave
 one; the root `.gitignore` ignores it).
 
+The bootstrap that loads the module (`_load_mdlines`) is written out in
+`tools/record-check.py`, `tools/dod-check.py` and `tools/check-refs.py`: a
+shared loader would itself have to be found by a path search. Only the tool
+name in its message differs, so a fix to one reaches all three. The fence rule
+also lives, by hand, in `tools/gauntlet.sh` (awk) and in the kit README rows
+of `tools/check-refs.ps1`.
+
 The one fence rule: a fence opens on a run of three or more backticks or
 tildes after at most three spaces; it closes on a bare run (only spaces or tabs
 after it) of the same character, at least as long as the opening run, after at
@@ -406,7 +414,7 @@ the failed count has an exit-3 row as its negative control.
 
 `bash tools/suites.sh` runs every suite of this repository, the run
 `.github/workflows/suites.yml` makes in CI, and prints `<suite>=<status>` on its
-own line for each: `check-refs`, every `tools/tests/*.tests.sh`, every
+own line for each: `check-refs-tree` (`tools/check-refs.sh` on the tree), every `tools/tests/*.tests.sh`, every
 `tools/tests/app-*.tests.mjs` (`node --test`) and `skill-coverage`
 (`bun test`). Suites are found by glob, so a new one needs no edit here. The
 run goes on past a red suite and ends red after printing every line. Under

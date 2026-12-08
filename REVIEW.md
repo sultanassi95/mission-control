@@ -67,7 +67,7 @@ file:line; an absent tool names the manifest checked.
   `file:line` per finding, diagnostics on stderr; an absent optional tool
   prints one `DEGRADED: <tool> unavailable - <what was skipped>` line.
   Metrics: none observed in `tools/*.sh` and `tools/*.py` -
-  tools/check-refs.py:125, tools/check-refs.py:127, tools/check-mod-types.sh:66,
+  tools/check-refs.py:145, tools/check-refs.py:147, tools/check-mod-types.sh:66,
   framework/engineering-standard.md:125-126,
   .claude/skills/docs-viewer/SKILL.md:72.
 - **Test layout:** a `t <name> <want exit> <command>` runner that counts
@@ -161,8 +161,8 @@ file:line; an absent tool names the manifest checked.
 - tools/check-refs.py:4-5 - what check-refs checks and its exit codes
 - tools/check-refs.py:28 - the path pattern, which stops at the extension
 - tools/check-refs.py:53-54 - exit 2 for a path that does not exist
-- tools/check-refs.py:125 - the `CHECK-REFS FAILED:` line
-- tools/check-refs.py:127 - the `CHECK-REFS CLEAN:` line
+- tools/check-refs.py:145 - the `CHECK-REFS FAILED:` line
+- tools/check-refs.py:147 - the `CHECK-REFS CLEAN:` line
 - tools/check-ignores.py:4 - check-ignores usage and exit codes
 - tools/leak-sweep.sh:2-4 - the `.ps1` twin must be kept in step
 - tools/leak-sweep.sh:5 - sweep usage

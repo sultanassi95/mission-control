@@ -26,7 +26,8 @@ foreach ($f in @($files)) {
     $ref = $m.Groups[1].Value
     if ($ref -match '<|>') { continue }
     $checked++
-    # a kit/ path ships only as framework/kit/ (the root has no kit folder): it never resolves from the root
+    # a kit/ path ships only as framework/kit/: it resolves under framework/ or beside the doc, never as a root path
+    # (a doc at the repository root is beside the root, so there the doc's own folder is the one tried)
     $candidates = $(if ($ref.StartsWith('kit/')) { @((Join-Path $Root ("framework\" + ($ref -replace '/', '\'))), (Join-Path $fileDir ($ref -replace '/', '\'))) } else { @((Join-Path $Root ($ref -replace '/', '\'))) })
     if (-not ($candidates | Where-Object { Test-Path $_ })) { $broken.Add("${rel}: $ref") }
   }
@@ -45,7 +46,8 @@ foreach ($f in @($files)) {
         continue
       }
       if ($line -match '^ {0,3}(`{3,}|~{3,})') { $fence = @{ Char = $Matches[1].Substring(0, 1); Len = $Matches[1].Length }; continue }
-      if ($line -match '^## ([a-z]+)/') { $folder = $Matches[1] }
+      # any '## ' heading ends the section before it: a folder heading sets the folder, any other clears it
+      if ($line -match '^## ') { $folder = $null; if ($line -cmatch '^## ([a-z0-9-]+)/') { $folder = $Matches[1] } }
       if ($folder -and $line -match '^\|\s*`([^`|]+)`\s*\|') {
         $cell = $Matches[1]
         if ($cell -match $bare -and $Matches[0] -eq $cell) { continue }   # a bare template name: read above
