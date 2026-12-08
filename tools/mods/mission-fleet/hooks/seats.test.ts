@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import type { Console } from '../types'
-import { agentRuns, listState, signsTaken, stoodDownRunning, withoutEnded } from './seats'
+import { ACTIVE_STATUS, agentListed, agentRuns, claimsSign, ENDED_STATUS, listState, signsTaken, stoodDownOf, withoutGone } from './seats'
 
 const FK: Console = {
   callSign: 'FIELDKIT', front: 'fieldkit', name: 'console-fieldkit', agentId: 'f1', cwd: '/p/fronts/fieldkit', budget: 4, protectedBranches: [],
@@ -9,42 +9,71 @@ const FK: Console = {
 }
 const SHELF: Console = { ...FK, callSign: 'SHELF', front: 'shelf', name: 'console-shelf', agentId: 's1' }
 const WEB: Console = { ...FK, callSign: 'FIELDKIT-WEB', project: 'web', name: 'console-fieldkit-web', agentId: 'w1' }
+const seen = (status: string) => [{ id: 'f1', status }]
 
-test('an agent runs while it is listed and has not completed, failed or been killed', () => {
-  for (const status of ['pending', 'running', 'waiting', 'idle']) expect(agentRuns([{ id: 'f1', status }], 'f1')).toBe(true)
-  for (const status of ['completed', 'failed', 'killed']) expect(agentRuns([{ id: 'f1', status }], 'f1')).toBe(false)
-  expect(agentRuns([], 'f1')).toBe(false)
-  expect(agentRuns([{ id: 'f2', status: 'running' }], 'f1')).toBe(false)
-  expect(agentRuns([{ id: '', status: 'running' }], '')).toBe(false)
+test('the status words split every engine status once: ended, or active for the budget, or idle between turns', () => {
+  expect([...ENDED_STATUS].sort()).toEqual(['completed', 'failed', 'killed'])
+  expect([...ACTIVE_STATUS].sort()).toEqual(['pending', 'running', 'waiting'])
+  expect(ENDED_STATUS.has('idle') || ACTIVE_STATUS.has('idle')).toBe(false)
+  for (const status of ENDED_STATUS) expect(ACTIVE_STATUS.has(status)).toBe(false)
 })
 
-test('a stood-down record is kept while its agent runs and dropped once the agent ended or left the list', () => {
-  const running = [{ id: 'f1', status: 'running' }]
-  expect(withoutEnded([FK], 'fieldkit', undefined, running)).toEqual([FK])
-  expect(withoutEnded([FK], 'fieldkit', undefined, [{ id: 'f1', status: 'completed' }])).toEqual([])
-  expect(withoutEnded([FK], 'fieldkit', undefined, [])).toEqual([])
+test('an agent runs while it is listed and has not completed, failed or been killed; it is listed in any status', () => {
+  for (const status of ['pending', 'running', 'waiting', 'idle']) expect(agentRuns(seen(status), 'f1')).toBe(true)
+  for (const status of ['completed', 'failed', 'killed']) {
+    expect(agentRuns(seen(status), 'f1')).toBe(false)
+    expect(agentListed(seen(status), 'f1')).toBe(true)
+  }
+  expect(agentRuns([], 'f1')).toBe(false)
+  expect(agentListed([], 'f1')).toBe(false)
+  expect(agentRuns([{ id: 'f2', status: 'running' }], 'f1')).toBe(false)
+  expect(agentRuns([{ id: '', status: 'running' }], '')).toBe(false)
+  expect(agentListed([{ id: '', status: 'running' }], '')).toBe(false)
+})
+
+test('a stood-down record is kept while its agent is listed in any status, and dropped once it leaves the list', () => {
+  expect(withoutGone([FK], 'fieldkit', undefined, seen('running'))).toEqual([FK])
+  for (const status of ['completed', 'failed', 'killed']) expect(withoutGone([FK], 'fieldkit', undefined, seen(status))).toEqual([FK])
+  expect(withoutGone([FK], 'fieldkit', undefined, [])).toEqual([])
+  expect(withoutGone([FK], 'fieldkit', undefined, [{ id: 'f2', status: 'running' }])).toEqual([])
 })
 
 test('only the scope being staffed is pruned, and a list that was not read prunes nothing', () => {
-  expect(withoutEnded([FK, SHELF, WEB], 'fieldkit', undefined, [])).toEqual([SHELF, WEB])
-  expect(withoutEnded([FK, SHELF, WEB], 'fieldkit', 'web', [])).toEqual([FK, SHELF])
-  expect(withoutEnded([FK, SHELF, WEB], 'fieldkit', undefined, undefined)).toEqual([FK, SHELF, WEB])
+  expect(stoodDownOf(FK, 'fieldkit', undefined)).toBe(true)
+  expect(stoodDownOf(FK, 'fieldkit', 'web')).toBe(false)
+  expect(stoodDownOf(WEB, 'fieldkit', 'web')).toBe(true)
+  expect(stoodDownOf({ ...FK, status: 'staffed' }, 'fieldkit', undefined)).toBe(false)
+  expect(withoutGone([FK, SHELF, WEB], 'fieldkit', undefined, [])).toEqual([SHELF, WEB])
+  expect(withoutGone([FK, SHELF, WEB], 'fieldkit', 'web', [])).toEqual([FK, SHELF])
+  expect(withoutGone([FK, SHELF, WEB], 'fieldkit', undefined, undefined)).toEqual([FK, SHELF, WEB])
   const staffed: Console = { ...FK, status: 'staffed' }
-  expect(withoutEnded([staffed], 'fieldkit', undefined, [])).toEqual([staffed])
+  expect(withoutGone([staffed], 'fieldkit', undefined, [])).toEqual([staffed])
 })
 
-test('a running stood-down record keeps its sign taken, so the next staff takes the next free one; an ended one frees it', () => {
-  const running = [{ id: 'f1', status: 'running' }]
-  expect([...signsTaken(withoutEnded([FK], 'fieldkit', undefined, running))]).toEqual(['FIELDKIT'])
-  expect([...signsTaken(withoutEnded([FK], 'fieldkit', undefined, []))]).toEqual([])
+test('a stood-down record holds its sign only while its agent has not ended; an unread list holds every sign', () => {
+  expect(claimsSign(FK, seen('running'))).toBe(true)
+  expect(claimsSign(FK, seen('idle'))).toBe(true)
+  for (const status of ['completed', 'failed', 'killed']) expect(claimsSign(FK, seen(status))).toBe(false)
+  expect(claimsSign(FK, [])).toBe(false)
+  expect(claimsSign(FK, undefined)).toBe(true)
+  expect(claimsSign({ ...FK, status: 'staffed' }, [])).toBe(true)
+  expect(claimsSign({ ...FK, status: 'staffing', agentId: '' }, [])).toBe(true)
+})
+
+test('the signs taken: a running stood-down sign, a record of another scope for good, an ended or gone one of this scope not', () => {
+  const fleet = [FK, SHELF, WEB]
+  expect([...signsTaken(fleet, 'fieldkit', undefined, seen('running'))].sort()).toEqual(['FIELDKIT', 'FIELDKIT-WEB', 'SHELF'])
+  expect([...signsTaken(fleet, 'fieldkit', undefined, seen('completed'))].sort()).toEqual(['FIELDKIT-WEB', 'SHELF'])
+  expect([...signsTaken(fleet, 'fieldkit', undefined, [])].sort()).toEqual(['FIELDKIT-WEB', 'SHELF'])
+  expect([...signsTaken(fleet, 'fieldkit', undefined, undefined)].sort()).toEqual(['FIELDKIT', 'FIELDKIT-WEB', 'SHELF'])
+  expect([...signsTaken([FK, { ...FK, status: 'staffed', agentId: 'f9' }], 'fieldkit', undefined, [])]).toEqual(['FIELDKIT'])
 })
 
 test('/console list shows a stood-down record whose agent still runs as such', () => {
-  const running = [{ id: 'f1', status: 'running' }]
-  expect(stoodDownRunning(FK, running)).toBe(true)
-  expect(listState(FK, running)).toBe('stood-down (running)')
+  expect(listState(FK, seen('running'))).toBe('stood-down (running)')
+  expect(listState(FK, seen('completed'))).toBe('stood-down')
   expect(listState(FK, [])).toBe('stood-down')
-  expect(listState({ ...FK, status: 'staffed' }, running)).toBe('running')
+  expect(listState({ ...FK, status: 'staffed' }, seen('running'))).toBe('running')
   expect(listState({ ...FK, status: 'staffed' }, [])).toBe('unknown')
-  expect(listState({ ...FK, status: 'staffing', agentId: '' }, running)).toBe('staffing')
+  expect(listState({ ...FK, status: 'staffing', agentId: '' }, seen('running'))).toBe('staffing')
 })
