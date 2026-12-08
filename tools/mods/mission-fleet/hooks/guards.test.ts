@@ -1054,6 +1054,22 @@ test('a read-write redirect is an output redirect, so it never keeps a reader pu
   ]) expect(`${cmd} -> ${C(cmd) ?? 'allowed'}`).toContain(FLIGHT)
 })
 
+test('an env prefix on a reader that names a Flight-only file, or an awk stage on that line, is not a pure read', () => {
+  for (const cmd of [
+    // a NAME=value can point rg at a config that holds --pre, which runs a program
+    `RIPGREP_CONFIG_PATH=/tmp/rgcfg rg x ${TODAY}`, `RIPGREP_CONFIG_PATH=/tmp/rgcfg rg x ${TODAY} </dev/null`, `env RIPGREP_CONFIG_PATH=/tmp/rgcfg rg x ${TODAY}`,
+    `LC_ALL=C cat ${TODAY}`, `cat ${TODAY} | RIPGREP_CONFIG_PATH=/tmp/rgcfg rg x`,
+    // awk takes a file to write or a command to run from its input
+    `ls ${TODAY} | awk '{print "x" > $0}'`, `ls ${TODAY} | awk '{system("rm " $0)}'`, `cat ${TODAY} | awk '{print $1}'`, `grep x ${TODAY} | awk 1`,
+    // sed in-place with an upper-case I, alone or in a cluster, in a stage that names no Flight-only file
+    `cat ${TODAY} | sed -I '' s/a/b/ /tmp/y`, `cat ${TODAY} | sed -Ei '' s/a/b/ /tmp/y`,
+  ]) expect(`${cmd} -> ${C(cmd) ?? 'allowed'}`).toContain(FLIGHT)
+  // controls: a later sort or sed stage whose write target is an argument the guard sees, and a prefix on a stage that names no such file
+  for (const cmd of [
+    `grep x ${TODAY} | sort -o /tmp/g`, `grep x ${TODAY} | sed -n 1,3p`, `LC_ALL=C sort /tmp/y | grep x ${TODAY}`,
+  ]) expect(`${cmd} -> ${C(cmd) ?? 'allowed'}`).toBe(`${cmd} -> allowed`)
+})
+
 // ---- What the skills run (MC-162) ----
 // The acme Controller's repo, one level under its front's folder, as /console staff sets it for a one-repo front.
 

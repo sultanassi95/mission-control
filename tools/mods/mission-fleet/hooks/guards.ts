@@ -1113,10 +1113,14 @@ export function shellRefusal(role: Role, command: string, protectedBranches: str
       // A command that names a Flight-only file must be one that cannot write or run a program; the rest of a pipeline need only be a reader.
       const namesFlight = [...s.words, ...s.redirects].some(w => mentionsFlightFile(w.text))
       if (!(namesFlight ? PURE_READERS : READERS).has(name)) return false
+      // A NAME=value before the command (bare or after env) can point a reader at a config that runs a program (RIPGREP_CONFIG_PATH).
+      const prefixed = head !== undefined && s.words.slice(0, s.words.indexOf(head)).some(w => /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(w.text))
+      if (prefixed && (namesFlight || name === 'rg')) return false
+      // awk takes the name of a file to write or a command to run from its input, which the guard never sees, so no awk stage is a read on this line.
+      if (name === 'awk') return false
       if (name === 'rg') return !rest.some(w => RG_RUNS_PROGRAM.test(w.text))
       if (name === 'git') return rest.some(w => ['log', 'show', 'diff', 'blame', 'status'].includes(w.text)) && !rest.some(w => w.text.startsWith('--output'))
-      if (name === 'sed') return !rest.some(w => /^(-[a-z]*i|--in-place)/.test(w.text))
-      if (name === 'awk') return !rest.some(w => w.text === 'inplace' || /^-i/.test(w.text))
+      if (name === 'sed') return !rest.some(w => /^(-[A-Za-z]*[iI]|--in-place)/.test(w.text))
       return true
     })
     if (!pureRead) return 'fronts.md and today.md are Flight\'s to write.'
