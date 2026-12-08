@@ -1023,6 +1023,44 @@ const FIND_ACTIONS = new Set(['-delete', '-exec', '-execdir', '-ok', '-okdir'])
 const CHILD_PROGRAMS = new Set(['ln', 'rmdir', 'unlink', ...WRITES_INTO])
 
 /**
+ * The short option through which a program takes a folder, which may be written fused to its value (`tar -C/x`,
+ * `cp -t/x`, `unzip -d/x`, `rsync -T/x`); written as a separate word the value is an ordinary operand already. `cp`,
+ * `mv`, `ln` and `install` take `-t` (a target directory), `tar` takes `-C`, `unzip` takes `-d`, `rsync` takes `-T`.
+ */
+const FUSED_FOLDER_OPTION: Readonly<Record<string, string>> = { tar: 'C', cp: 't', mv: 't', ln: 't', install: 't', unzip: 'd', rsync: 'T' }
+
+/**
+ * The words of a command that name paths, from its arguments: every word that is not an option, and the value inside
+ * an option word, `--target-directory=/x` and `-C=/x` (the part after the `=`), or `-C/x` fused to the short option
+ * the program takes a folder through (FUSED_FOLDER_OPTION). `unparsed` is the first option word left holding a `/` or an
+ * `=` that none of that read, or a variable: a path it may carry is one the caller cannot judge.
+ */
+function operandsOf(name: string, rest: Word[]): { operands: Word[]; unparsed?: string } {
+  const operands: Word[] = []
+  let unparsed: string | undefined
+  const letter = FUSED_FOLDER_OPTION[name]
+  for (const w of rest) {
+    const t = w.text
+    if (!t.startsWith('-') || t === '-' || t === '--') {
+      if (!t.startsWith('-')) operands.push(w)
+      continue
+    }
+    const value = /^--?[A-Za-z-]+=(.*)$/s.exec(t)?.[1]
+    if (value !== undefined) {
+      if (value !== '') operands.push({ ...w, text: value })
+      continue
+    }
+    const at = letter !== undefined && !t.startsWith('--') ? t.indexOf(letter, 1) : -1
+    if (at > 0 && at < t.length - 1) {
+      operands.push({ ...w, text: t.slice(at + 1) })
+      continue
+    }
+    if (w.dynamic || t.includes('/') || t.includes('=')) unparsed ??= t
+  }
+  return { operands, unparsed }
+}
+
+/**
  * The refusal for a call earlier on a git or gh call's line that changes the folder the call is pinned to, or one
  * above it (`rm -rf A/x && ln -s <out> A/x && git -C A/x commit`): the disk was read before that ran, so what the
  * guard resolved is not what git will find. A folder inside the pin (`rm -rf node_modules && git status`) is no
@@ -1051,8 +1089,9 @@ function changesPinWay(commands: Simple[], index: number, found: Pin, scope: str
     const here = cwd
     if (!(staysPut(head) || CHILD_PROGRAMS.has(name) || FOLDER_SAFE.has(name))) cwd = undefined
     if (FOLDER_SAFE.has(name) || (name === 'find' && !acts)) continue
-    for (const operand of rest) {
-      if (operand.text.startsWith('-')) continue
+    const { operands, unparsed } = operandsOf(name, rest)
+    if (acts && unparsed) return refuse(name, unparsed, 'is an option the guard cannot read (it holds a path or a value it does not parse)')
+    for (const operand of operands) {
       const unread = operand.dynamic || operand.text.startsWith('~')
       const meta = operand.glob ? operand.text.search(/[*?[{]/) : -1
       if (unread) {

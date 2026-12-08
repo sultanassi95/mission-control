@@ -2399,3 +2399,34 @@ test('a writer before a pinned call is judged by what it can do to the pin folde
   expect(SW('cd /w/fronts/acme/x && cp x.txt . && git add x.txt')).toBeUndefined()
   expect(SW('cd /w/fronts/acme/x && ls . && git status')).toBeUndefined()
 })
+
+test('a path carried inside an option word of a folder change is read, and an option it cannot read refuses', () => {
+  const A = '/w/fronts/acme'
+  // The only path above the pin is the option's value: fused (-C/x, -d/x), after an = (--target-directory=/x), or both.
+  expect(SW(`tar -x --overwrite -C${A} -f /out/evil.tar && cd ${A}/pin && git push origin feat/x`)).toContain(CHANGES)
+  // (The rm of <pin>/.git in the review's wording is refused upstream, since an operand naming git is a git word through rm.)
+  expect(SW(`rm -rf ${A}/pin/.git; ln -s --target-directory=${A} /out/pin && cd ${A}/pin && git push origin feat/x`)).toContain('not through rm')
+  expect(SW(`rm -rf ${A}/pin/build; ln -s --target-directory=${A} /out/pin && cd ${A}/pin && git push origin feat/x`)).toContain(CHANGES)
+  expect(SW(`install -d --target-directory=${A} x && git -C ${A}/pin status`)).toContain(CHANGES)
+  expect(SW(`unzip -d${A} /out/a.zip && git -C ${A}/pin status`)).toContain(CHANGES)
+  expect(SW(`cp -rt${A} /out/a && git -C ${A}/pin status`)).toContain(CHANGES)
+  expect(SW(`mv -t${A} /out/a && git -C ${A}/pin status`)).toContain(CHANGES)
+  expect(SW(`rsync -a --temp-dir=${A} /out/ ${A}/pin/ && git -C ${A}/pin status`)).toContain(CHANGES)
+  expect(SW(`rsync -a -T${A} /out/ ${A}/pin/ && git -C ${A}/pin status`)).toContain(CHANGES)
+  expect(SW(`ln -sfn --target-directory=${A}/pin /out/x && git -C ${A}/pin status`)).toContain(CHANGES)
+  // The same values as a separate word were read already; an option word with a variable or a value it does not parse refuses by name.
+  expect(SW(`tar -x -C ${A} -f /out/a.tar && git -C ${A}/pin status`)).toContain(CHANGES)
+  expect(SW(`rm -rf -C${A}/pin/build && git -C ${A}/pin status`)).toContain('is an option the guard cannot read')
+  expect(SW(`rm -rf -C${A}/pin/build && git -C ${A}/pin status`)).toContain('rm -C/w/fronts/acme/pin/build')
+  expect(SW(`rm -$FLAGS ${A}/pin/build && git -C ${A}/pin status`)).toContain('rm -$FLAGS is an option the guard cannot read')
+  expect(SW(`ln -s --weird/x /out/a ${A}/pin/l && git -C ${A}/pin status`)).toContain('ln --weird/x is an option the guard cannot read')
+  // Controls: a value inside the pin, or one that is not a folder on the pin's way, stays allowed.
+  expect(SW(`cd ${A}/pin && cp -p x.txt . && git add x.txt`)).toBeUndefined()
+  expect(SW(`tar -x -f /out/a.tar -C ${A}/pin/sub && git -C ${A}/pin status`)).toBeUndefined()
+  expect(SW(`tar -x -f /out/a.tar -C${A}/pin/sub && git -C ${A}/pin status`)).toBeUndefined()
+  expect(SW(`tar -x --directory=${A}/pin/sub -f /out/a.tar && git -C ${A}/pin status`)).toBeUndefined()
+  expect(SW(`cp -t${A}/pin x.txt && git -C ${A}/pin status`)).toBeUndefined()
+  expect(SW(`rsync -a --files-from=/out/list --temp-dir=${A}/pin/tmp /out/ ${A}/pin/ && git -C ${A}/pin status`)).toBeUndefined()
+  expect(SW(`cp --backup=numbered x.txt ${A}/pin && git -C ${A}/pin status`)).toBeUndefined()
+  expect(SW(`rm -rf --one-file-system ${A}/pin/build && git -C ${A}/pin status`)).toBeUndefined()
+})
