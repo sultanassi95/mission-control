@@ -895,43 +895,53 @@ function ghRefusal(rest: Word[]): string | undefined {
   return undefined
 }
 
-/** Folds a name the way the disk does: Unicode compatibility forms (a long s is an s, the Kelvin sign a k), case, and `\` to `/`. */
-const foldName = (p: string) => p.normalize('NFKC').toLowerCase().replace(/\\/g, '/')
+/**
+ * The fold the guard applied before the file system's own rules were added, kept verbatim as one view: lower
+ * case, `\` to `/`, `//` and `/./` folded, `x/../` collapsed (up to 16 times, never a dot-led segment). A newer
+ * view can only add names to a scan, so no line this fold made refused can become allowed.
+ */
+function legacyFold(p: string): string {
+  let s = p.toLowerCase().replace(/\\/g, '/').replace(/\/+/g, '/').replace(/\/\.\//g, '/')
+  for (let k = 0; k < 16 && /\/[^/]+\/\.\.\//.test(s); k++) s = s.replace(/\/[^/.][^/]*\/\.\.\//, '/')
+  return s
+}
 
-/** Resolves one folded path the way the file system does, with no cap; a leading and a trailing `/` are kept. */
-function resolveSegments(s: string): string {
+/** Folds one name the way the disk compares names: compatibility forms (a long s is an s, the Kelvin sign a k) and case. */
+const foldSegment = (p: string) => p.normalize('NFKC').toLowerCase()
+
+/**
+ * The name the disk would open for ONE path. It splits on the raw `/` and `\` and takes the exact segments `.` and
+ * `..` as the file system does (empty and `.` segments dropped, each `..` removing the segment before it, no cap),
+ * and only then folds each surviving segment, so a compatibility form (a fullwidth solidus, a two-dot leader)
+ * never becomes a separator or a dot segment the disk does not see. A leading and a trailing `/` are kept.
+ */
+export function normalisePath(raw: string): string {
+  const s = raw.replace(/\\/g, '/')
   const out: string[] = []
   for (const part of s.split('/')) {
     if (part === '' || part === '.') continue
     if (part === '..' && out.length > 0 && out[out.length - 1] !== '..') out.pop()
     else out.push(part)
   }
-  return `${s.startsWith('/') ? '/' : ''}${out.join('/')}${s.endsWith('/') && out.length > 0 ? '/' : ''}`
+  return `${s.startsWith('/') ? '/' : ''}${out.map(foldSegment).join('/')}${s.endsWith('/') && out.length > 0 ? '/' : ''}`
 }
 
 /**
- * The name the disk would open for ONE path: folded (see foldName), then resolved with no cap: empty and `.`
- * segments dropped, and each `..` removing the segment before it, whatever that segment is called.
+ * Where a text is cut into candidates. The cut is for one job: a stray `..` argument (`<name> /../..`) must not
+ * climb into the name beside it. It makes no claim about what a path can hold: a quoted or JSON path holds every
+ * one of these, and the legacy fold and the whole-input resolution in normaliseText still read such a path whole.
  */
-export function normalisePath(p: string): string {
-  return resolveSegments(foldName(p))
-}
-
-/** Characters an unquoted path cannot hold here: a shell line or a JSON body is cut into path candidates at them. */
 const PATH_BREAK = /[\s'"`;|&<>()=,]+/
 
 /**
- * Free text (a shell line, a tool's JSON) with each path candidate resolved on its own, joined by spaces. A `..`
- * resolves only inside the candidate that holds it, so a stray `/../..` argument cannot climb into the name
- * beside it. A candidate that resolves to something else is kept as written too, so a name a `..` climbs out
- * of (`<name>/../..`) is still seen, as it always was. Both only keep a name visible: a scan over this text
- * can only refuse more.
+ * Free text (a shell line, a tool's JSON) as the views a scan reads, joined by spaces: the legacy fold of the whole
+ * text, the text folded as written, the whole text resolved as one path, and each candidate resolved on its
+ * own. Every view only adds names, so a scan over the joined text refuses at least what each view refuses alone.
  */
 export function normaliseText(text: string): string {
-  return foldName(text).split(PATH_BREAK).filter(c => c !== '').map(c => {
-    const resolved = resolveSegments(c)
-    return resolved === c ? c : `${resolved} ${c}`
-  }).join(' ')
+  const folded = foldSegment(text).replace(/\\/g, '/')
+  const candidates = text.split(PATH_BREAK).filter(c => c !== '').map(normalisePath).join(' ')
+  return [legacyFold(text), folded, normalisePath(text), candidates].join(' ')
 }
 
 export function mentionsFlightFile(text: string): boolean {
@@ -941,9 +951,11 @@ export function mentionsFlightFile(text: string): boolean {
 
 /** True for a file path only Flight writes. */
 export function isFlightOnly(path: string): boolean {
-  const n = normalisePath(path)
-  const bare = n.endsWith('/') ? n.slice(0, -1) : n
-  return FLIGHT_ONLY_FILES.some(f => bare === f || bare.endsWith(`/${f}`)) || /(^|\/)_command\/fleet\//.test(n)
+  // The legacy fold and the resolver are two views; either one naming the file is enough.
+  return [legacyFold(path), normalisePath(path)].some(n => {
+    const bare = n.endsWith('/') ? n.slice(0, -1) : n
+    return FLIGHT_ONLY_FILES.some(f => bare === f || bare.endsWith(`/${f}`)) || /(^|\/)_command\/fleet\//.test(n)
+  })
 }
 
 /** Folds `a/./b`, `a//b` and `a/x/../b`, keeping case (paths on disk; normalisePath lower-cases for matching). */
