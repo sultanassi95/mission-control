@@ -944,6 +944,24 @@ export function normaliseText(text: string): string {
   return [legacyFold(text), folded, normalisePath(text), candidates].join(' ')
 }
 
+/**
+ * The session keeps one link per background agent at `<session temp folder>/tasks/<id>.output`, and each link resolves
+ * into a transcript. Two shapes are the links: any entry under a session temp folder's tasks folder
+ * (`/tmp/claude-<uid>/<project>/<session>/tasks`, which `/private/tmp` ends in too), and a `tasks/<name>.output` pair
+ * written in any other way (a relative `../tasks/<id>.output` from the scratchpad beside it). The name stops at a
+ * quote or a separator, so a longer name (`tasks-old`, `<id>.output.md`) is another file. Read over the views
+ * normaliseText builds, which fold case, `..`, `.` and repeated slashes. The links are never resolved on disk.
+ */
+const TASK_OUTPUT_LINK = /\/tmp\/claude-[^/\s"'`]+\/[^/\s"'`]+\/[^/\s"'`]+\/tasks(?![\w.-])|(^|[^\w.-])tasks\/[^/\s"'`]+\.output(?![\w.-])/
+
+/** True when the text spells one of the session's task output links (a view only ever adds names to the scan). */
+export function mentionsTaskOutput(text: string): boolean {
+  return TASK_OUTPUT_LINK.test(normaliseText(text))
+}
+
+/** Why a fleet agent may not read or write a task output link: the harness hands the result over itself. */
+const TASK_OUTPUT_REFUSAL = 'The session\'s task output links reach other agents\' transcripts, so fleet agents do not read or write them: a background agent\'s results arrive by notification.'
+
 export function mentionsFlightFile(text: string): boolean {
   const n = normaliseText(text)
   return FLIGHT_ONLY_FILES.some(f => n.includes(f)) || /_command\/(daily|trackers|fleet)\b/.test(n)
@@ -1122,8 +1140,11 @@ export function shellRefusal(role: Role, command: string, protectedBranches: str
   // The share list opens a file to the phone; adding to it is the founder's or Flight's (/share).
   if (/\bshare\.mjs\b/.test(command)) return 'Sharing a file with the phone is the founder\'s or Flight\'s (/share <path>); put the file under "for you to do:" if it should be shared.'
   if (/_command\/fleet\b/.test(normaliseText(command)) || /\.claude[^/\s]*\/projects\b/.test(command)) return 'The fleet folder and Claude session transcripts are Flight\'s: fleet agents do not read them.'
+  if (mentionsTaskOutput(command)) return TASK_OUTPUT_REFUSAL
   const parsed = tokenize(command)
   if (parsed.commands.some(s => [...s.words, ...s.redirects].some(w => APP_HOME.test(w.text)))) return APP_HOME_REFUSAL
+  // A quote inside a name (ta''sks) leaves no literal text; the parsed word is what the shell opens.
+  if (parsed.commands.some(s => [...s.words, ...s.redirects].some(w => mentionsTaskOutput(w.text)))) return TASK_OUTPUT_REFUSAL
   // The Bash tool's shell is zsh: its $=X, $^X, ${=X} and =cmd expand to words the guard would read as text.
   // A quote-spelled name (g''it) runs git with no literal "git" in the text, so gate on the parsed head too.
   const runsGitGh = parsed.commands.some(s => ['git', 'gh'].includes(baseName(headOf(s).head?.text ?? ''))) || /\b(git|gh)\b/i.test(command)
@@ -1302,6 +1323,8 @@ export function toolRefusal(role: Role, tool: string, input: unknown, protectedB
   const flat = JSON.stringify(input ?? {})
   if (APP_HOME.test(flat)) return APP_HOME_REFUSAL
   if (tool !== 'Bash' && (/_command\/fleet\b/.test(normaliseText(flat)) || /\.claude[^/\\"]*\/projects\b/.test(flat))) return 'The fleet folder and Claude session transcripts are Flight\'s: fleet agents do not read them.'
+  // Not judged by the path key alone: a task output link is refused wherever a tool's input spells one, a brief included.
+  if (tool !== 'Bash' && mentionsTaskOutput(flat)) return TASK_OUTPUT_REFUSAL
   // A listed tool is judged by the path it acts on, never by the text it carries (new text, a brief).
   const keys = TOOL_PATH_KEYS[tool]
   if (keys) {

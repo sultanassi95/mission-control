@@ -1688,3 +1688,84 @@ test('every line the old fold refused is refused now, whatever the new views add
   expect(refused).toBeGreaterThan(1000)
   expect(lost.slice(0, 5)).toEqual([])
 })
+
+// ---- the session's task output links are Flight's (MC-159) ----
+// The session keeps one link per background agent under its temp folder's tasks folder; each resolves into a
+// transcript. The rule reads text only: it never resolves a link on disk.
+
+const SESSION = '/private/tmp/claude-501/-Users-x-proj/0a1b2c3d-0000-4000-8000-000000000000'
+const TASK_ID = 'a062228a3a4da230c'
+const TASK_NOTICE = 'arrive by notification'
+/** Each spelling of one task output link, and the tool that carries it. */
+const LINK_SPELLINGS: [string, string][] = [
+  ['absolute', `${SESSION}/tasks/${TASK_ID}.output`],
+  ['tmp form', `/tmp/claude-501/-Users-x-proj/0a1b2c3d-0000-4000-8000-000000000000/tasks/${TASK_ID}.output`],
+  ['dot-dot climb from the scratchpad', `${SESSION}/scratchpad/../tasks/${TASK_ID}.output`],
+  ['dot-dot climb from a deeper folder', `${SESSION}/scratchpad/a/b/../../../tasks/${TASK_ID}.output`],
+  ['dot-dot that hides the folder from the plain text', `${SESSION}/x/../tasks/y/../${TASK_ID}.output`],
+  ['dot-dot that hides the project folder', `/private/tmp/claude-501/-Users-x-proj/other/../0a1b2c3d-0000-4000-8000-000000000000/tasks/${TASK_ID}.output`],
+  ['relative dot-dot that hides the name', `../tasks/sub/../${TASK_ID}.output`],
+  ['relative dot-dot from a deeper folder', `a/b/../../../tasks/${TASK_ID}.output`],
+  ['dot segment', `${SESSION}/./tasks/./${TASK_ID}.output`],
+  ['repeated slashes', `${SESSION}//tasks///${TASK_ID}.output`],
+  ['upper case', `${SESSION.toUpperCase()}/TASKS/${TASK_ID.toUpperCase()}.OUTPUT`],
+  ['relative from the scratchpad', `../tasks/${TASK_ID}.output`],
+  ['relative with a dot segment', `./../tasks/${TASK_ID}.output`],
+  ['glob over the folder', `${SESSION}/tasks/*.output`],
+  ['relative glob', `../tasks/*.output`],
+  ['the folder itself', `${SESSION}/tasks/`],
+  ['another file in the folder', `${SESSION}/tasks/notes.txt`],
+]
+const READERS: [string, (p: string) => unknown][] = [
+  ['Read', p => ({ file_path: p })],
+  ['Grep', p => ({ pattern: 'x', path: p })],
+  ['Glob', p => ({ pattern: '*', path: p })],
+  ['Edit', p => ({ file_path: p, old_string: 'a', new_string: 'b' })],
+  ['Write', p => ({ file_path: p, content: 'x' })],
+  ['MultiEdit', p => ({ file_path: p, edits: [] })],
+  ['NotebookEdit', p => ({ notebook_path: p, new_source: 'x' })],
+  ['mcp__filesystem__read_file', p => ({ path: p })],
+]
+
+test('every spelling of a task output link is refused through each tool, and the refusal says results arrive by notification', () => {
+  for (const [how, p] of LINK_SPELLINGS) {
+    for (const [tool, input] of READERS) {
+      expect(`${how} ${tool} -> ${verdict(tool, input(p))}`).toContain(TASK_NOTICE)
+    }
+    for (const cmd of [`cat ${p}`, `cat "${p}"`, `tail -n 5 ${p}`, `grep -r x ${p}`, `sed -n 1,5p < ${p}`, `echo x > ${p}`, `cd ${SESSION}/scratchpad && cat ${p}`]) {
+      expect(`${how} Bash ${cmd} -> ${C(cmd) ?? 'allowed'}`).toContain(TASK_NOTICE)
+      expect(`${how} back room ${cmd} -> ${B(cmd) ?? 'allowed'}`).toContain(TASK_NOTICE)
+    }
+  }
+})
+
+test('a task output link is refused when a quote splits the word the shell would read whole', () => {
+  for (const cmd of [`cat ${SESSION}/ta''sks/${TASK_ID}.output`, `cat ${SESSION}/"tasks"/${TASK_ID}.output`, `cat ../ta"sk"s/${TASK_ID}.output`]) {
+    expect(`${cmd} -> ${C(cmd) ?? 'allowed'}`).toContain(TASK_NOTICE)
+  }
+})
+
+test('a brief that spells a task output link is refused like one that spells a transcript folder', () => {
+  expect(verdict('Agent', { description: 'review', prompt: `Read ${SESSION}/tasks/${TASK_ID}.output for the result.`, subagent_type: 'general-purpose' })).toContain(TASK_NOTICE)
+  expect(verdict('SendMessage', { to: 'main', message: `See ../tasks/${TASK_ID}.output` })).toContain(TASK_NOTICE)
+})
+
+test('a file with a similar name elsewhere is allowed (control)', () => {
+  const SIMILAR = [
+    `${SESSION}/scratchpad/${TASK_ID}.output`,
+    `${SESSION}/scratchpad/tasks.output`,
+    `${SESSION}/scratchpad/tasks/${TASK_ID}.md`,
+    `${SESSION}/tasks-old/${TASK_ID}.output`,
+    `${SESSION}/scratchpad/my-tasks/${TASK_ID}.output`,
+    `${SESSION}/tasks.d/${TASK_ID}.output`,
+    `/w/docs/tasks/${TASK_ID}.output.md`,
+    `/w/docs/tasks/notes.txt`,
+    `/private/tmp/claude-501/-Users-x-proj/${TASK_ID}.output`,
+    `/tmp/other/s/tasks-x`,
+    `../scratchpad/${TASK_ID}.output`,
+  ]
+  for (const p of SIMILAR) {
+    for (const [tool, input] of READERS.slice(0, 4)) expect(`${tool} ${p} -> ${verdict(tool, input(p))}`).toBe(`${tool} ${p} -> allowed`)
+    expect(`cat ${p} -> ${C(`cat ${p}`) ?? 'allowed'}`).toBe(`cat ${p} -> allowed`)
+  }
+})
