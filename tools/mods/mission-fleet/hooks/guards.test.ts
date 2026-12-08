@@ -981,8 +981,53 @@ test('a reader naming a Flight-only file as an argument stays a pure read with a
   for (const cmd of [
     `cat ${TODAY} </dev/null`, `cat ${TODAY} < /dev/null`, `cat </dev/null ${BOARD}`,
     `grep -n MC ${BOARD} </dev/null`, `grep -i x ${TODAY} <&0`, `head -3 ${TODAY} <<<hello`,
-    `git log --oneline -- ${TODAY} </dev/null`, `sed -n 1,3p ${TODAY} </dev/null`,
+    `git log --oneline -- ${TODAY} </dev/null`, `tail -n 5 ${TODAY} </dev/null`, `wc -l ${TODAY} </dev/null`,
+    `rg -n MC ${TODAY} </dev/null`, `rg --no-heading MC ${BOARD}`, `ls -l ${TODAY} </dev/null`,
+    // a later stage that names no Flight-only file may be any reader
+    `grep -n MC ${TODAY} </dev/null | sort | uniq`, `grep x ${TODAY} | sed -n 1,3p`,
   ]) expect(`${cmd} -> ${C(cmd) ?? 'allowed'}`).toBe(`${cmd} -> allowed`)
+})
+
+test('a command that can write a file or run a program loses the pure-read exemption when it names a Flight-only file', () => {
+  for (const cmd of [
+    // sort writes its -o file, uniq its second operand
+    `sort -o ${TODAY} /tmp/x`, `sort -o ${TODAY} ${TODAY} </dev/null`, `sort --output=${TODAY} /tmp/x`, `sort -o ${TODAY} < /tmp/x`,
+    `uniq /dev/null ${TODAY}`, `uniq /tmp/x ${TODAY}`, `uniq - ${TODAY} < /tmp/x`,
+    // sed: BSD in-place spellings, a w command or flag, a program read from stdin
+    `sed -Ei '' s/a/b/ ${TODAY}`, `sed -I '' s/a/b/ ${TODAY}`, `sed -n 'w ${TODAY}' /dev/null`, `sed s/a/b/w${TODAY} /tmp/x`,
+    `sed -n -f /dev/stdin ${TODAY} < /tmp/prog.sed`, `sed -n 1,3p ${TODAY}`, `sed -n 1,3p ${TODAY} </dev/null`,
+    // awk: output redirection, system(), a program read from stdin
+    `awk '{print > FILENAME}' ${TODAY}`, `awk 'BEGIN{system("echo x")}' ${TODAY}`, `awk -f /dev/stdin ${TODAY} < /tmp/prog.awk`, `awk '{print $1}' ${TODAY}`,
+    // rg runs a program with --pre and --hostname-bin
+    `rg --pre /tmp/evil . ${TODAY}`, `rg --pre=/tmp/evil x ${TODAY}`, `rg --pre-glob '*.md' x ${TODAY}`, `rg --hostname-bin /tmp/x x ${TODAY}`,
+    // less logs with -o, more is less on macOS, file -C writes a compiled file
+    `less -o /tmp/log ${TODAY}`, `more ${TODAY}`, `file -C -m ${TODAY}`,
+    // a writer hidden in a zsh =(...) feeding a reader
+    `cat ${TODAY} < =(sort -o ${TODAY} /tmp/x)`,
+  ]) expect(`${cmd} -> ${C(cmd) ?? 'allowed'}`).toContain(FLIGHT)
+  // a pipeline stage that runs a program is refused wherever it stands
+  expect(C(`grep x ${TODAY} | rg --pre /tmp/evil y`)).toContain(FLIGHT)
+})
+
+test('the six zsh spellings of a write redirect are one redirect marked out, never a pipe or a background separator', () => {
+  for (const op of ['>>|', '&>|', '>&|', '>>&', '>>&|', '&>>|', '>&', '>|', '&>', '&>>', '>>']) {
+    for (const cmd of [`cat x ${op} out`, `cat x ${op}out`]) {
+      const p = tokenize(cmd)
+      expect(`${cmd} -> ${p.commands.length} commands`).toBe(`${cmd} -> 1 commands`)
+      expect(p.commands[0]?.words.map(w => w.text)).toEqual(['cat', 'x'])
+      expect(p.commands[0]?.redirects.map(w => [w.text, w.out === true])).toEqual([['out', true]])
+    }
+    // so the copy a reader makes with them refuses, whatever the target is
+    expect(`cat ${TODAY} ${op} /tmp/cat -> ${C(`cat ${TODAY} ${op} /tmp/cat`) ?? 'allowed'}`).toContain(FLIGHT)
+  }
+  // an fd dup and a named fd
+  const reds = (cmd: string) => tokenize(cmd).commands[0]?.redirects.map(w => [w.text, w.out === true])
+  expect(reds('cat 2>&1')).toEqual([['1', true]])
+  expect(reds('cat >&f')).toEqual([['f', true]])
+  expect(reds('cat {fd}</dev/null')).toEqual([['/dev/null', false]])
+  // a pipe or `&&` after a dup is still a separator
+  expect(tokenize('cat x 2>&1 | grep y').commands.map(c => c.words[0]?.text)).toEqual(['cat', 'grep'])
+  expect(tokenize('cat x >&2 && grep y').commands.map(c => c.words[0]?.text)).toEqual(['cat', 'grep'])
 })
 
 test('a Flight-only file as an input target, a writer, or any output redirect still refuses', () => {
