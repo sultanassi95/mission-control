@@ -216,6 +216,7 @@ sys.exit(1 if miss else 0)'
 REVIEW_TPL="$ROOT/framework/kit/templates/_review.template.md"
 t "the constants cover the schema's fences and the review template's stances" 0 "SCHEMA-SYNC CLEAN" -- python3 -I -c "$SYNC" "$HERE/../record-check.py" "$SCHEMA" "$REVIEW_TPL"
 # the research tuple against the common fence: Sources deleted from the tuple on a scratch copy is red
+cp "$HERE/../mdlines.py" "$W/mdlines.py"  # a scratch copy of the script imports the reader from its own folder
 cp "$HERE/../record-check.py" "$W/rc-no-sources.py"
 sed -i.bak 's/"Findings", "Sources", "Notes for orchestrator"/"Findings", "Notes for orchestrator"/' "$W/rc-no-sources.py"
 cmp -s "$HERE/../record-check.py" "$W/rc-no-sources.py" && bad "sync-no-sources" "the break changed nothing: sed on the research tuple"
@@ -227,6 +228,20 @@ t "SYNC sees a principles section the script lacks" 1 "SCHEMA-SYNC MISSING: prin
 cp "$HERE/../record-check.py" "$W/rc-no-skeptic.py"; sed -i.bak 's/("skeptic", "The skeptic")/("skeptic", "The doubter")/' "$W/rc-no-skeptic.py"
 cmp -s "$HERE/../record-check.py" "$W/rc-no-skeptic.py" && bad "sync-stance" "the break changed nothing"
 t "SYNC sees a review template stance the script lacks" 1 "SCHEMA-SYNC MISSING: stance The skeptic, review template stance The skeptic" -- python3 -I -c "$SYNC" "$W/rc-no-skeptic.py" "$SCHEMA" "$REVIEW_TPL"
+
+# --- the reader is loaded by its file path: a missing or broken mdlines.py is exit 2 and one line, and a module of that name elsewhere on sys.path cannot stand in for it
+mkdir -p "$W/nomd" "$W/badmd" "$W/stub"; WN="$(cd "$W" && pwd)"  # the folder as the script reads it from __file__, no doubled slash
+cp "$HERE/../record-check.py" "$W/nomd/record-check.py"; cp "$HERE/../record-check.py" "$W/badmd/record-check.py"
+printf 'def broken(:\n' > "$W/badmd/mdlines.py"
+printf 'def read_lines(path):\n    return []\n\n\ndef live_lines(lines):\n    return []\n' > "$W/stub/mdlines.py"
+t "a missing mdlines.py is exit 2 and one line, not a rule failure" 2 "record-check: cannot load $WN/nomd/mdlines.py: FileNotFoundError" -- python3 -I -B "$WN/nomd/record-check.py" "$FX/implementer.md"
+t "an mdlines.py that does not parse is exit 2 and one line" 2 "record-check: cannot load $WN/badmd/mdlines.py: SyntaxError" -- python3 -I -B "$WN/badmd/record-check.py" "$FX/implementer.md"
+# the stub leads sys.path, as a module installed in site-packages would; runpy leaves the script's folder off the path
+SHADOW='import runpy, sys
+sys.path.insert(0, sys.argv[1]); sys.argv = sys.argv[2:]
+runpy.run_path(sys.argv[0], run_name="__main__")'
+t "a stub mdlines ahead on sys.path does not change the reading" 0 "RECORD-CHECK CLEAN: $FX/implementer.md (implementer)" -- python3 -I -B -c "$SHADOW" "$W/stub" "$HERE/../record-check.py" "$FX/implementer.md"
+t "the stub is a real shadow: a plain import of mdlines finds it first" 0 "STUB-FIRST" -- python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import mdlines; print("STUB-FIRST" if mdlines.read_lines("x") == [] else "NOT-STUB")' "$W/stub"
 
 # --- NEGATIVE CONTROL: two breaks give two lines and the count, so a pass here is not silence
 F="$W/two-breaks.md"; sed -e 's/^date: .*/date: 7 Dec/' -e '/^- reuse:/d' "$FX/implementer.md" > "$F"

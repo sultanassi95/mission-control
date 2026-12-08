@@ -7,9 +7,28 @@ DOD_TEMPLATE points at another template file; the test suite uses it for the
 unreadable-template and the renamed-title cases only.
 """
 import argparse
+import importlib.util
 import os
 import re
 import sys
+
+
+# python3 -I keeps this folder off sys.path and a module found on it could stand in for the reader, so it is loaded by file path
+def _load_mdlines():
+    """tools/mdlines.py by its file path, so no module on sys.path can stand in for it; exit 2 when it cannot load."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mdlines.py")
+    try:
+        spec = importlib.util.spec_from_file_location("mdlines", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    except (OSError, ImportError, SyntaxError) as err:
+        print("dod-check: cannot load %s: %s" % (path, type(err).__name__), file=sys.stderr)
+        sys.exit(2)
+    return module
+
+
+_MDLINES = _load_mdlines()
+read_lines, live_lines = _MDLINES.read_lines, _MDLINES.live_lines
 
 SECTION = "Definition of Done"
 HEADING = re.compile(r"## %s(\s.*)?$" % re.escape(SECTION))
@@ -17,32 +36,6 @@ ITEM = re.compile(r"- \[([ xX])\] \*\*(.+?)\*\*(.*)$")
 MARKER = re.compile(r" - (ticked|N/A):(.*)$")
 TEMPLATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..",
                         "framework", "kit", "templates", "_task.template.md")
-
-
-# tools/record-check.py is the sibling copy of read_lines and live_lines below.
-def read_lines(path):
-    """The file's lines: a BOM read, split on \\n only, a trailing CR dropped, no phantom last line."""
-    with open(path, encoding="utf-8-sig", newline="") as fh:  # newline="": no CR or lone CR turned into a line break
-        lines = [line.rstrip("\r") for line in fh.read().split("\n")]
-    if lines and lines[-1] == "":
-        lines.pop()
-    return lines
-
-
-def live_lines(lines):
-    """(1-based line number, text) of every line outside a code fence."""
-    fence, live = None, []  # fence: (marker character, opening run length) of the block we are in
-    for n, text in enumerate(lines, 1):
-        if fence:  # closes on a bare run of its own marker, at least as long as the opening run
-            if re.fullmatch(r" {0,3}" + re.escape(fence[0]) + "{%d,}[ \t]*" % fence[1], text):
-                fence = None
-            continue
-        opening = re.match(r" {0,3}(`{3,}|~{3,})", text)  # at most three spaces may lead the marker
-        if opening:
-            fence = (opening.group(1)[0], len(opening.group(1)))
-        else:
-            live.append((n, text))
-    return live
 
 
 def find_section(lines):
