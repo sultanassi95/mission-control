@@ -346,7 +346,18 @@ const RUNS_LINE_PROGRAM = /^(xargs|eval|source|\.|exec)$/
 
 /** Commands that only print or search text: an argument naming git there is data, not a command. */
 const TEXT_ONLY = new Set(['echo', 'printf', 'grep', 'rg', 'cat', 'head', 'tail', 'less', 'more', 'wc', 'ls', 'jq', 'diff'])
+/** Commands a pipeline stage may be when it names no Flight-only file; a stage that names one is held to PURE_READERS. */
 const READERS = new Set(['cat', 'grep', 'rg', 'head', 'tail', 'less', 'more', 'wc', 'ls', 'diff', 'stat', 'file', 'sed', 'awk', 'git', 'sort', 'uniq', 'cut', 'tr', 'nl', 'jq'])
+/**
+ * The commands that cannot write a file or run a program from their arguments: the only ones a command that
+ * names a Flight-only file may be and still count as a read. Left out, each by what it does: sed (`w`, `-i`, `-f`),
+ * awk (`>`, `system`, `-i inplace`), sort (`-o`) and uniq (its second operand is its output file) write a file;
+ * less and more (`-o`, `-O`, LESSOPEN) write a log or run a program; file (`-C`) writes a compiled magic file.
+ * rg is here but refused when given a flag that runs a program (RG_RUNS_PROGRAM).
+ */
+const PURE_READERS = new Set(['cat', 'grep', 'rg', 'head', 'tail', 'wc', 'ls', 'diff', 'stat', 'git', 'cut', 'tr', 'nl', 'jq'])
+/** ripgrep flags that run a program: --pre on every file it searches, --hostname-bin once. */
+const RG_RUNS_PROGRAM = /^--(pre|pre-glob|hostname-bin)(=|$)/
 /** Shells and interpreters that read a program from stdin or a heredoc when given no script file. */
 const READS_STDIN = /^(sh|bash|zsh|dash|ksh|fish|csh|tcsh|python[0-9.]*|perl|ruby|node|deno|bun|php|lua|osascript)$/
 // Variables that move what git reads or runs: its config and ssh (HOME, XDG_CONFIG_HOME, GIT_*, SSH_*),
@@ -363,8 +374,10 @@ const LEVER_REFUSAL = 'On a line that names git or gh, nothing sets HOME, PATH, 
  * because unquoted the shell splits that output into words of its own. `splits` marks a heredoc that
  * was NOT inside double quotes, so at run time it word-splits into several arguments: it may not stand
  * as a message, since a message option would take only its first word and the rest ride in as options.
+ * `out` marks a redirect target the shell opens for writing (`>`, `>>`, `>&`, `>|`, `&>`, `&>>`, and `<>`, which
+ * opens read-write); an input target (`<`, `<&`, `<<<`) carries no mark.
  */
-export type Word = { text: string; dynamic: boolean; glob: boolean; quoted?: boolean; heredoc?: true; body?: string; splits?: true }
+export type Word = { text: string; dynamic: boolean; glob: boolean; quoted?: boolean; heredoc?: true; body?: string; splits?: true; out?: true }
 export type Simple = { words: Word[]; redirects: Word[]; sep: string }
 export type Parsed = { commands: Simple[]; opaque: boolean; bodies: string[]; unread: string[] }
 
@@ -403,11 +416,16 @@ export function tokenize(text: string): Parsed {
   let redirects: Word[] = []
   let cur: Word | undefined
   let redirecting = false
+  let redirectOut = false
   const heredocs: { delim: string; quoted: boolean; dash: boolean }[] = []
   const bodies: string[] = []
   const end = () => {
+    if (cur && redirecting && redirectOut) cur.out = true
     if (cur) (redirecting ? redirects : words).push(cur)
-    if (cur) redirecting = false
+    if (cur) {
+      redirecting = false
+      redirectOut = false
+    }
     cur = undefined
   }
   // Expansions the guard cannot read: a word holding one is a variable, and a line that runs git or gh refuses it.
@@ -426,6 +444,7 @@ export function tokenize(text: string): Parsed {
     words = []
     redirects = []
     redirecting = false
+    redirectOut = false
   }
   const ch = (i: number) => text[i] ?? ''
   // Once the line is opaque it is refused whatever else it holds, so no later `$(` is searched for a heredoc.
@@ -474,8 +493,12 @@ export function tokenize(text: string): Parsed {
     if (c === '&' && ch(i + 1) === '>') {
       end()
       i++
-      if (ch(i + 1) === '>') i++
+      // zsh also reads `&>>`, `&>|` and `&>>|` as one operator.
+      const more = />?\|?/y
+      more.lastIndex = i + 1
+      i += more.exec(text)?.[0].length ?? 0
       redirecting = true
+      redirectOut = true
       continue
     }
     if (c === ';' || c === '|' || c === '&' || c === '(' || c === ')') {
@@ -499,6 +522,7 @@ export function tokenize(text: string): Parsed {
         // `<<<` is a here-string: its target is a redirect, not a word.
         i = j
         redirecting = true
+        redirectOut = false
         continue
       }
       const dash = ch(j) === '-'
@@ -517,7 +541,12 @@ export function tokenize(text: string): Parsed {
       // An input redirect's target is a redirect too, so both directions set `redirecting`.
       dropFd()
       end()
-      if (ch(i + 1) === '>' || ch(i + 1) === '&' || ch(i + 1) === '|') i++
+      // `<>` opens its target read-write, so a `>` anywhere in the operator makes it an output redirect.
+      redirectOut = c === '>' || ch(i + 1) === '>'
+      // zsh reads `>>&`, `>&|`, `>>|` and `>>&|` as one operator too: a trailing `|` or `&` is no pipe or background separator.
+      const op = c === '>' ? />(?:>&?|&)?\|?/y : /<[>&|]?/y
+      op.lastIndex = i
+      i += (op.exec(text)?.[0].length ?? 1) - 1
       redirecting = true
       continue
     }
@@ -1079,10 +1108,19 @@ export function shellRefusal(role: Role, command: string, protectedBranches: str
     const pureRead = parsed.commands.every(s => {
       const { head, rest } = headOf(s)
       const name = head ? baseName(head.text) : ''
-      if (s.redirects.length || !READERS.has(name) || head?.dynamic || head?.glob) return false
+      // An output redirect can write; an input redirect only reads, so it disqualifies a reader only when its own target is a Flight-only file.
+      if (s.redirects.some(w => w.out || mentionsFlightFile(w.text)) || head?.dynamic || head?.glob) return false
+      // A command that names a Flight-only file must be one that cannot write or run a program; the rest of a pipeline need only be a reader.
+      const namesFlight = [...s.words, ...s.redirects].some(w => mentionsFlightFile(w.text))
+      if (!(namesFlight ? PURE_READERS : READERS).has(name)) return false
+      // A NAME=value before the command (bare or after env) can point a reader at a config that runs a program (RIPGREP_CONFIG_PATH).
+      const prefixed = head !== undefined && s.words.slice(0, s.words.indexOf(head)).some(w => /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(w.text))
+      if (prefixed && (namesFlight || name === 'rg')) return false
+      // awk takes the name of a file to write or a command to run from its input, which the guard never sees, so no awk stage is a read on this line.
+      if (name === 'awk') return false
+      if (name === 'rg') return !rest.some(w => RG_RUNS_PROGRAM.test(w.text))
       if (name === 'git') return rest.some(w => ['log', 'show', 'diff', 'blame', 'status'].includes(w.text)) && !rest.some(w => w.text.startsWith('--output'))
-      if (name === 'sed') return !rest.some(w => /^(-[a-z]*i|--in-place)/.test(w.text))
-      if (name === 'awk') return !rest.some(w => w.text === 'inplace' || /^-i/.test(w.text))
+      if (name === 'sed') return !rest.some(w => /^(-[A-Za-z]*[iI]|--in-place)/.test(w.text))
       return true
     })
     if (!pureRead) return 'fronts.md and today.md are Flight\'s to write.'

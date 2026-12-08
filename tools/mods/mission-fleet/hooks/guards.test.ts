@@ -952,6 +952,124 @@ test('redirects do not change ordinary commands, and a Flight-only file is seen 
   expect(C('echo x > _command/trackers/fronts.md')).toContain("Flight's to write")
 })
 
+// ---- an input redirect is a read (MC-156) ----
+// A reader that only names a Flight-only file as an argument stays a pure read when an unrelated input redirect rides along.
+// The paths are joined so this file never spells a Flight-only path on one line.
+
+const TODAY = ['_command', 'daily', 'today.md'].join('/')
+const BOARD = ['_command', 'trackers', 'fronts.md'].join('/')
+const FLIGHT = "Flight's to write"
+
+test('the tokenizer marks a redirect target opened for writing, and an input target stays unmarked', () => {
+  const reds = (cmd: string) => tokenize(cmd).commands[0]?.redirects.map(w => [w.text, w.out === true])
+  expect(reds('cat </dev/null')).toEqual([['/dev/null', false]])
+  expect(reds('cat <&0')).toEqual([['0', false]])
+  expect(reds('cat <<<here')).toEqual([['here', false]])
+  expect(reds('cat >f')).toEqual([['f', true]])
+  expect(reds('cat >>f')).toEqual([['f', true]])
+  expect(reds('cat >|f')).toEqual([['f', true]])
+  expect(reds('cat &>f')).toEqual([['f', true]])
+  expect(reds('cat &>>f')).toEqual([['f', true]])
+  // `<>` opens its target read-write, so it is an output redirect
+  expect(reds('cat <>f')).toEqual([['f', true]])
+  // each redirect carries its own direction
+  expect(reds('cat <in >out')).toEqual([['in', false], ['out', true]])
+  expect(reds('cat >out <in')).toEqual([['out', true], ['in', false]])
+})
+
+test('a reader naming a Flight-only file as an argument stays a pure read with an input redirect', () => {
+  for (const cmd of [
+    `cat ${TODAY} </dev/null`, `cat ${TODAY} < /dev/null`, `cat </dev/null ${BOARD}`,
+    `grep -n MC ${BOARD} </dev/null`, `grep -i x ${TODAY} <&0`, `head -3 ${TODAY} <<<hello`,
+    `git log --oneline -- ${TODAY} </dev/null`, `tail -n 5 ${TODAY} </dev/null`, `wc -l ${TODAY} </dev/null`,
+    `rg -n MC ${TODAY} </dev/null`, `rg --no-heading MC ${BOARD}`, `ls -l ${TODAY} </dev/null`,
+    // a later stage that names no Flight-only file may be any reader
+    `grep -n MC ${TODAY} </dev/null | sort | uniq`, `grep x ${TODAY} | sed -n 1,3p`,
+  ]) expect(`${cmd} -> ${C(cmd) ?? 'allowed'}`).toBe(`${cmd} -> allowed`)
+})
+
+test('a command that can write a file or run a program loses the pure-read exemption when it names a Flight-only file', () => {
+  for (const cmd of [
+    // sort writes its -o file, uniq its second operand
+    `sort -o ${TODAY} /tmp/x`, `sort -o ${TODAY} ${TODAY} </dev/null`, `sort --output=${TODAY} /tmp/x`, `sort -o ${TODAY} < /tmp/x`,
+    `uniq /dev/null ${TODAY}`, `uniq /tmp/x ${TODAY}`, `uniq - ${TODAY} < /tmp/x`,
+    // sed: BSD in-place spellings, a w command or flag, a program read from stdin
+    `sed -Ei '' s/a/b/ ${TODAY}`, `sed -I '' s/a/b/ ${TODAY}`, `sed -n 'w ${TODAY}' /dev/null`, `sed s/a/b/w${TODAY} /tmp/x`,
+    `sed -n -f /dev/stdin ${TODAY} < /tmp/prog.sed`, `sed -n 1,3p ${TODAY}`, `sed -n 1,3p ${TODAY} </dev/null`,
+    // awk: output redirection, system(), a program read from stdin
+    `awk '{print > FILENAME}' ${TODAY}`, `awk 'BEGIN{system("echo x")}' ${TODAY}`, `awk -f /dev/stdin ${TODAY} < /tmp/prog.awk`, `awk '{print $1}' ${TODAY}`,
+    // rg runs a program with --pre and --hostname-bin
+    `rg --pre /tmp/evil . ${TODAY}`, `rg --pre=/tmp/evil x ${TODAY}`, `rg --pre-glob '*.md' x ${TODAY}`, `rg --hostname-bin /tmp/x x ${TODAY}`,
+    // less logs with -o, more is less on macOS, file -C writes a compiled file
+    `less -o /tmp/log ${TODAY}`, `more ${TODAY}`, `file -C -m ${TODAY}`,
+    // a writer hidden in a zsh =(...) feeding a reader
+    `cat ${TODAY} < =(sort -o ${TODAY} /tmp/x)`,
+  ]) expect(`${cmd} -> ${C(cmd) ?? 'allowed'}`).toContain(FLIGHT)
+  // a pipeline stage that runs a program is refused wherever it stands
+  expect(C(`grep x ${TODAY} | rg --pre /tmp/evil y`)).toContain(FLIGHT)
+})
+
+test('the six zsh spellings of a write redirect are one redirect marked out, never a pipe or a background separator', () => {
+  for (const op of ['>>|', '&>|', '>&|', '>>&', '>>&|', '&>>|', '>&', '>|', '&>', '&>>', '>>']) {
+    for (const cmd of [`cat x ${op} out`, `cat x ${op}out`]) {
+      const p = tokenize(cmd)
+      expect(`${cmd} -> ${p.commands.length} commands`).toBe(`${cmd} -> 1 commands`)
+      expect(p.commands[0]?.words.map(w => w.text)).toEqual(['cat', 'x'])
+      expect(p.commands[0]?.redirects.map(w => [w.text, w.out === true])).toEqual([['out', true]])
+    }
+    // so the copy a reader makes with them refuses, whatever the target is
+    expect(`cat ${TODAY} ${op} /tmp/cat -> ${C(`cat ${TODAY} ${op} /tmp/cat`) ?? 'allowed'}`).toContain(FLIGHT)
+  }
+  // an fd dup and a named fd
+  const reds = (cmd: string) => tokenize(cmd).commands[0]?.redirects.map(w => [w.text, w.out === true])
+  expect(reds('cat 2>&1')).toEqual([['1', true]])
+  expect(reds('cat >&f')).toEqual([['f', true]])
+  expect(reds('cat {fd}</dev/null')).toEqual([['/dev/null', false]])
+  // a pipe or `&&` after a dup is still a separator
+  expect(tokenize('cat x 2>&1 | grep y').commands.map(c => c.words[0]?.text)).toEqual(['cat', 'grep'])
+  expect(tokenize('cat x >&2 && grep y').commands.map(c => c.words[0]?.text)).toEqual(['cat', 'grep'])
+})
+
+test('a Flight-only file as an input target, a writer, or any output redirect still refuses', () => {
+  // the Flight-only file is the input redirect's own target: refused, whether or not it is also an argument
+  for (const cmd of [
+    `cat < ${TODAY}`, `cat /dev/null < ${TODAY}`, `grep x < ${BOARD}`,
+    `cat ${TODAY} < ${TODAY}`, `cat <&${TODAY}`, `cat <<<${TODAY}`,
+  ]) expect(`${cmd} -> ${C(cmd) ?? 'allowed'}`).toContain(FLIGHT)
+  // a writer with an output redirect to it
+  for (const cmd of [
+    `echo x > ${TODAY}`, `echo x >> ${BOARD}`, `echo x >| ${TODAY}`,
+    `echo x &> ${TODAY}`, `echo x &>> ${TODAY}`, `tee ${TODAY} </dev/null`,
+    `sed -i s/a/b/ ${TODAY} </dev/null`,
+  ]) expect(`${cmd} -> ${C(cmd) ?? 'allowed'}`).toContain(FLIGHT)
+  // a reader of the file whose output goes elsewhere still has an output redirect
+  expect(C(`cat ${TODAY} > /tmp/copy`)).toContain(FLIGHT)
+  expect(C(`cat ${TODAY} </dev/null > /tmp/copy`)).toContain(FLIGHT)
+})
+
+test('a read-write redirect is an output redirect, so it never keeps a reader pure', () => {
+  for (const cmd of [
+    `cat ${TODAY} <> /tmp/x`, `cat ${TODAY} <>/tmp/x`, `cat ${TODAY} 3<>/tmp/x`,
+    `cat /dev/null <> ${TODAY}`, `cat ${TODAY} </dev/null <> /tmp/x`,
+  ]) expect(`${cmd} -> ${C(cmd) ?? 'allowed'}`).toContain(FLIGHT)
+})
+
+test('an env prefix on a reader that names a Flight-only file, or an awk stage on that line, is not a pure read', () => {
+  for (const cmd of [
+    // a NAME=value can point rg at a config that holds --pre, which runs a program
+    `RIPGREP_CONFIG_PATH=/tmp/rgcfg rg x ${TODAY}`, `RIPGREP_CONFIG_PATH=/tmp/rgcfg rg x ${TODAY} </dev/null`, `env RIPGREP_CONFIG_PATH=/tmp/rgcfg rg x ${TODAY}`,
+    `LC_ALL=C cat ${TODAY}`, `cat ${TODAY} | RIPGREP_CONFIG_PATH=/tmp/rgcfg rg x`,
+    // awk takes a file to write or a command to run from its input
+    `ls ${TODAY} | awk '{print "x" > $0}'`, `ls ${TODAY} | awk '{system("rm " $0)}'`, `cat ${TODAY} | awk '{print $1}'`, `grep x ${TODAY} | awk 1`,
+    // sed in-place with an upper-case I, alone or in a cluster, in a stage that names no Flight-only file
+    `cat ${TODAY} | sed -I '' s/a/b/ /tmp/y`, `cat ${TODAY} | sed -Ei '' s/a/b/ /tmp/y`,
+  ]) expect(`${cmd} -> ${C(cmd) ?? 'allowed'}`).toContain(FLIGHT)
+  // controls: a later sort or sed stage whose write target is an argument the guard sees, and a prefix on a stage that names no such file
+  for (const cmd of [
+    `grep x ${TODAY} | sort -o /tmp/g`, `grep x ${TODAY} | sed -n 1,3p`, `LC_ALL=C sort /tmp/y | grep x ${TODAY}`,
+  ]) expect(`${cmd} -> ${C(cmd) ?? 'allowed'}`).toBe(`${cmd} -> allowed`)
+})
+
 // ---- What the skills run (MC-162) ----
 // The acme Controller's repo, one level under its front's folder, as /console staff sets it for a one-repo front.
 
