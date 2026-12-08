@@ -7,13 +7,28 @@ DOD_TEMPLATE points at another template file; the test suite uses it for the
 unreadable-template and the renamed-title cases only.
 """
 import argparse
+import importlib.util
 import os
 import re
 import sys
 
-# python3 -I keeps this folder off sys.path, so the shared reader is found by an explicit path
-sys.path.append(os.path.dirname(os.path.abspath(__file__)))
-from mdlines import live_lines, read_lines  # noqa: E402
+
+# python3 -I keeps this folder off sys.path and a module found on it could stand in for the reader, so it is loaded by file path
+def _load_mdlines():
+    """tools/mdlines.py by its file path, so no module on sys.path can stand in for it; exit 2 when it cannot load."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mdlines.py")
+    try:
+        spec = importlib.util.spec_from_file_location("mdlines", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    except (OSError, ImportError, SyntaxError) as err:
+        print("dod-check: cannot load %s: %s" % (path, type(err).__name__), file=sys.stderr)
+        sys.exit(2)
+    return module
+
+
+_MDLINES = _load_mdlines()
+read_lines, live_lines = _MDLINES.read_lines, _MDLINES.live_lines
 
 SECTION = "Definition of Done"
 HEADING = re.compile(r"## %s(\s.*)?$" % re.escape(SECTION))

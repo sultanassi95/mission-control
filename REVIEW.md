@@ -1,7 +1,7 @@
 ---
 repo: mission-control
 derived: 2026-12-07
-sources_checked: 2026-12-07
+sources_checked: 2026-12-08
 status: draft
 ---
 
@@ -43,7 +43,7 @@ file:line; an absent tool names the manifest checked.
   mod's tests sit beside the code as `hooks/<name>.test.ts`; a skill is
   `.claude/skills/<name>/SKILL.md` - tools/check-refs.sh:4,
   tools/check-ignores.sh:4, tools/check-fronts.sh:4, tools/token-lint.sh:5,
-  tools/epic-coverage.sh:5, tools/record-check.sh:5, tools/dod-check.sh:6,
+  tools/epic-coverage.sh:5, tools/record-check.sh:6, tools/dod-check.sh:7,
   tools/leak-sweep.sh:19, tools/leak-guard.sh:6,
   tools/check-mod-types.sh:18, tools/status-after-pipe-guard.sh:14,
   tools/front-context.sh:6, tools/tests/token-lint.tests.sh:5,
@@ -54,10 +54,10 @@ file:line; an absent tool names the manifest checked.
   suites (the leak-guard suite is the exception, at `set -u`); `set -eu` or `set -euo pipefail` in `leak-sweep`, `token-lint` and
   `epic-coverage`. The python entry wrappers of the five check tools (`check-refs`,
   `check-ignores`, `check-fronts`, `record-check`, `dod-check`) run
-  `python3 -I`; `token-lint` and `epic-coverage` run plain `python3` -
+  `python3 -I` (`record-check` and `dod-check` add `-B`, since they load a sibling module); `token-lint` and `epic-coverage` run plain `python3` -
   tools/leak-guard.sh:6, tools/check-mod-types.sh:18,
   tools/tests/leak-guard.tests.sh:5, tools/leak-sweep.sh:19, tools/token-lint.sh:4, tools/check-refs.sh:4, tools/token-lint.sh:5,
-  tools/epic-coverage.sh:5, tools/record-check.sh:5, tools/dod-check.sh:6.
+  tools/epic-coverage.sh:5, tools/record-check.sh:6, tools/dod-check.sh:7.
 - **Error handling:** exit 0 clean, 1 findings, 2 cannot run; a check that
   cannot run is reported and never counted as a pass -
   tools/check-mod-types.sh:14-17, tools/check-refs.py:29-30,
@@ -188,8 +188,8 @@ file:line; an absent tool names the manifest checked.
 - tools/README.md:543-548 - the mission-fleet mod test command and the telemetry and `--debug` note
 - tools/README.md:587-591 - the spend-recorder mod test command and the same note
 - tools/README.md:606-607 - the token ratchet command
-- tools/record-check.sh:5 - `exec python3 -I` wrapper
-- tools/dod-check.sh:6 - `exec python3 -I` wrapper
+- tools/record-check.sh:6 - `exec python3 -I -B` wrapper (it imports a sibling module)
+- tools/dod-check.sh:7 - `exec python3 -I -B` wrapper (it imports a sibling module)
 - tools/tests/leak-guard.tests.sh:4 - how to run a shell suite
 - tools/tests/leak-guard.tests.sh:31 - a process-vocabulary case that must block
 - tools/tests/leak-sweep.tests.sh:3-4 - read the output, not only the exit status

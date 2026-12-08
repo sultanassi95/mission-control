@@ -307,10 +307,14 @@ reads once the fixture is tracked.
 
 `tools/mdlines.py` is the one reader of markdown lines for `record-check` and
 `dod-check`: `read_lines(path)` and `live_lines(lines)`. Neither is run on its
-own. Both checkers import it by an explicit path (a `sys.path` append of the
-script's own folder, since `python3 -I` keeps that folder off the path), and
-both wrappers run `python3 -I -B`: `-I` ignores `PYTHONDONTWRITEBYTECODE`, so
-`-B` is what keeps a `__pycache__` out of `tools/`.
+own. Both checkers load it by its file path in their own folder
+(`importlib.util.spec_from_file_location`), with no path search, since
+`python3 -I` keeps that folder off `sys.path` and an importable `mdlines`
+elsewhere must not stand in for it. When the file is missing or does not load,
+the checker prints `<tool>: cannot load <path>: <error name>` and exits 2. Both
+wrappers run `python3 -I -B`: `-I` ignores `PYTHONDONTWRITEBYTECODE`, so `-B` is
+what keeps a `__pycache__` out of `tools/` (a run of the `.py` by hand can leave
+one; the root `.gitignore` ignores it).
 
 The one fence rule: a fence opens on a run of three or more backticks or
 tildes after at most three spaces; it closes on a bare run (only spaces or tabs
