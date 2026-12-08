@@ -34,6 +34,7 @@ flowchart LR
 | `check-ignores` | the paths that must be gitignored are, and the ones that ship still can | `.sh` + `.py`, `.ps1` |
 | `check-fronts` | each front's folder holds its repos, and no worktree sits at the top of `fronts/` | `.sh` + `.py` |
 | `dod-check` | a ticket's Definition of Done checklist is settled: ticked, with evidence or a reason | `.sh` + `.py` |
+| `mdlines` | the shared markdown line reader and fence rule that `dod-check` and `record-check` import | `.py` |
 | `epic-coverage` | the E4 gate of epic-flow | `.sh`, `.py` |
 | `record-check` | a sub-agent record keeps the schema: the line cap, the fields, the sweep or the stances | `.sh` + `.py` |
 | `status-after-pipe-guard`, `front-context` | settings hooks | `.sh` |
@@ -285,9 +286,7 @@ write: `missing: add a "- [x] **<title>** - ticked: <evidence>" line under the
 section`. Wording of
 the template left behind an empty marker does not count as the text. The section
 runs to the next `## ` heading; a line or heading inside a code fence is not
-counted (a fence opens on three or more backticks or tildes after at most three spaces,
-closes on a bare run of the same character at least as long,
-in all three checkers); a UTF-8 BOM and CRLF are read through, and lines are split on `\n`
+counted (the fence rule under `mdlines`); a UTF-8 BOM and CRLF are read through, and lines are split on `\n`
 only. The `DOD_TEMPLATE` environment variable points at another template and
 exists for the suite's unreadable-template and renamed-title cases only.
 
@@ -304,6 +303,30 @@ reason and became `N/A: <reason>` (three lines), and a follow-up naming a test
 library that does not exist in this repository lost its path, which check-refs
 reads once the fixture is tracked.
 
+## mdlines
+
+`tools/mdlines.py` is the one reader of markdown lines for `record-check` and
+`dod-check`: `read_lines(path)` and `live_lines(lines)`. Neither is run on its
+own. Both checkers import it by an explicit path (a `sys.path` append of the
+script's own folder, since `python3 -I` keeps that folder off the path), and
+both wrappers run `python3 -I -B`: `-I` ignores `PYTHONDONTWRITEBYTECODE`, so
+`-B` is what keeps a `__pycache__` out of `tools/`.
+
+The one fence rule: a fence opens on a run of three or more backticks or
+tildes after at most three spaces; it closes on a bare run (only spaces or tabs
+after it) of the same character, at least as long as the opening run, after at
+most three spaces. A line inside a fence, and the fence lines themselves, are
+not live. The reader splits on `\n` only, reads a UTF-8 BOM through and drops a
+trailing CR, so a CRLF closing line closes a fence and a lone CR is not a line
+break.
+
+`gauntlet.sh` follows the same rule in awk (`parse_rows`, with the rule stated
+above it) rather than calling the python: it is a bash tool and a python
+dependency would cost more than the few awk lines it saves. Its fence cases
+sit in `tests/gauntlet.tests.sh` beside the two checkers' own
+(`tests/record-check.tests.sh`, `tests/dod-check.tests.sh`); a change to the
+rule is made in `mdlines.py` and `parse_rows` together.
+
 ## epic-coverage (`epic-coverage.sh` / `epic-coverage.py`)
 
 The E4 gate of epic-flow: diffs fragment-owned outputs against the
@@ -318,7 +341,7 @@ Windows operator exists.
 a repository's `REVIEW.md` the way mission-flow Phase 6 requires: each in its
 check form, each exit status on the command's own line. Without an argument it
 reads `REVIEW.md` in the current directory, else at the git root. Only the
-first `## Commands` table is read, and nothing inside a fence (the fence rule under `dod-check`) or indented as code (listed as unparsed, never run, and closes the table); a second
+first `## Commands` table is read, and nothing inside a fence (the fence rule under `mdlines`, which this tool keeps in awk) or indented as code (listed as unparsed, never run, and closes the table); a second
 `## Commands` section is ignored with the line
 `second ## Commands section ignored at line <n>`, and a second table in the
 section is listed as `row unparsed`.
@@ -432,7 +455,7 @@ fences and the review template's stance headings. What the schema leaves open
 is settled here: a note after `complete - ` is within the status enum, so is
 `failed - <reason>`, and `done` is not; a PASS is evidenced by a `path:NN` (the
 path holds a letter), a backtick span or `rc=<n>`; a heading or sweep line
-inside a code fence is not counted (the fence rule under `dod-check`); a UTF-8 BOM, CRLF
+inside a code fence is not counted (the fence rule under `mdlines`); a UTF-8 BOM, CRLF
 line endings and quotes round a frontmatter value are read through, and lines
 are split on `\n` only, so a lone CR is not a line break. An implementer
 record needs its own sections but may carry `## Findings` or

@@ -216,6 +216,7 @@ sys.exit(1 if miss else 0)'
 REVIEW_TPL="$ROOT/framework/kit/templates/_review.template.md"
 t "the constants cover the schema's fences and the review template's stances" 0 "SCHEMA-SYNC CLEAN" -- python3 -I -c "$SYNC" "$HERE/../record-check.py" "$SCHEMA" "$REVIEW_TPL"
 # the research tuple against the common fence: Sources deleted from the tuple on a scratch copy is red
+cp "$HERE/../mdlines.py" "$W/mdlines.py"  # a scratch copy of the script imports the reader from its own folder
 cp "$HERE/../record-check.py" "$W/rc-no-sources.py"
 sed -i.bak 's/"Findings", "Sources", "Notes for orchestrator"/"Findings", "Notes for orchestrator"/' "$W/rc-no-sources.py"
 cmp -s "$HERE/../record-check.py" "$W/rc-no-sources.py" && bad "sync-no-sources" "the break changed nothing: sed on the research tuple"
