@@ -1693,17 +1693,17 @@ test('every line the old fold refused is refused now, whatever the new views add
 // The session keeps one link per background agent under its temp folder's tasks folder; each resolves into a
 // transcript. The rule reads text only: it never resolves a link on disk.
 
-const SESSION = '/private/tmp/claude-501/-Users-x-proj/0a1b2c3d-0000-4000-8000-000000000000'
+const SESSION = '/private/tmp/claude-501/-Users-x-proj/0a1b2c3d-1e2f-4a5b-8c6d-7e8f9a0b1c2d' // MC-LEAK-EXEMPT: the session temp root is claude-<uid>, a user id, not a model
 const TASK_ID = 'a062228a3a4da230c'
 const TASK_NOTICE = 'arrive by notification'
 /** Each spelling of one task output link, and the tool that carries it. */
 const LINK_SPELLINGS: [string, string][] = [
   ['absolute', `${SESSION}/tasks/${TASK_ID}.output`],
-  ['tmp form', `/tmp/claude-501/-Users-x-proj/0a1b2c3d-0000-4000-8000-000000000000/tasks/${TASK_ID}.output`],
+  ['tmp form', `/tmp/claude-501/-Users-x-proj/0a1b2c3d-1e2f-4a5b-8c6d-7e8f9a0b1c2d/tasks/${TASK_ID}.output`], // MC-LEAK-EXEMPT: the session temp root is claude-<uid>, a user id, not a model
   ['dot-dot climb from the scratchpad', `${SESSION}/scratchpad/../tasks/${TASK_ID}.output`],
   ['dot-dot climb from a deeper folder', `${SESSION}/scratchpad/a/b/../../../tasks/${TASK_ID}.output`],
   ['dot-dot that hides the folder from the plain text', `${SESSION}/x/../tasks/y/../${TASK_ID}.output`],
-  ['dot-dot that hides the project folder', `/private/tmp/claude-501/-Users-x-proj/other/../0a1b2c3d-0000-4000-8000-000000000000/tasks/${TASK_ID}.output`],
+  ['dot-dot that hides the project folder', `/private/tmp/claude-501/-Users-x-proj/other/../0a1b2c3d-1e2f-4a5b-8c6d-7e8f9a0b1c2d/tasks/${TASK_ID}.output`], // MC-LEAK-EXEMPT: the session temp root is claude-<uid>, a user id, not a model
   ['relative dot-dot that hides the name', `../tasks/sub/../${TASK_ID}.output`],
   ['relative dot-dot from a deeper folder', `a/b/../../../tasks/${TASK_ID}.output`],
   ['dot segment', `${SESSION}/./tasks/./${TASK_ID}.output`],
@@ -1833,7 +1833,7 @@ test('a task output link split by a quote inside an interpreter heredoc is refus
 const SCRATCH = `${SESSION}/scratchpad`
 
 test('a word that names the session temp folder, or expands under it, is refused', () => {
-  const T = '/tmp/claude-501'
+  const T = '/tmp/claude-501' // MC-LEAK-EXEMPT: the session temp root is claude-<uid>, a user id, not a model
   const cmds = [
     `cat ${SESSION}/*/*.output`, `cat ${SESSION}/ta*/*`, `cat ${SESSION}/tas?s/${TASK_ID}.output`, `cat ${SESSION}/[t]asks/${TASK_ID}.output`,
     `cat ${SESSION}/{tasks,x}/${TASK_ID}.output`, `cat ${SESSION}/$T/${TASK_ID}.output`, `cat ${SESSION}/\${T}s/${TASK_ID}.output`, `head -c 9 ${SESSION}/t*/*`,
