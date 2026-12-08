@@ -739,6 +739,28 @@ test('a --name whose stood-down Controller still runs is refused, and one whose 
   expect(names).toEqual(['console-fieldkit-alpha'])
 })
 
+test('a call, a retune and a dismiss to a call sign two records share reach the staffed one and leave the kept stood-down record alone', async ($, on) => {
+  portfolio(on)
+  const old: Console = { ...FK, status: 'stood-down' }
+  const live: Console = { ...FK, agentId: 'f9' }
+  seed(on, { consoles: [old, live] })
+  const seen = writes(on, 'consoles')
+  on('agent.list', () => ({ value: [] }))
+  const sent: string[] = []
+  on('session.send', (_$, e) => { sent.push(JSON.stringify(e.to)); return { isDelivered: true } })
+  expect((await run($, 'call FIELDKIT rebase on main')).text).toContain('Called FIELDKIT.')
+  expect((await run($, 'retune FIELDKIT opus high')).text).toContain('FIELDKIT retuned')
+  const retuned = (seen.get('consoles') as Console[][]).at(-1) ?? []
+  expect(retuned.find(c => c.agentId === 'f1')).toEqual(old)
+  expect(retuned.find(c => c.agentId === 'f9')?.tune?.effort).toBe('high')
+  expect((await run($, 'dismiss FIELDKIT')).text).toContain('FIELDKIT dismissed')
+  const last = (seen.get('consoles') as Console[][]).at(-1) ?? []
+  expect(last.find(c => c.agentId === 'f1')).toEqual(old)
+  expect(last.find(c => c.agentId === 'f9')?.status).toBe('stood-down')
+  expect(sent).toHaveLength(2)
+  for (const to of sent) expect(to).toContain('f9')
+})
+
 test('a project console takes a --name the same way', async ($, on) => {
   portfolio(on)
   let seen: { name?: string; cwd?: string } = {}

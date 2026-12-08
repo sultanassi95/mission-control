@@ -654,7 +654,7 @@ async function runConsole($: EngineInterface, args: string, fromPerson: boolean)
       ...(model === '-' ? (c.tune?.model ? { model: c.tune.model } : {}) : { model: MODEL_IDS[model] }),
       ...(effort ? { effort } : c.tune?.effort ? { effort: c.tune.effort } : {}),
     }
-    await update($, consoles, list => list.map(x => (x.callSign === c.callSign ? { ...x, tune } : x)))
+    await update($, consoles, list => list.map(x => (x.agentId === c.agentId ? { ...x, tune } : x)))
     const label = `${tune.model ?? 'its model'} ${tune.effort ?? 'its effort'}`
     await log($, 'retune', c.callSign, label)
     return `${c.callSign} retuned to ${label}, from its next model request. /console list shows what its last request ran on.`
@@ -740,7 +740,7 @@ async function runConsole($: EngineInterface, args: string, fromPerson: boolean)
       await log($, verb, c.callSign, `refused: ${sent.reason}`)
       return `${verb === 'dismiss' ? 'Dismissal' : 'Stand-down'} to ${c.callSign} not delivered: ${sent.reason}. It is still listed as staffed.`
     }
-    await update($, consoles, list => list.map(x => (x.callSign === c.callSign ? { ...x, status: 'stood-down' as const } : x)))
+    await update($, consoles, list => list.map(x => (x.agentId === c.agentId ? { ...x, status: 'stood-down' as const } : x)))
     await log($, verb, c.callSign, verb === 'dismiss' ? 'dismissed, nothing written' : 'handoff requested')
     return verb === 'dismiss' ? `${c.callSign} dismissed; nothing is written.` : `${c.callSign}: handoff requested; it stands down once the handoff is written.`
   }
