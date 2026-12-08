@@ -40,6 +40,7 @@ flowchart LR
 | `record-check` | a sub-agent record keeps the schema: the line cap, the fields, the sweep or the stances | `.sh` + `.py` |
 | `status-after-pipe-guard`, `front-context` | settings hooks | `.sh` |
 | `token-lint` | the design-token ratchet | `.sh`, `.py` |
+| `design-skills-degraded` (a suite only) | each design skill declares its optional tools and the `DEGRADED:` line for each | `.sh` |
 | `mods/mission-fleet` | the console fleet, a Claude Code plugin | TypeScript |
 | `check-mod-types` | type-checks a mod against the plugin types its engine wrote | `.sh` |
 | `mods/spend-recorder` | records the tokens every model call used, for `/spend` | TypeScript |
@@ -648,6 +649,40 @@ comparison each get a negative control on a scratch page. It prints
 `@playwright/test` or a chromium is missing, since an absent run alone proves
 nothing. The kit's files and the installed copies are held identical by
 `tools/tests/kit-ci.tests.sh`, not by this suite.
+
+## design-skills-degraded
+
+`bash tools/tests/design-skills-degraded.tests.sh` reads the SKILL.md of
+`design-new`, `design-adopt`, `design-review` and `design-artifact` against
+`framework/engineering-standard.md`, "Optional augmentation". Each skill holds
+an `## Optional tools` section: either the line `This skill uses no optional
+tool.` or one sentence (print its `DEGRADED:` line once, at the step the row
+names, then do that step without the tool) and one table (tool, what it adds,
+what is lost without it, the line). The suite asserts that each row's line is
+`DEGRADED: <tool> unavailable - <what was skipped>` with the row's own tool
+(the `playwright` row must instead equal the line the browser harness prints,
+`framework/kit/verify/web/run.sh`, so that tool has one line and not two); that
+every sentence introducing a tool with an availability phrase ("where
+installed", "where available", "where publishing is not available" and the
+like) names a tool a row covers, item by item for a "where installed:" list;
+that every tool in the suite's KNOWN list the prose names has a row or is named
+as required in the section; and that no row names a tool the prose stopped
+using, matched by the whole tool name. A tool introduced by a phrase the
+availability pattern does not match, and absent from the KNOWN list, is not
+seen. Negative controls on scratch copies (each asserts the break applied by
+`cmp`, then that the failure names the skill and the rule) cover a removed
+line, a harness line that drifted, a line off the shape, a missing row, a
+missing section, a stale row, a sentence that does not say the step still runs,
+a tool added to a "where installed" list and a sentence with an availability
+phrase and no row, a tool named without a row, a required tool no longer named,
+a row that matches only part of a tool's name, and the no-tool form three ways.
+`DESIGN_SKILLS_DIR` points the suite at another skills folder, for a hand-planted
+break. It prints `design-skills-degraded tests: N passed, M failed`.
+
+It proves the declaration and the line exist and agree with the prose. It runs
+no skill: an executed absent-path test would need a recorded agent run per
+skill with and without each tool, read for the printed line, which this suite
+does not attempt.
 
 ## mods/mission-fleet
 
