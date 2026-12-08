@@ -368,6 +368,42 @@ Tests: `bash tools/tests/gauntlet.tests.sh`, a scratch `REVIEW.md` per case
 under `$TMPDIR`, each case asserting a whole output line and the exit status;
 the failed count has an exit-3 row as its negative control.
 
+## suites
+
+`bash tools/suites.sh` runs every suite of this repository, the run
+`.github/workflows/suites.yml` makes in CI, and prints `<suite>=<status>` on its
+own line for each: `check-refs`, every `tools/tests/*.tests.sh`, every
+`tools/tests/app-*.tests.mjs` (`node --test`) and `skill-coverage`
+(`bun test`). Suites are found by glob, so a new one needs no edit here. The
+run goes on past a red suite and ends red after printing every line. Under
+GitHub Actions each suite's output sits in a `::group::`; elsewhere it follows a
+`--- <suite>` header. `--mods` runs each `tools/mods/*/` under
+`claude plugin test` (`mod-<name>=<status>`) and is a separate call because the
+claude CLI needs node 22, which CI sets up for it; it exits 2 when `claude` is
+not on PATH. `--root <dir>` runs the same logic in another tree.
+
+A status is the suite's exit code, or `degraded` for an optional augmentation
+that exited 2 and printed its one expected first-gate line:
+`docs-viewer-degraded` (the `MC_MMDC` line) and `verify-web` (the
+`@playwright/test` or the chromium line). The `DEGRADED: <tool> unavailable -
+<suite> not run, ...` line says the suite did not run. Any other exit 2, such as
+a missing server template, is red. Red also: an empty glob (`shell-glob=...`,
+`app-glob=...`, `mods-glob=...`) and a file under `tools/tests` named `*.test.*`
+or `*.tests.*` that no runner claims (`unclaimed=<path>`); `.ps1` twins are not
+checked, as `leak-sweep.tests.ps1` runs in `leak-sweep.yml`'s windows job and
+`leak-guard.tests.ps1` runs in no workflow.
+
+| Exit | Meaning |
+|---|---|
+| 0 | every suite passed or degraded |
+| 1 | a suite, a glob or the unclaimed guard is red; the line `suites: at least one suite is red` follows the last status |
+| 2 | the run could not start: bad usage, an unreadable root, or `claude` missing under `--mods` |
+
+Tests: `bash tools/tests/suites.tests.sh`, a scratch tree per case with `bun`
+and `claude` stubbed, each case asserting a whole output line and the exit
+status; planted breaks of the fail-at-end, optional-match, unclaimed and
+glob rules each turn named cases red.
+
 ## leak-guard
 
 The mechanical tier for outward artifacts: a `PreToolUse` hook that blocks

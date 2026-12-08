@@ -1,4 +1,4 @@
-// Run: bun test tools/tests/skill-coverage.test.ts   (from the repository root)
+// Run: bun test ./tools/tests/skill-coverage.test.ts   (a ./ file path from a checkout root; a bare path is a name filter)
 // Reads every shipped skill, so it runs under bun with the file system, not under `claude plugin test`.
 import { expect, test } from 'bun:test'
 import { readdirSync, readFileSync, statSync } from 'node:fs'

@@ -1,0 +1,58 @@
+# Every suite in the repository on every push and pull request.
+#
+# The runner is tools/suites.sh, the same script a laptop runs: it finds suites
+# by glob, never listed here (a new tools/tests/*.tests.sh,
+# tools/tests/app-*.tests.mjs or tools/mods/* directory runs with no edit to
+# this file), prints `<suite>=<status>` on its own line, ends red after
+# printing every line if any suite is red, and fails on a test file no runner
+# claims. This file only sets up the toolchains. Details: tools/README.md#suites.
+#
+# An optional augmentation (framework/engineering-standard.md, "Optional
+# augmentation") passes as `degraded` only when it exits 2 and prints its one
+# expected first-gate line:
+#   docs-viewer-degraded needs an mmdc install (MC_MMDC) and verify-web needs
+#   the app's npm install and a launchable chromium. Neither is installed in
+#   this job, so both stop at their first gate and run nothing; the DEGRADED
+#   line says so. Any other exit 2 is red.
+#   The mod suites run under `claude plugin test`, which needs the claude CLI
+#   but no session, sign-in, API key or network, so they are required, not
+#   optional. The CLI declares node >= 22, so they run on node 22.
+name: suites
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  suites:
+    name: suites
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 20.11.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.14
+
+      - name: Shell, app and skill suites
+        run: bash tools/suites.sh
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: ${{ !cancelled() }}
+        with:
+          node-version: 22.12.0
+      - name: Install the engine
+        if: ${{ !cancelled() }}
+        # the engine the mods are typed and tested against; 2.1.337 fails eight pin tests (MC-219)
+        run: npm install --global @anthropic-ai/claude-code@2.1.296
+      - name: Mod suites
+        if: ${{ !cancelled() }}
+        run: bash tools/suites.sh --mods

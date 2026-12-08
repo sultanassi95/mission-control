@@ -24,9 +24,10 @@ file:line; an absent tool names the manifest checked.
 | Publish sweep | `LEAK_SWEEP_PRIVATE_LIST=<the operator's private list> bash tools/leak-sweep.sh promote`; without a list it exits 2 | tools/leak-sweep.sh:5, tools/leak-sweep.sh:17-18 |
 | Publish sweep, CI form | `LEAK_SWEEP_PRIVATE_LIST=/dev/null bash tools/leak-sweep.sh promote` | .github/workflows/leak-sweep.yml:28 |
 | Token ratchet | `bash tools/token-lint.sh tools/app` | tools/README.md:606-607 |
+| Tests, every suite | `bash tools/suites.sh`; the mod suites separately, on node 22: `bash tools/suites.sh --mods` | tools/suites.sh:2-7 |
 | Tests, shell | `bash tools/tests/<name>.tests.sh`, one file per tool | tools/tests/leak-guard.tests.sh:4 |
 | Tests, docs viewer | `MC_MMDC=<path to mmdc> bash tools/tests/docs-viewer-degraded.tests.sh`; exits 2 without it | tools/tests/docs-viewer-degraded.tests.sh:13 |
-| Tests, skills | `bun test tools/tests/skill-coverage.test.ts`, from the repository root | tools/tests/skill-coverage.test.ts:1 |
+| Tests, skills | `bun test ./tools/tests/skill-coverage.test.ts`, run as a ./ file path from a checkout root (a bare path is a name filter) | tools/tests/skill-coverage.test.ts:1 |
 | Tests, app | `node --test tools/tests/app-*.tests.mjs`; one file: node --test tools/tests/app-badge.tests.mjs | tools/tests/app-badge.tests.mjs:3 |
 | Tests, mod mission-fleet | `DISABLE_TELEMETRY=1 claude plugin test tools/mods/mission-fleet` | tools/README.md:543-548 |
 | Tests, mod spend-recorder | `DISABLE_TELEMETRY=1 claude plugin test tools/mods/spend-recorder` | tools/README.md:587-591 |
@@ -37,7 +38,7 @@ file:line; an absent tool names the manifest checked.
   (`check-refs`, `check-ignores`, `check-fronts`, `record-check`, `dod-check`,
   `token-lint`, `epic-coverage`) are a thin entry that execs `tools/<tool>.py`; the others
   (`leak-sweep`, `leak-guard`, `check-mod-types`, `status-after-pipe-guard`,
-  `front-context`) are full bash. A `.ps1` twin exists for some. A tool's suite
+  `front-context`, `suites`) are full bash. A `.ps1` twin exists for some. A tool's suite
   is `tools/tests/<tool>.tests.sh`; app suites are `app-<name>.tests.mjs`; a
   mod's tests sit beside the code as `hooks/<name>.test.ts`; a skill is
   `.claude/skills/<name>/SKILL.md` - tools/check-refs.sh:4,
