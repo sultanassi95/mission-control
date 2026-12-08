@@ -334,7 +334,29 @@ function ghApiRefusal(args: Word[]): string | undefined {
 }
 
 const SHELL_KEYWORDS = new Set(['if', 'then', 'else', 'elif', 'fi', 'do', 'done', 'while', 'until', 'for', 'case', 'esac', 'in', 'function', 'time', '!', '{', '}', '[[', ']]'])
-const WRAPPERS = new Set(['env', 'command', 'builtin', 'nohup', 'nice', 'sudo', 'caffeinate', 'timeout', 'stdbuf'])
+/**
+ * How each runner that takes a program writes its own words before that program, as its manual reads them
+ * (MC-152). `values`: options, by exact spelling, whose value is the next word. `letters`: short options that take
+ * a value, alone at the end of a cluster (value next) or with the value attached. `command`: short options (and
+ * --command) whose value IS the command. `operands`: words that come before the program (script's file, flock's
+ * lock, chroot's root, taskset's mask), none when an option matching `unless` stands in for them.
+ */
+type RunnerSpec = { values?: readonly string[]; letters?: string; command?: string; operands?: number; unless?: RegExp }
+const RUNNER_SPECS = new Map<string, RunnerSpec>([
+  ['arch', { values: ['-arch'], letters: 'de' }],
+  ['script', { letters: 't', command: 'c', operands: 1 }],
+  ['xcrun', { values: ['-sdk', '--sdk', '-toolchain', '--toolchain'] }],
+  ['chroot', { letters: 'gGu', values: ['--groups', '--userspec'], operands: 1 }],
+  ['sandbox-exec', { letters: 'fnpD' }],
+  ['watch', { letters: 'n', values: ['--interval'] }],
+  ['flock', { letters: 'wE', command: 'c', values: ['--timeout', '--wait', '--conflict-exit-code'], operands: 1 }],
+  ['setsid', {}],
+  ['unbuffer', {}],
+  ['ionice', { letters: 'cnpPu', values: ['--class', '--classdata', '--pid', '--pgid', '--uid'] }],
+  ['taskset', { letters: 'c', values: ['--cpu-list'], operands: 1, unless: /^(-[A-Za-z]*c|--cpu-list)/ }],
+  ['doas', { letters: 'Cu' }],
+])
+const WRAPPERS = new Set(['env', 'command', 'builtin', 'nohup', 'nice', 'sudo', 'caffeinate', 'timeout', 'stdbuf', ...RUNNER_SPECS.keys()])
 /** Commands that run code they read from an argument, stdin or a heredoc. */
 const INTERPRETER = /^(sh|bash|zsh|dash|ksh|fish|csh|tcsh|python[0-9.]*|perl|ruby|node|deno|bun|php|lua|osascript|xargs|eval|source|\.|exec|awk|gawk)$/
 
@@ -670,13 +692,59 @@ export function unreadExpansion(text: string, at: number, quoted: boolean): stri
   return `$${next}${/^[=^~+#]*[A-Za-z0-9_]*/.exec(text.slice(at + 2))?.[0] ?? ''}`
 }
 
+/** Where the program a runner runs starts in `w`, reading the runner's options and operands from `from` by its spec. */
+function skipRunnerWords(w: Word[], from: number, spec: RunnerSpec): number {
+  let i = from
+  let operands = spec.operands ?? 0
+  let options = true
+  while (i < w.length) {
+    const t = w[i]?.text ?? ''
+    if (options && t === '--') {
+      options = false
+      i++
+    } else if (options && t.length > 1 && t.startsWith('-')) {
+      if (spec.unless?.test(t)) operands = 0
+      if (spec.command && t === '--command') return i + 1
+      if (spec.values?.includes(t)) {
+        i += 2
+        continue
+      }
+      let step = 1
+      if (!t.startsWith('--')) {
+        for (let j = 1; j < t.length; j++) {
+          const c = t[j] as string
+          // The value of a command option is the program: next, or the word itself when attached (-cCMD).
+          if (spec.command?.includes(c)) return j === t.length - 1 ? i + 1 : i
+          if (spec.letters?.includes(c)) {
+            if (j === t.length - 1) step = 2
+            break
+          }
+        }
+      }
+      i += step
+    } else if (operands > 0) {
+      operands--
+      i++
+    } else return i
+  }
+  return w.length
+}
+
+/** The runner (arch, script, watch and the rest of RUNNER_SPECS) a command's program is run through, if any. */
+function runnerOf(s: Simple): Word | undefined {
+  const { head } = headOf(s)
+  return s.words.slice(0, head ? s.words.indexOf(head) : s.words.length).find(w => RUNNER_SPECS.has(baseName(w.text)))
+}
+
 /** The command a simple command runs: keywords, assignments and wrappers skipped. */
 export function headOf(s: Simple): { head?: Word; rest: Word[] } {
   const w = s.words
   let i = 0
   while (i < w.length) {
     const t = w[i]?.text ?? ''
+    const spec = RUNNER_SPECS.get(baseName(t))
     if (SHELL_KEYWORDS.has(t) || /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(t)) i++
+    else if (spec) i = skipRunnerWords(w, i + 1, spec)
     else if (WRAPPERS.has(t)) {
       i++
       while (i < w.length && /^(-|[A-Za-z_][A-Za-z0-9_]*\+?=|\d+[smhd]?$)/.test(w[i]?.text ?? '')) i++
@@ -1116,14 +1184,14 @@ export function pinnedDir(commands: Simple[], index: number, start?: string): st
       chain = cdChain(commands, k + 1)
       break
     }
-    if (!h || !staysPut(h)) break
+    if (!h || !staysPut(h) || runnerOf(prev)) break
   }
   // No cd before it: it runs where the shell starts, when the engine says where that is (an absolute
   // path) and nothing earlier on the line can have moved the shell.
   if (chain.length === 0) {
     const moves = commands.slice(0, index).some(s => {
       const h = headOf(s).head
-      return h !== undefined && !staysPut(h)
+      return h !== undefined && (!staysPut(h) || runnerOf(s) !== undefined)
     })
     return start && start.startsWith('/') && !moves ? foldPath(start) : undefined
   }
@@ -1150,7 +1218,7 @@ export function shellAfter(command: string, before: string | undefined): string 
   for (let k = 0; k < commands.length; k++) {
     const s = commands[k] as Simple
     const { head, rest } = headOf(s)
-    if (!head || staysPut(head)) continue
+    if (!head || (staysPut(head) && !runnerOf(s))) continue
     if (head.dynamic || head.glob || head.text !== 'cd') return undefined
     const to = rest[0]
     const joined = k === 0 || THEN.has((commands[k - 1] as Simple).sep)
@@ -1239,6 +1307,8 @@ export function shellRefusal(role: Role, command: string, protectedBranches: str
       const name = head ? baseName(head.text) : ''
       // An output redirect can write; an input redirect only reads, so it disqualifies a reader only when its own target is a Flight-only file.
       if (s.redirects.some(w => w.out || mentionsFlightFile(w.text)) || head?.dynamic || head?.glob) return false
+      // A runner (arch, watch, script and the like) runs its program with arguments the guard does not read as a reader's.
+      if (runnerOf(s)) return false
       // A command that names a Flight-only file must be one that cannot write or run a program; the rest of a pipeline need only be a reader.
       const namesFlight = [...s.words, ...s.redirects].some(w => mentionsFlightFile(w.text))
       if (!(namesFlight ? PURE_READERS : READERS).has(name)) return false
@@ -1262,21 +1332,27 @@ export function shellRefusal(role: Role, command: string, protectedBranches: str
     // runs (CDPATH before cd). Before git or gh any prefix is refused below, with its own reason.
     const prefixed = head !== undefined && ['git', 'gh'].includes(baseName(head.text))
     if (rawMentionsGit && !prefixed && (head ? s.words.slice(0, s.words.indexOf(head)) : s.words).some(w => GIT_LEVER.test(w.text))) return LEVER_REFUSAL
-    if (!head) continue
+    if (!head) {
+      if (s.words.some(w => OPTIONS_ASSIGN.test(w.text))) return `Assigning zsh's options array ${OPTION_REFUSAL}`
+      continue
+    }
     if (head.dynamic || head.glob) return 'Commands run plainly here: never a command name built from a variable, glob or brace.'
     if (/\s/.test(head.text)) return 'A command name with spaces in it (env -S and the like) is not allowed here.'
     const name = baseName(head.text)
     // tools/branch.sh fetches and switches inside its --repo with no git word on the line for the pin below to read,
     // so a call to it is held to what that git call would be, as git's own line rules are (below).
+    // A runner's program goes through the rules below as its own command; git and gh stay refused behind one, as when the runner was the head.
+    const via = runnerOf(s)
     const words = [head, ...rest]
     const hasScript = words.some(w => BRANCH_SH.test(w.text))
     if (rawMentionsBranchSh && !hasScript && (READS_STDIN.test(name) || RUNS_LINE_PROGRAM.test(name))) {
       return `On a line that names tools/branch.sh, ${name} must name the script itself: a program fed to it on stdin, in a heredoc or by a variable can run the script where its words cannot be read.`
     }
-    if (hasScript && (BRANCH_SH.test(head.text) || SCRIPT_RUNNERS.has(name) || INTERPRETER.test(name) || (rawMentionsBranchSh && !TEXT_ONLY.has(name) && !READERS.has(name)))) {
+    if (hasScript && (BRANCH_SH.test(head.text) || SCRIPT_RUNNERS.has(name) || via !== undefined || INTERPRETER.test(name) || (rawMentionsBranchSh && !TEXT_ONLY.has(name) && !READERS.has(name)))) {
       const why = branchScriptRefusal(role, words, scopeDir, clone, worktrees)
       if (why) return why
     }
+    if (via && s.words.slice(s.words.indexOf(via) + 1).some(w => /\b(git|gh)\b/i.test(w.text))) return `git and gh run only at the head of a command, not through ${baseName(via.text)}.`
     const argsNameGit = rest.some(w => /\b(git|gh)\b/i.test(w.text))
     if (argsNameGit && !['git', 'gh'].includes(name) && !TEXT_ONLY.has(name)) return `git and gh run only at the head of a command, not through ${name}.`
     // The same for a heredoc value, whose words the checks above cannot see (find -exec, xargs or eval of one).
@@ -1287,6 +1363,10 @@ export function shellRefusal(role: Role, command: string, protectedBranches: str
     if (rawMentionsGit && (name === 'xargs' || name === 'eval' || name === 'exec') && rest.some(w => INTERPRETER.test(baseName(w.text)) || /\b(git|gh)\b/i.test(w.text))) {
       return `git and gh run only as plain commands, never through ${name}.`
     }
+    // eval runs text as a command, and what it runs is a variable's value or a string the guard reads as an argument.
+    if (name === 'eval') return 'eval runs text as a command, which the guard cannot read: write the command itself.'
+    const optionRefusal = shellOptionRefusal(name, s.words.slice(0, s.words.indexOf(head)), rest)
+    if (optionRefusal) return optionRefusal
     // Fail closed: on a line that names git or gh, no interpreter runs at all (a pipe, heredoc, -c, /dev/stdin or option can feed it a program).
     if (['export', 'declare', 'typeset', 'set', 'setenv'].includes(name) && rest.some(w => /^(GH_|GIT_|GITHUB_)/.test(w.text))) return 'Setting GH_*, GIT_* or GITHUB_* variables is not allowed here: they can redirect git and gh in later commands.'
     if (rawMentionsGit && SETTERS.has(name) && rest.some(w => GIT_LEVER.test(w.text) || w.dynamic)) return LEVER_REFUSAL
@@ -1360,6 +1440,43 @@ function atlassianRefusal(tool: string, input: unknown): string | undefined {
 const TOOL_PATH_KEYS: Record<string, readonly string[]> = {
   Edit: ['file_path'], Write: ['file_path'], MultiEdit: ['file_path'], NotebookEdit: ['notebook_path'],
   Agent: [], SendMessage: [],
+}
+
+const OPTION_REFUSAL = 'changes how the shell splits and expands words, which the guard reads as written; leave the options as they are (set -e, set -u, set -x and set -o pipefail are fine).'
+/** The short options `set` may be given, and the names `set -o` may be given: they change how a failure ends or what is printed, not how a word is read. */
+const SET_LETTERS = 'euxvnfC'
+const SET_O_NAMES = new Set(['pipefail', 'errexit', 'nounset', 'xtrace', 'verbose', 'noclobber'])
+/** A word that assigns zsh's options array (options[extendedglob]=on), bare or after typeset. */
+const OPTIONS_ASSIGN = /^options(\[|\+?=)/
+
+/**
+ * Why a command that changes a shell option is refused, or undefined. zsh reads the line a second time under the new
+ * option (SH_WORD_SPLIT splits a plain $X into words, a glob qualifier runs code), so the text the guard read is not
+ * what runs. `before` is the words ahead of the program (a bare options[...]=on is a prefix assignment, or the head).
+ */
+function shellOptionRefusal(name: string, before: Word[], rest: Word[]): string | undefined {
+  if (name === 'setopt' || name === 'unsetopt' || name === 'emulate') return `${name} ${OPTION_REFUSAL}`
+  if (before.some(w => OPTIONS_ASSIGN.test(w.text)) || OPTIONS_ASSIGN.test(name) || (SETTERS.has(name) && rest.some(w => OPTIONS_ASSIGN.test(w.text)))) return `Assigning zsh's options array ${OPTION_REFUSAL}`
+  if (name !== 'set') return undefined
+  for (let i = 0; i < rest.length; i++) {
+    const w = rest[i] as Word
+    if (w.text === '--') return undefined
+    if (w.dynamic || w.glob) return `set with ${w.text} ${OPTION_REFUSAL}`
+    if (!/^[-+]/.test(w.text) || /^[-+]$/.test(w.text)) continue
+    if (!/^[-+][A-Za-z]+$/.test(w.text)) return `set ${w.text} ${OPTION_REFUSAL}`
+    for (let j = 1; j < w.text.length; j++) {
+      const c = w.text[j] as string
+      if (c === 'o') {
+        // -o takes the option's name as the next word; a bare -o only lists them.
+        if (j !== w.text.length - 1) return `set ${w.text} ${OPTION_REFUSAL}`
+        const value = rest[i + 1]
+        if (value === undefined) break
+        if (value.dynamic || value.glob || !SET_O_NAMES.has(value.text)) return `set ${w.text} ${value.text} ${OPTION_REFUSAL}`
+        i++
+      } else if (!SET_LETTERS.includes(c)) return `set ${w.text} ${OPTION_REFUSAL}`
+    }
+  }
+  return undefined
 }
 
 /**
