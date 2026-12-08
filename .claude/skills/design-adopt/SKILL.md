@@ -41,15 +41,17 @@ placement).
 ## Optional tools
 
 Each tool below is an optional augmentation (`framework/engineering-standard.md`,
-"Optional augmentation"): the skill completes without it. When a tool below is
-not available, print its `DEGRADED:` line once, in the session's own output, at
-the step that names the tool, and go on without that step.
-`tools/token-lint.sh` and the files under `framework/kit/verify/web/` ship with
-the product and are required, not optional.
+"Optional augmentation"): the skill completes without it. When a run would use
+a tool below and the tool is not available, print its `DEGRADED:` line once, at
+the step the row names, then do that step without the tool, as the row's third
+cell says. `tools/token-lint.sh` and the files under
+`framework/kit/verify/web/` ship with the product and are required, not
+optional; the browser gates of that harness degrade as
+`framework/kit/verify/web/README.md` says.
 
 | Tool | What it adds | Lost without it | Line printed when absent |
 |---|---|---|---|
-| `impeccable documenter` | the DESIGN.md derived from the shipped artifact (step 2) | the DESIGN.md is written by hand from the code, each value naming its source file | `DEGRADED: impeccable documenter unavailable - derived DESIGN.md step skipped` |
+| `impeccable` | its documenter, deriving the DESIGN.md from the shipped artifact (step 2) | the DESIGN.md is written by hand from the code, each value naming its source file | `DEGRADED: impeccable unavailable - documenter derivation skipped, DESIGN.md written by hand` |
 
 ## Adopt mode
 

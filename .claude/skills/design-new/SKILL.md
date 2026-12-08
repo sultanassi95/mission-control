@@ -51,17 +51,17 @@ never uses another front's repo as a reference implementation or a test bed.
 ## Optional tools
 
 Each tool below is an optional augmentation (`framework/engineering-standard.md`,
-"Optional augmentation"): the skill completes without it. When a tool below is
-not available, print its `DEGRADED:` line once, in the session's own output, at
-the step that names the tool, and go on without that step. `/design-review`
-(step 7) ships with the product and is required, not optional.
+"Optional augmentation"): the skill completes without it. When a run would use
+a tool below and the tool is not available, print its `DEGRADED:` line once, at
+the step the row names, then do that step without the tool, as the row's third
+cell says. `/design-review` (step 7) ships with the product and is required, not optional.
 
 | Tool | What it adds | Lost without it | Line printed when absent |
 |---|---|---|---|
 | `impeccable` | its design step for the identity (step 2) | the identity is chosen from the subject's world and the standard alone | `DEGRADED: impeccable unavailable - design step skipped` |
-| `frontend-design` | design direction for the identity (step 2) | direction comes from the brief and the standard alone | `DEGRADED: frontend-design unavailable - direction step skipped` |
-| `mobile-app-ui-design` | design direction for the identity (step 2) | direction comes from the brief and the standard alone | `DEGRADED: mobile-app-ui-design unavailable - direction step skipped` |
-| `artifact publishing` | the proof as a private artifact (step 6) | the proof is written to the scratchpad only | `DEGRADED: artifact publishing unavailable - proof not published, written to the scratchpad` |
+| `frontend-design` | design direction for the identity (step 2) | direction comes from the brief and the standard alone | `DEGRADED: frontend-design unavailable - design direction skipped` |
+| `mobile-app-ui-design` | design direction for the identity (step 2), on a mobile run (`--platform mobile` or `both`) | direction comes from the brief and the standard alone | `DEGRADED: mobile-app-ui-design unavailable - design direction skipped` |
+| `artifact publishing` | the proof as a private artifact (step 6), not under `--local` | the proof is written to the scratchpad only | `DEGRADED: artifact publishing unavailable - publishing skipped, proof written to the scratchpad` |
 
 ## Full mode
 

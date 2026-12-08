@@ -656,16 +656,26 @@ nothing. The kit's files and the installed copies are held identical by
 `design-new`, `design-adopt`, `design-review` and `design-artifact` against
 `framework/engineering-standard.md`, "Optional augmentation". Each skill holds
 an `## Optional tools` section: either the line `This skill uses no optional
-tool.` or one table (tool, what it adds, what is lost without it, the line) and
-a sentence saying where the line prints. The suite asserts that each row's line
-is exactly `DEGRADED: <tool> unavailable - <what was skipped>` with the row's own
-tool, that every optional tool a skill's prose names (the suite's KNOWN list) has
-a row, and that no row names a tool the prose stopped using. A new optional tool
-is added to the KNOWN list in the same change; a tool named in a skill but absent
-from that list is not seen by the prose check. Eight negative controls on
-scratch copies (a removed line, a line off the shape, a missing row, a missing
-section, a stale row, a section that does not say where the line prints, and the
-no-tool form both ways) each assert the failure names the skill and the rule.
+tool.` or one sentence (print its `DEGRADED:` line once, at the step the row
+names, then do that step without the tool) and one table (tool, what it adds,
+what is lost without it, the line). The suite asserts that each row's line is
+`DEGRADED: <tool> unavailable - <what was skipped>` with the row's own tool
+(the `playwright` row must instead equal the line the browser harness prints,
+`framework/kit/verify/web/run.sh`, so that tool has one line and not two); that
+every sentence introducing a tool with an availability phrase ("where
+installed", "where available", "where publishing is not available" and the
+like) names a tool a row covers, item by item for a "where installed:" list;
+that every tool in the suite's KNOWN list the prose names has a row or is named
+as required in the section; and that no row names a tool the prose stopped
+using, matched by the whole tool name. A tool introduced by a phrase the
+availability pattern does not match, and absent from the KNOWN list, is not
+seen. Negative controls on scratch copies (each asserts the break applied by
+`cmp`, then that the failure names the skill and the rule) cover a removed
+line, a harness line that drifted, a line off the shape, a missing row, a
+missing section, a stale row, a sentence that does not say the step still runs,
+a tool added to a "where installed" list and a sentence with an availability
+phrase and no row, a tool named without a row, a required tool no longer named,
+a row that matches only part of a tool's name, and the no-tool form three ways.
 `DESIGN_SKILLS_DIR` points the suite at another skills folder, for a hand-planted
 break. It prints `design-skills-degraded tests: N passed, M failed`.
 

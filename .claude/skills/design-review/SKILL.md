@@ -51,15 +51,20 @@ production URL unless the founder asks in the moment.
 ## Optional tools
 
 Each tool below is an optional augmentation (`framework/engineering-standard.md`,
-"Optional augmentation"): the skill completes without it. When a tool below is
-not available, print its `DEGRADED:` line once, in the session's own output, at
-the step that names the tool, and go on without that step.
+"Optional augmentation"): the skill completes without it. When a run would use
+a tool below and the tool is not available, print its `DEGRADED:` line once, at
+the step the row names, then do that step without the tool, as the row's third
+cell says. A mode that never runs a tool prints nothing for it: diff mode
+reads the screenshots it is handed, and proposal mode judges a document. A
+dispatched run writes the line into its returned record. The `playwright` line
+is the browser harness's own (`framework/kit/verify/web/run.sh`), which prints
+it when no browser can launch; print it as written when rendering or axe
+cannot run outside the harness.
 
 | Tool | What it adds | Lost without it | Line printed when absent |
 |---|---|---|---|
-| `impeccable` | its critique and audit steps as an extra pass (evidence before findings) | the lenses run without that pass | `DEGRADED: impeccable unavailable - critique and audit steps skipped` |
-| `Playwright` | rendering each view in each state (evidence before findings) | views are judged from the screenshots and files given, and a state with none is reported as unreachable | `DEGRADED: Playwright unavailable - view rendering skipped` |
-| `axe-core` | the automatic accessibility checks (lens 2), each violation quoted | the criteria are judged from the values and the rendered views alone | `DEGRADED: axe-core unavailable - automatic accessibility checks skipped` |
+| `impeccable` | its critique and audit steps as an extra pass, in product, proposal and epic modes (evidence before findings) | the lenses run without that pass | `DEGRADED: impeccable unavailable - critique and audit pass skipped` |
+| `playwright` | the browser tools that render each view in each state, and axe (lens 2) through the browser harness `framework/kit/verify/web`, in product and epic modes | views are judged from the screenshots and files handed in, a state with no screenshot is reported as not rendered for want of the tool and never as unreachable, and no axe violation is quoted | `DEGRADED: playwright unavailable - axe and snapshots skipped` |
 
 ## The lenses
 
