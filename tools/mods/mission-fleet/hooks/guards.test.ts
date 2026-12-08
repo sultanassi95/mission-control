@@ -390,6 +390,103 @@ test('fleet agents cannot reach the app or read process environments', () => {
   expect(C('ps aux')).toBeUndefined()
 })
 
+// ---- the app's ports under every spelling of this Mac (MC-148) ----
+// One test per spelling, so a spelling the host reader drops is red by its own name. Ports 4777 to 4797 are
+// refused at each, the ports just outside the range are not, and every URL is only text: nothing connects.
+const APP_REFUSAL = 'The Mission Control App is the founder\'s: fleet agents never reach it.'
+for (const host of [
+  'localhost', 'LOCALHOST', 'Localhost', 'localhost.', 'app.localhost', 'APP.LOCALHOST', 'a.b.localhost',
+  '127.0.0.1', '127.1', '127.0.1', '127.0.0.2', '127.255.255.254', '127.1.', '127.0.0.%31',
+  '0', '0.0.0.0', '2130706433', '0x7f000001', '0X7F000001', '0x7f.0.0.1', '0x7f.1', '0x7F.0X0.0.1', '0177.0.0.1', '0127.0.0.1', '017700000001', '0177.1', // MC-LEAK-EXEMPT: 017700000001 is 127.0.0.1 in octal, a loopback spelling, not an account id
+  // One number past 2^32 wraps to 127.0.0.1 in this Mac's resolver (getaddrinfo, inet_aton), so it is refused whatever it wraps to.
+  '0x17f000001', '6425673729', '0x10000007f000001', '0xffffffff7f000001', '0x7f.0.0x101',
+  '[::1]', '[0:0:0:0:0:0:0:1]', '[0000:0000:0000:0000:0000:0000:0000:0001]', '[::0001]', '[0::1]', '[::]', '[::1%lo0]',
+  '[::ffff:127.0.0.1]', '[::FFFF:127.0.0.1]', '[::ffff:127.1.2.3]', '[::ffff:7f00:1]', '[0:0:0:0:0:ffff:127.0.0.1]', '[::ffff:0.0.0.0]', '[::127.0.0.1]',
+]) {
+  test(`the app's ports are refused at ${host}`, () => {
+    for (const port of ['4777', '4787', '4797']) {
+      expect(`${host}:${port} -> ${C(`curl http://${host}:${port}/state.json`) ?? 'allowed'}`).toBe(`${host}:${port} -> ${APP_REFUSAL}`)
+    }
+    // The same host on a port outside the range is another service.
+    for (const port of ['4776', '4798', '3000']) expect(C(`curl http://${host}:${port}/state.json`)).toBeUndefined()
+  })
+}
+
+// One test per command, named by the command, for each way a program or the shell reads an app port that the raw text does not show.
+const refusedAt = (title: string, cmds: string[]) => {
+  for (const cmd of cmds) {
+    test(`${title}: ${cmd}`, () => {
+      expect(`${cmd} -> ${C(cmd) ?? 'allowed'}`).toBe(`${cmd} -> ${APP_REFUSAL}`)
+    })
+  }
+}
+refusedAt('the app\'s port in other shapes of command text is refused', [
+  'curl LOCALHOST:4777', 'curl -H "Origin: http://127.1:4777" http://127.1:4777/op', 'wget http://user:pw@0x7f.0.0.1:4777/', 'curl "http://[::ffff:127.0.0.1]:4780/state.json"',
+  'curl --header "Host: 2130706433:4777" http://2130706433:4777/', 'node -e "fetch(\'http://app.localhost:4790/\')"',
+])
+// A port with leading zeros is the same port (curl reads it so).
+refusedAt('a port with leading zeros is refused', ['curl http://0:04777/', 'curl http://localhost:04787/', 'curl http://127.1:0004797/'])
+// The shell removes quotes and backslashes before the program runs, so the guard reads the word the shell runs.
+refusedAt('a quote or escape inside the host and port does not hide them', [
+  'curl http://127.0.0.1\'\':4777/', 'curl "http://localhost":4777/', 'curl localhost\\:4777', 'curl \'localhost\':\'4777\'', 'curl localhost:47\'\'77', 'curl l"ocalhost":4777',
+  'curl "http://127.0.0.1"":4777/state.json"', 'bash -c "curl localhost\\:4777"', 'sh -c \'curl l"ocalhost":4780\'',
+])
+// Python and node read what curl does not: fullwidth and other-script forms of the host, and a port written with a sign, spaces, underscores or other digits.
+refusedAt('a spelling only an interpreter reads is refused', [
+  'node -e "fetch(\'http://ｌｏｃａｌｈｏｓｔ:4777/\')"', 'curl http://１２７.０.０.１:4777/', 'curl http://127。0。0。1:4777/', 'curl http://127｡0｡0｡1:4777/', 'curl http://localhost。:4777/', 'curl http://app。localhost:4780/',
+  'python3 -c "import urllib.request as u; u.urlopen(\'http://localhost:+4777/\')"', 'python3 -c "import http.client as h; h.HTTPConnection(\'localhost:4_777\')"',
+  'python3 -c "import http.client as h; h.HTTPConnection(\'localhost:٤٧٧٧\')"', 'python3 -c "import http.client as h; h.HTTPConnection(\'localhost: 4777\')"', 'curl http://localhost：4777/',
+])
+// curl --resolve HOST:PORT:ADDRESS connects HOST:PORT to ADDRESS, so this Mac as the address names the app at any host.
+refusedAt('--resolve to this Mac at an app port is refused', [
+  'curl --resolve example.org:4777:127.0.0.1 http://example.org:4777/', 'curl --resolve example.org:4777:[::1] http://example.org:4777/',
+  'curl --resolve example.org:4780:10.0.0.5,127.0.0.2 http://example.org:4780/', 'curl --resolve example.org:4790:[::ffff:127.0.0.1] http://example.org:4790/',
+  'curl --resolve example.org:4777:[0:0:0:0:0:0:0:1] http://example.org:4777/',
+])
+// The address is read as any host is, so every spelling of this Mac connects the same way: curl takes a short, hex, octal or single-number address and the resolver reads it as 127.0.0.1.
+refusedAt('--resolve to this Mac written as a number is refused', [
+  'curl --resolve app.example:4777:127.1 http://app.example:4777/state.json', 'curl --resolve app.example:4777:0x7f000001 http://app.example:4777/state.json',
+  'curl --resolve app.example:4777:0177.0.0.1 http://app.example:4777/state.json', 'curl --resolve app.example:4777:2130706433 http://app.example:4777/state.json',
+  'curl --resolve app.example:4777:0 http://app.example:4777/state.json', 'curl --resolve app.example:4780:10.0.0.5,0x7f.1 http://app.example:4780/',
+])
+// A variable's value is unreadable: an app port after one is refused, in the line or inside a quoted string.
+refusedAt('an app port after a value the guard cannot read is refused', [
+  'curl http://$H:4777/', 'H=127.1; curl http://$H:4777/', 'curl "http://${H}:4780/"', 'curl http://user@$H:4797/state.json',
+])
+// The program an interpreter reads from a heredoc is read word by word, as the other rules read it.
+test('an app port written with a quote inside a heredoc program is refused', () => {
+  const cmd = 'python3 - <<\'EOF\'\nimport urllib.request as u\nu.urlopen(\'http://localhost\':4777)\nEOF'
+  expect(C(cmd)).toBe(APP_REFUSAL)
+})
+
+test('the app\'s port on a host that is not this Mac, and this Mac on another port, are not refused', () => {
+  for (const cmd of [
+    // A host on the network at the app's port.
+    'curl http://10.0.0.5:4777/', 'curl http://192.168.1.20:4780/', 'curl http://example.org:4777/', 'curl http://8.8.8.8:4797/', 'curl http://1.1:4777/', 'curl http://[2001:db8::1]:4777/',
+    'curl http://[::ffff:10.0.0.1]:4777/', 'curl http://[::2]:4777/',
+    // A name that only contains a spelling of this Mac is a name of its own: the reader takes whole labels.
+    'curl http://localhost.example.org:4777/', 'curl http://127.example.org:4777/', 'curl http://localhost-tools.example.org:4777/', 'curl http://dev-localhost.example.org:4777/',
+    // This Mac on a port the app does not use.
+    'curl http://localhost:3000/', 'curl http://127.1:8080/', 'curl http://[::1]:4798/', 'curl http://0x7f.0.0.1:4776/', 'curl http://LOCALHOST:47770/',
+    // 0/8 other than 0.0.0.0 is no address a service answers on, and a name that only ends in a spelling is its own host: no longer refused (the pattern that refused them is gone).
+    'curl http://0.1:4777/', 'curl http://0.1.2.3:4780/', 'curl http://xlocalhost:4777/', 'curl http://1127.0.0.1:4777/',
+    // A variable at another port, and --resolve to a host on the network or at another port.
+    'curl http://$H:3000/', 'curl --resolve example.org:4777:10.0.0.5 http://example.org:4777/', 'curl --resolve example.org:4777:0x0a000005 http://example.org:4777/',
+    'curl --resolve example.org:4777:134744072 http://example.org:4777/', 'curl --resolve example.org:4777:0.1.2.3 http://example.org:4777/', 'curl --resolve example.org:3000:127.0.0.1 http://example.org:3000/',
+    'rg -n foo guards.ts:4780:12',
+  ]) expect(`${cmd} -> ${C(cmd) ?? 'allowed'}`).toBe(`${cmd} -> allowed`)
+})
+
+// A number alone is a host only where a URL or a word begins; in a slice, a ratio, a time or a port mapping it is text.
+test('a bare number before a colon at an app port is a host only where a host is written', () => {
+  for (const cmd of [
+    'jq \'.[0:4780]\' data.json', 'python3 -c "print(list(range(9000))[0:4790])"', 'docker run -p 8080:4790 img', 'echo ratio 3:4785', 'echo 10:4777',
+    'ffmpeg -ss 01:4780 -i in.mp4 out.mp4', 'echo version 2:4780', 'echo the meeting is at 12:47:77', 'sed -n \'1,4777p\' guards.ts', 'ssh host -p 4777',
+  ]) expect(`${cmd} -> ${C(cmd) ?? 'allowed'}`).toBe(`${cmd} -> allowed`)
+  // Written as a host (opening a word, or after // or @) the same number is this Mac: 0 is 0.0.0.0.
+  for (const cmd of ['curl 0:4777', 'curl http://0:4780/', 'curl user@0:4790/']) expect(`${cmd} -> ${C(cmd) ?? 'allowed'}`).toBe(`${cmd} -> ${APP_REFUSAL}`)
+})
+
 test('the fleet folder (audit log, app state) is Flight-only', () => {
   expect(C('echo {} > /p/_command/fleet/app-state.json')).toContain('Flight')
   expect(toolRefusal('controller', 'Write', { file_path: '/p/_command/fleet/audit.log' }, [])).toContain('Flight')
@@ -774,7 +871,7 @@ test('a clone source on this Mac, by name or by any numeric spelling, is refused
   const NUMBER = 'writes its host as a number other than a.b.c.d, a spelling that can name this Mac (127.1 is 127.0.0.1)'
   for (const src of [
     'http://127.1/acme-org/web', 'http://2130706433/acme-org/web', 'http://0x7f.0.0.1/acme-org/web', 'http://0x7F000001/acme-org/web',
-    'http://0177.0.0.1/acme-org/web', 'http://0/acme-org/web', 'https://10.0.0.010/acme-org/web', 'git@1.2.3:acme-org/web.git', 'git@1.2.3.4.5:acme-org/web.git',
+    'http://0177.0.0.1/acme-org/web', 'http://0/acme-org/web', 'http://0x17f000001/acme-org/web', 'http://6425673729/acme-org/web', 'http://0xffffffff7f000001/acme-org/web', 'https://10.0.0.010/acme-org/web', 'git@1.2.3:acme-org/web.git', 'git@1.2.3.4.5:acme-org/web.git',
   ]) expect(refusal(src)).toContain(`${src} ${NUMBER}`)
   // Hosts on the network pass: a number written plainly as a.b.c.d, or a name DNS resolves.
   for (const src of [
