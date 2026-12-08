@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { fleetSelfApproval, isFlightOnly, isRelayedVerb, RELAY_TTL, splitRelayCode, spendRelayCode, isShellLikeTool, pinnedDir, protectedFromSpoke, pushDestination, registersWorktree, shellAfter, shellRefusal, tokenize, toolRefusal, unpinnedGitGh } from './guards'
+import { FLIGHT_ONLY_FILES, fleetSelfApproval, isFlightOnly, isRelayedVerb, RELAY_TTL, splitRelayCode, spendRelayCode, isShellLikeTool, pinnedDir, protectedFromSpoke, pushDestination, registersWorktree, shellAfter, shellRefusal, tokenize, toolRefusal, unpinnedGitGh } from './guards'
 import type { CloneScope, RelayCodes } from './guards'
 
 const C = (cmd: string, prot: string[] = []) => shellRefusal('controller', cmd, prot)
@@ -1498,56 +1498,85 @@ test('MC-209 naming without running: reading, searching or adding the script is 
 })
 
 // ---- a file tool is judged by the path it acts on, not by text that names a Flight-only file (MC-157) ----
+// Paths come from FLIGHT_ONLY_FILES and the joins above, so a third owner-only file added there gets every case here.
 
-const OWNER_ONLY = ['_command/daily/today.md', '_command/trackers/fronts.md']
-const OWNER_REFUSAL = 'are Flight\'s to write'
+const OWNED: readonly string[] = FLIGHT_ONLY_FILES
+const WRITERS: [string, string][] = [['Edit', 'file_path'], ['Write', 'file_path'], ['MultiEdit', 'file_path'], ['NotebookEdit', 'notebook_path']]
+const verdict = (tool: string, input: unknown) => toolRefusal('controller', tool, input, []) ?? 'allowed'
 
 test('an Edit on another file is allowed when its new text names a Flight-only file', () => {
-  for (const f of OWNER_ONLY) {
-    expect(`${f} -> ${toolRefusal('controller', 'Edit', { file_path: '/p/_command/portfolio/x/progress.md', old_string: 'a', new_string: `see ${f} for the pointer` }, []) ?? 'allowed'}`).toBe(`${f} -> allowed`)
-    expect(`${f} -> ${toolRefusal('controller', 'MultiEdit', { file_path: '/p/notes.md', edits: [{ old_string: 'a', new_string: `row in ${f}` }] }, []) ?? 'allowed'}`).toBe(`${f} -> allowed`)
-    expect(`${f} -> ${toolRefusal('controller', 'NotebookEdit', { notebook_path: '/p/n.ipynb', new_source: `# ${f}` }, []) ?? 'allowed'}`).toBe(`${f} -> allowed`)
+  for (const f of OWNED) {
+    expect(`${f} -> ${verdict('Edit', { file_path: '/p/notes/progress.md', old_string: 'a', new_string: `see ${f} for the pointer` })}`).toBe(`${f} -> allowed`)
+    expect(`${f} -> ${verdict('MultiEdit', { file_path: '/p/notes.md', edits: [{ old_string: 'a', new_string: `row in ${f}` }] })}`).toBe(`${f} -> allowed`)
+    expect(`${f} -> ${verdict('NotebookEdit', { notebook_path: '/p/n.ipynb', new_source: `# ${f}` })}`).toBe(`${f} -> allowed`)
   }
 })
 
 test('a Write on another file is allowed when its content names a Flight-only file', () => {
-  for (const f of OWNER_ONLY) {
-    expect(`${f} -> ${toolRefusal('controller', 'Write', { file_path: '/p/_command/portfolio/x/plan.md', content: `Flight writes ${f}; a plan names it.` }, []) ?? 'allowed'}`).toBe(`${f} -> allowed`)
+  for (const f of OWNED) {
+    expect(`${f} -> ${verdict('Write', { file_path: '/p/notes/plan.md', content: `Flight writes ${f}; a plan names it.` })}`).toBe(`${f} -> allowed`)
   }
 })
 
 test('an Agent prompt and a SendMessage message that name a Flight-only file are allowed', () => {
-  for (const f of OWNER_ONLY) {
-    expect(`${f} -> ${toolRefusal('controller', 'Agent', { description: 'review', prompt: `Do not edit ${f}.`, subagent_type: 'general-purpose' }, []) ?? 'allowed'}`).toBe(`${f} -> allowed`)
-    expect(`${f} -> ${toolRefusal('controller', 'SendMessage', { to: 'main', message: `Flight owns ${f}.` }, []) ?? 'allowed'}`).toBe(`${f} -> allowed`)
+  for (const f of OWNED) {
+    expect(`${f} -> ${verdict('Agent', { description: 'review', prompt: `Do not edit ${f}.`, subagent_type: 'general-purpose' })}`).toBe(`${f} -> allowed`)
+    expect(`${f} -> ${verdict('SendMessage', { to: 'main', message: `Flight owns ${f}.` })}`).toBe(`${f} -> allowed`)
   }
 })
 
-test('every write tool whose target is a Flight-only file is refused under each spelling isFlightOnly folds', () => {
-  const spellings = (f: string) => [
-    `/p/${f}`, f, `./${f}`, `/p/${f.toUpperCase()}`, `C:\\p\\${f.replace(/\//g, '\\')}`, `/p//${f}`, `/p/./${f}`,
-    `/p/${f.replace('/', '/x/../')}`, `/p/_command/portfolio/../${f.slice('_command/'.length)}`,
+/** Each way to spell a Flight-only file `f` that a write tool or the shell reaches the same file by. */
+const spellingsOf = (f: string): [string, string][] => {
+  const dir = f.slice(0, f.lastIndexOf('/') + 1)
+  const name = f.slice(f.lastIndexOf('/') + 1)
+  const [root, ...below] = f.split('/')
+  return [
+    ['plain', `/p/${f}`], ['bare relative', f], ['dot-slash', `./${f}`], ['upper case', `/p/${f.toUpperCase()}`],
+    ['backslashes', `C:\\p\\${f.replace(/\//g, '\\')}`], ['double slash', `/p//${f}`], ['slash-dot-slash', `/p/./${f}`],
+    ['x/../ before the name', `/p/${dir}x/../${name}`], ['x/../ after the root folder', `/p/${root}/x/../${below.join('/')}`],
+    ['trailing slash', `/p/${f}/`], ['trailing /.', `/p/${f}/.`], ['trailing /x/..', `/p/${f}/x/..`],
+    ['dot-led segment before ..', `/p/${dir}.x/../${name}`], ['dot-led segment in the root folder', `/p/${root}/.x/../${below.join('/')}`],
+    ['seventeen x/../ hops', `/p/${dir}${'x/../'.repeat(17)}${name}`], ['forty x/../ hops', `/p/${dir}${'x/../'.repeat(40)}${name}`],
+    ['long s in the name', `/p/${dir}${name.replace(/s/g, '\u017f')}`], ['long s in every segment', `/p/${f.replace(/s/g, '\u017f')}`],
+    ['Kelvin sign', `/p/${f.replace(/k/g, '\u212a')}`], ['fullwidth letters', `/p/${f.replace(/[a-z]/g, c => String.fromCharCode(c.charCodeAt(0) + 0xfee0))}`],
   ]
-  const tools: [string, string][] = [['Edit', 'file_path'], ['Write', 'file_path'], ['MultiEdit', 'file_path'], ['NotebookEdit', 'notebook_path']]
-  for (const f of OWNER_ONLY) {
-    for (const spelling of spellings(f)) {
-      for (const [tool, key] of tools) {
-        expect(`${tool} ${spelling} -> ${toolRefusal('controller', tool, { [key]: spelling, new_string: 'x', content: 'x', new_source: 'x', edits: [] }, []) ?? 'allowed'}`).toContain(OWNER_REFUSAL)
+}
+
+test('every write tool refuses a Flight-only file spelled any way the file system resolves it', () => {
+  for (const f of OWNED) {
+    for (const [how, spelling] of spellingsOf(f)) {
+      for (const [tool, key] of WRITERS) {
+        expect(`${tool} ${how} ${spelling} -> ${verdict(tool, { [key]: spelling, new_string: 'x', content: 'x', new_source: 'x', edits: [] })}`).toContain(FLIGHT)
       }
     }
   }
 })
 
-test('an unlisted tool that carries a Flight-only file under any key is still refused', () => {
-  for (const f of OWNER_ONLY) {
-    expect(`${f} -> ${toolRefusal('controller', 'mcp__plugin_x_y__write_note', { target: `/p/${f}`, text: 'x' }, []) ?? 'allowed'}`).toContain(OWNER_REFUSAL)
-    expect(`${f} -> ${toolRefusal('controller', 'mcp__plugin_x_y__write_note', { target: '/p/notes.md', text: `names ${f}` }, []) ?? 'allowed'}`).toContain(OWNER_REFUSAL)
+test('the shell refuses a redirect into a Flight-only file spelled any way the file system resolves it', () => {
+  for (const f of OWNED) {
+    // A backslash is an escape in the shell, not a separator, so that one spelling is a file tool's alone.
+    for (const [how, spelling] of spellingsOf(f).filter(([how]) => how !== 'backslashes')) {
+      expect(`Bash ${how} ${spelling} -> ${verdict('Bash', { command: `echo x > ${spelling}` })}`).toContain(FLIGHT)
+    }
   }
 })
 
-test('a write to another file in the daily or trackers folder is allowed: only the two named files are owner-only', () => {
-  for (const f of ['/p/_command/daily/2026-12-08.md', '/p/_command/trackers/ideas.md']) {
-    expect(`Write ${f} -> ${toolRefusal('controller', 'Write', { file_path: f, content: 'x' }, []) ?? 'allowed'}`).toBe(`Write ${f} -> allowed`)
-    expect(`Edit ${f} -> ${toolRefusal('controller', 'Edit', { file_path: f, old_string: 'a', new_string: 'b' }, []) ?? 'allowed'}`).toBe(`Edit ${f} -> allowed`)
+test('a write tool names the path it refused', () => {
+  const target = `/p/${TODAY}/.`
+  expect(verdict('Write', { file_path: target, content: 'x' })).toContain(target)
+})
+
+test('an unlisted tool that carries a Flight-only file under any key is still refused', () => {
+  for (const f of OWNED) {
+    expect(`${f} -> ${verdict('mcp__plugin_x_y__write_note', { target: `/p/${f}`, text: 'x' })}`).toContain(FLIGHT)
+    expect(`${f} -> ${verdict('mcp__plugin_x_y__write_note', { target: '/p/notes.md', text: `names ${f}` })}`).toContain(FLIGHT)
+  }
+})
+
+test('a write to another file in the daily or trackers folder is allowed: only the files FLIGHT_ONLY_FILES lists are owner-only', () => {
+  for (const f of OWNED) {
+    const other = `/p/${f.slice(0, f.lastIndexOf('/') + 1)}other.md`
+    expect(`Write ${other} -> ${verdict('Write', { file_path: other, content: 'x' })}`).toBe(`Write ${other} -> allowed`)
+    expect(`Edit ${other} -> ${verdict('Edit', { file_path: other, old_string: 'a', new_string: 'b' })}`).toBe(`Edit ${other} -> allowed`)
   }
 })

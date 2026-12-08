@@ -30,6 +30,7 @@ export const FLIGHT_ONLY_FILES = ['_command/trackers/fronts.md', '_command/daily
 // leading dot keeps the workspace folder named mission-control readable. The cost, accepted: a
 // Controller on the mission-control front cannot edit the few lines that name this path.
 const APP_HOME = /(?<![A-Za-z0-9_-])\.mission-control(\/|\b|$)|(?<![A-Za-z0-9_-])app-token\b/i
+const FLIGHT_REFUSAL = `${FLIGHT_ONLY_FILES.map(f => f.slice(f.lastIndexOf('/') + 1)).join(' and ')} are Flight's to write.`
 const APP_HOME_REFUSAL = 'The app\'s token and session registry (~/.mission-control) are the founder\'s: fleet agents do not read them.'
 
 export type Role = 'controller' | 'back room'
@@ -894,11 +895,22 @@ function ghRefusal(rest: Word[]): string | undefined {
   return undefined
 }
 
-/** Lower case, `\` to `/`, `//` and `/./` folded, `x/../` collapsed. */
+/**
+ * The name the disk would open: Unicode compatibility forms folded (a long s is an s, the Kelvin sign a k) and
+ * lower-cased, since the disk here ignores case and normalization; `\` to `/`; then resolved the way the file
+ * system resolves a path, with no cap: empty and `.` segments dropped, and each `..` removing the segment
+ * before it, whatever that segment is called. A leading and a trailing `/` are kept. Free text goes through
+ * it too (a shell line is scanned for a name), so a `..` never climbs above the start of the text.
+ */
 export function normalisePath(p: string): string {
-  let s = p.toLowerCase().replace(/\\/g, '/').replace(/\/+/g, '/').replace(/\/\.\//g, '/')
-  for (let k = 0; k < 16 && /\/[^/]+\/\.\.\//.test(s); k++) s = s.replace(/\/[^/.][^/]*\/\.\.\//, '/')
-  return s
+  const s = p.normalize('NFKC').toLowerCase().replace(/\\/g, '/')
+  const out: string[] = []
+  for (const part of s.split('/')) {
+    if (part === '' || part === '.') continue
+    if (part === '..' && out.length > 0 && out[out.length - 1] !== '..') out.pop()
+    else out.push(part)
+  }
+  return `${s.startsWith('/') ? '/' : ''}${out.join('/')}${s.endsWith('/') && out.length > 0 ? '/' : ''}`
 }
 
 export function mentionsFlightFile(text: string): boolean {
@@ -909,7 +921,8 @@ export function mentionsFlightFile(text: string): boolean {
 /** True for a file path only Flight writes. */
 export function isFlightOnly(path: string): boolean {
   const n = normalisePath(path)
-  return FLIGHT_ONLY_FILES.some(f => n === f || n.endsWith(`/${f}`)) || /(^|\/)_command\/fleet\//.test(n)
+  const bare = n.endsWith('/') ? n.slice(0, -1) : n
+  return FLIGHT_ONLY_FILES.some(f => bare === f || bare.endsWith(`/${f}`)) || /(^|\/)_command\/fleet\//.test(n)
 }
 
 /** Folds `a/./b`, `a//b` and `a/x/../b`, keeping case (paths on disk; normalisePath lower-cases for matching). */
@@ -1123,7 +1136,7 @@ export function shellRefusal(role: Role, command: string, protectedBranches: str
       if (name === 'sed') return !rest.some(w => /^(-[A-Za-z]*[iI]|--in-place)/.test(w.text))
       return true
     })
-    if (!pureRead) return 'fronts.md and today.md are Flight\'s to write.'
+    if (!pureRead) return FLIGHT_REFUSAL
   }
   for (let k = 0; k < parsed.commands.length; k++) {
     const s = parsed.commands[k] as Simple
@@ -1262,13 +1275,13 @@ export function toolRefusal(role: Role, tool: string, input: unknown, protectedB
     for (const key of keys) {
       const value = args[key]
       if (value === undefined) continue
-      const owned = typeof value === 'string' ? isFlightOnly(value) : mentionsFlightFile(JSON.stringify(value))
-      if (owned) return 'fronts.md and today.md are Flight\'s to write.'
+      const judged = typeof value === 'string' ? value : JSON.stringify(value)
+      if (typeof value === 'string' ? isFlightOnly(judged) : mentionsFlightFile(judged)) return `${FLIGHT_REFUSAL} (refused: ${judged.slice(0, 160)})`
     }
     return undefined
   }
   // A tool the table does not list keeps the whole-input scan: it may carry a path under a key nobody listed.
-  if (!['Read', 'Grep', 'Glob', 'Bash'].includes(tool) && mentionsFlightFile(flat)) return 'fronts.md and today.md are Flight\'s to write.'
+  if (!['Read', 'Grep', 'Glob', 'Bash'].includes(tool) && mentionsFlightFile(flat)) return FLIGHT_REFUSAL
   return undefined
 }
 
