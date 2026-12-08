@@ -397,7 +397,7 @@ const APP_REFUSAL = 'The Mission Control App is the founder\'s: fleet agents nev
 for (const host of [
   'localhost', 'LOCALHOST', 'Localhost', 'localhost.', 'app.localhost', 'APP.LOCALHOST', 'a.b.localhost',
   '127.0.0.1', '127.1', '127.0.1', '127.0.0.2', '127.255.255.254', '127.1.', '127.0.0.%31',
-  '0', '0.0.0.0', '2130706433', '0x7f000001', '0X7F000001', '0x7f.0.0.1', '0x7f.1', '0x7F.0X0.0.1', '0177.0.0.1', '0127.0.0.1', '017700000001', '0177.1',
+  '0', '0.0.0.0', '2130706433', '0x7f000001', '0X7F000001', '0x7f.0.0.1', '0x7f.1', '0x7F.0X0.0.1', '0177.0.0.1', '0127.0.0.1', '017700000001', '0177.1', // MC-LEAK-EXEMPT: 017700000001 is 127.0.0.1 in octal, a loopback spelling, not an account id
   // One number past 2^32 wraps to 127.0.0.1 in this Mac's resolver (getaddrinfo, inet_aton), so it is refused whatever it wraps to.
   '0x17f000001', '6425673729', '0x10000007f000001', '0xffffffff7f000001', '0x7f.0.0x101',
   '[::1]', '[0:0:0:0:0:0:0:1]', '[0000:0000:0000:0000:0000:0000:0000:0001]', '[::0001]', '[0::1]', '[::]', '[::1%lo0]',
