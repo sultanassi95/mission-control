@@ -3699,11 +3699,15 @@ test('at most forty finished sub-agents are listed, and a live one is listed bes
 
 test('DIAG the shape of a stat rejection (temporary, reverted next)', async ($, on) => {
   portfolio(on, false, { fail: ['/p/fronts/fieldkit/locked'] })
-  const audit = auditLines(on)
-  seed(on, { consoles: [FK] })
-  on('agent.list', () => ({ value: [] }))
-  on('tool.check', () => ({ decision: 'allow' as const }))
-  await bashBy($, 'cat /p/fronts/fieldkit/ghost/x.md')
-  await bashBy($, 'cat /p/fronts/fieldkit/locked/x.md')
-  expect(audit.filter(l => l.includes('diag')).join('\n')).toBe('shown')
+  for (const p of ['/p/nothere/x', '/p/fronts/fieldkit/locked/x']) {
+    try {
+      await $.fs.stat(p, { resolve: true })
+      console.log('DIAG resolved', p)
+    } catch (e) {
+      // deno-lint-ignore no-explicit-any
+      const x = e as any
+      console.log('DIAG', p, JSON.stringify({ s: String(e), m: x?.message, c: x?.code, n: x?.name, k: x && typeof x === 'object' ? Object.keys(x) : typeof x }))
+    }
+  }
+  expect('diag').toBe('shown')
 })
