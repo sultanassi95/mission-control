@@ -105,3 +105,22 @@ test('a task output link reached by more hops than the round cap is refused, not
   const ordinary = await judgedOnDisk(landsAt, resolve => toolRefusal('controller', 'Bash', { command: `cat /x/A${hops(LANDING_ROUNDS - 1)}/z/notes.txt` }, ['main'], '/x/A', undefined, undefined, [], undefined, resolve))
   expect(`ordinary: ${ordinary ?? 'allowed'}`).toBe('ordinary: allowed')
 })
+
+test('a path the engine could not answer is refused, and a path it answered as not there keeps its parent fallback', async () => {
+  const meets = (resolve: PathResolver): string => {
+    try {
+      resolve('/x/A/f.txt')
+      return 'reached'
+    } catch (e) {
+      return e instanceof PathNotAnswered ? 'not answered' : 'leads nowhere'
+    }
+  }
+  const broken = async (): Promise<string | undefined> => { throw new Error('EACCES /x/A') }
+  expect(await judgedOnDisk(broken, meets)).toBe('not answered')
+  expect(await judgedOnDisk(async () => undefined, meets)).toBe('leads nowhere')
+  // Through the guard: a read of an ordinary file is refused when the engine would not answer for its path, and allowed when it answered not there.
+  const read = (landsAt: (path: string) => Promise<string | undefined>) =>
+    judgedOnDisk(landsAt, resolve => toolRefusal('controller', 'Bash', { command: 'cat /x/A/f.txt' }, ['main'], '/x/A', undefined, undefined, [], undefined, resolve))
+  expect(`broken: ${(await read(broken)) ?? 'allowed'}`).toContain('arrive by notification')
+  expect(`not there: ${(await read(async () => undefined)) ?? 'allowed'}`).toBe('not there: allowed')
+})

@@ -1387,10 +1387,12 @@ function pinWalk(commands: Simple[], scope: string | undefined, start?: string):
     const { head, rest } = headOf(s)
     if (!head || head.dynamic || head.glob) continue
     const name = baseName(head.text)
-    if (name === 'cd') {
+    if (name === 'cd' || name === 'pushd') {
       const joined = j === 0 || THEN.has((commands[j - 1] as Simple).sep)
-      const to = rest[0]
-      cwd = cwd !== undefined && to !== undefined && rest.length === 1 && joined && !['|', '|&', '&'].includes(s.sep) ? cdTo(cwd, to) : undefined
+      // cd -P and cd -L take the folder as cd does (the disk is asked about the folder the walk reaches, where it lands).
+      const operands = rest.filter(w => w.text !== '--' && !/^-[PLe@]+$/.test(w.text))
+      const to = operands[0]
+      cwd = cwd !== undefined && to !== undefined && operands.length === 1 && joined && !['|', '|&', '&'].includes(s.sep) ? cdTo(cwd, to) : undefined
       continue
     }
     const acts = name === 'find' ? rest.some(w => FIND_ACTIONS.has(w.text)) : CHANGES_FOLDERS.has(name)
@@ -1627,7 +1629,25 @@ export function normalisePath(raw: string): string {
     if (part === '..' && out.length > 0 && out[out.length - 1] !== '..') out.pop()
     else out.push(part)
   }
-  return `${s.startsWith('/') ? '/' : ''}${out.map(foldSegment).join('/')}${s.endsWith('/') && out.length > 0 ? '/' : ''}`
+  const kept = s.startsWith('/') ? withoutVolumeAliases(out) : out
+  return `${s.startsWith('/') ? '/' : ''}${kept.map(foldSegment).join('/')}${s.endsWith('/') && kept.length > 0 ? '/' : ''}`
+}
+
+/**
+ * macOS names the same folders more than one way, by the same device and inode: the data volume's own mount
+ * (`/System/Volumes/Data/<path>`), the no-follow and resolve-by-flags prefixes (`/.nofollow/<path>`, `/.resolve/<n>/<path>`),
+ * and by file id (`/.vol/<device>/<inode>`, which no text names a place by). The first three are the path after them, in any
+ * case and in any order or repetition, so the views the task output rule reads drop them; `/.vol` is refused outright.
+ */
+function withoutVolumeAliases(segs: string[]): string[] {
+  let at = 0
+  for (;;) {
+    const [a, b, c] = [segs[at], segs[at + 1], segs[at + 2]].map(x => (x === undefined ? '' : foldSegment(x)))
+    if (a === 'system' && b === 'volumes' && c === 'data') at += 3
+    else if (a === '.nofollow') at += 1
+    else if (a === '.resolve' && /^[0-9]+$/.test(b as string)) at += 2
+    else return at === 0 ? segs : segs.slice(at)
+  }
 }
 
 /**
@@ -1819,6 +1839,8 @@ function namesSessionTemp(text: string, guessed = false): boolean {
   return pathCandidates(text).some(c => {
     const n = normalisePath(c)
     const segs = n.split('/').filter(x => x !== '')
+    // A path by file id (`/.vol/<device>/<inode>`) is no place the text can name, so a fleet agent may not name one.
+    if (segs[0] === '.vol' && n.startsWith('/')) return true
     return n.startsWith('/') ? namesLinkFolder(segs, guessed) : expandedHeadReachesLinks(segs)
   })
 }
@@ -1969,12 +1991,21 @@ function reachesTaskOutput(paths: Iterable<string>, resolve: PathResolver | unde
  * them reaches the session temp folder's links as a call that names that folder does. The grep family and ls walk only
  * with a recursion option, and the rest always do.
  */
-const LINK_WALKERS = new Set(['find', 'rg', 'ag', 'ack', 'tree', 'cp', 'rsync', 'tar', 'zip', 'ditto', 'pax', 'scp', 'ln', 'mv', 'install'])
+const LINK_WALKERS = new Set(['find', 'fd', 'fdfind', 'rg', 'ag', 'ack', 'tree', 'cp', 'rsync', 'tar', 'bsdtar', 'gtar', 'zip', '7z', '7za', '7zr', 'ditto', 'pax', 'scp', 'ln', 'gln', 'mv', 'install'])
 const GREP_FAMILY = new Set(['grep', 'egrep', 'fgrep'])
+/** Programs that walk down a folder only when given a recursion option (-r, -R, --recursive). */
+const RECURSE_WITH_OPTION = new Set([...GREP_FAMILY, 'diff', 'gzip', 'gunzip'])
 function walksIntoLinks(name: string, rest: readonly Word[]): boolean {
-  if (GREP_FAMILY.has(name)) return rest.some(w => /^-[A-Za-z0-9]*[rR][A-Za-z0-9]*$/.test(w.text) || /^--(dereference-)?recursive$/.test(w.text) || w.text === '--directories=recurse' || w.text === 'recurse')
+  if (RECURSE_WITH_OPTION.has(name)) return rest.some(w => /^-[A-Za-z0-9]*[rR][A-Za-z0-9]*$/.test(w.text) || /^--(dereference-)?recursive$/.test(w.text) || w.text === '--directories=recurse' || w.text === 'recurse')
   if (name === 'ls') return rest.some(w => /^-[A-Za-z0-9]*R[A-Za-z0-9]*$/.test(w.text) || w.text === '--recursive')
   return LINK_WALKERS.has(name)
+}
+
+/** The folder fused to the short option a program takes one through (`-C/x` for tar, `-t/x` for cp), or undefined. */
+function fusedFolder(name: string, word: string): string | undefined {
+  const letter = FUSED_FOLDER_OPTION[name === 'bsdtar' || name === 'gtar' ? 'tar' : name === 'gln' ? 'ln' : name]
+  const at = letter !== undefined && word.startsWith('-') && !word.startsWith('--') ? word.indexOf(letter, 1) : -1
+  return at > 0 && at < word.length - 1 ? word.slice(at + 1) : undefined
 }
 
 /** True when a walking call names no folder to walk and so walks the one the shell is in: `find` with no path, `rg PATTERN`, `tree`, `ls -R`. */
@@ -1982,7 +2013,7 @@ function walksTheCwd(name: string, rest: readonly Word[]): boolean {
   const operands = rest.filter(w => !w.text.startsWith('-'))
   if (name === 'find') return rest[0] === undefined || /^[-(!]/.test(rest[0].text)
   if (name === 'tree' || name === 'ls') return operands.length === 0
-  return ['rg', 'ag', 'ack', ...GREP_FAMILY].includes(name) && operands.length <= 1
+  return ['rg', 'fd', 'fdfind', 'ag', 'ack', ...GREP_FAMILY].includes(name) && operands.length <= 1
 }
 
 /**
@@ -2015,14 +2046,18 @@ function shellReachesTaskOutput(commands: Simple[], said: ReadonlySet<Word>, cwd
     const name = head && !head.dynamic && !head.glob ? baseName(head.text) : ''
     const cwd = cwds[j]
     const walks = walksIntoLinks(name, rest)
-    if (name === 'ln' && rest.some(w => w.dynamic)) return true
+    const links = name === 'ln' || name === 'gln'
+    if (links && rest.some(w => w.dynamic)) return true
     for (const w of [...s.words, ...s.redirects]) {
       if (w === head || w.heredoc || said.has(w)) continue
       if (walks && reachesTaskOutput(spelledPaths(w.text, cwd, false), resolve, seen, 'wide')) return true
+      // A folder fused to its short option (`tar -C/private/tmp`, `cp -t/x`) is a word the line above reads as an option.
+      const fused = walks ? fusedFolder(name, w.text) : undefined
+      if (fused !== undefined && reachesTaskOutput(spelledPaths(fused, cwd, false), resolve, seen, 'wide')) return true
       if (reachesTaskOutput(spelledPaths(w.text, cwd), resolve, seen, cwd !== undefined || w.text.startsWith('/') ? 'known' : 'guessed')) return true
     }
     if (walks && cwd !== undefined && walksTheCwd(name, rest) && reachesTaskOutput([cwd], resolve, seen, 'wide')) return true
-    if (name === 'ln' && reachesTaskOutput(linkSourceSpellings(rest, cwd), resolve, seen, 'wide')) return true
+    if (links && reachesTaskOutput(linkSourceSpellings(rest, cwd), resolve, seen, 'wide')) return true
   }
   return false
 }

@@ -2939,3 +2939,71 @@ test('a relative word is read from the folder the fleet follows the shell to whe
   expect(read(cmd, '/w/fronts/acme/docs')).toBe('allowed')
   expect(read('git status', '/private/tmp')).toContain('Pin the repo')
 })
+
+// ---- the temp folder under its other macOS names, and more walkers (MC-218) ----
+// macOS reaches one folder as /private/tmp, as /System/Volumes/Data/private/tmp, as /.nofollow/private/tmp, as
+// /.resolve/<n>/private/tmp and by file id as /.vol/<device>/<inode>. The views the rule reads drop the first three
+// (any case, any order) and a fleet agent may not name the last.
+
+// A link in the console's folder to the data volume's own spelling of the temp folder.
+const ALIAS_DISK = fakeDisk([...REACH_FOLDERS, '/System/Volumes/Data/private/tmp'], { ...ACME_LINKS, '/w/fronts/acme/t': '/private/tmp', '/w/fronts/acme/t2': '/System/Volumes/Data/private/tmp' })
+const DATA = '/System/Volumes/Data'
+
+test('the temp folder under its data volume, no-follow and resolve names is read as the temp folder, by reads, walkers, cd, links and tools', () => {
+  const L = `${TEMP_UID}/*/*/t?sks/*`
+  expect(notRefused([
+    // A read of the links, each alias, any case, stacked and in any order.
+    `cat ${DATA}/private/tmp/${L}`, `cat /.nofollow/private/tmp/${L}`, `cat /.resolve/1/private/tmp/${L}`, `cat /SYSTEM/Volumes/DATA/private/tmp/${L}`,
+    `cat /.nofollow/System/Volumes/Data/.resolve/2/tmp/${L}`, `cat ${DATA}/tmp/${L}`, `cat /.nofollow${DATA}/private/tm?/${L}`, `cat ${DATA}/private/tmp/${TEMP_UID}`,
+    `cat ${DATA}/private/{tmp,x}/${L}`,
+    // A walker, a copier and an archiver naming the folder or the root.
+    `rg -L secret ${DATA}/private/tmp`, `grep -r foo ${DATA}/private/tmp`, 'find /.nofollow/tmp -name x', 'ls -R /.resolve/1/private', `find ${DATA} -name x`, 'tar -cf x.tar /.nofollow/private/tmp',
+    `cp -R ${DATA}/tmp d`, `rg foo ${DATA}`,
+    // cd into it, then a relative read or a walk of the folder the shell is in.
+    `cd ${DATA}/private/tmp && cat ${L}`, `cd /.nofollow/private/tmp && cat ${L}`, `cd /.resolve/1/tmp && rg -L secret`, `cd ${DATA}/private/tmp/${TEMP_UID}`,
+    // A link made on the line to it, and a link on disk to it.
+    `ln -s ${DATA}/private/tmp u`, `ln -s /.nofollow/tmp u && cat u/${L}`, `ln -s /.resolve/1/private u && cat u/tmp/${L}`, `cat /w/fronts/acme/t2/${L}`, 'rg -L secret /w/fronts/acme/t2',
+  ], ALIAS_DISK)).toEqual([])
+  // The tools judge the path they act on by the same folding.
+  expect([
+    REACH_TOOL('Glob', { pattern: L, path: `${DATA}/private/tmp` }, ALIAS_DISK),
+    REACH_TOOL('Read', { file_path: `/.nofollow/private/tmp/${TEMP_UID}/proj` }, ALIAS_DISK),
+    REACH_TOOL('Grep', { pattern: 'x', path: `/.resolve/1/private/tmp/${TEMP_UID}` }, ALIAS_DISK),
+    REACH_TOOL('Edit', { file_path: `${DATA}/private/tmp/${TEMP_UID}/proj/sess/tasks/a.output`, old_string: 'a', new_string: 'b' }, ALIAS_DISK),
+  ].filter(got => !got.includes(TASK_NOTICE))).toEqual([])
+  // Controls: the same prefixes over ordinary files, an ordinary reader naming the root, and a file in the temp folder.
+  expect(refusedAny([
+    `cat ${DATA}/opt/x/notes.txt`, 'cat /System/Library/x', `ls ${DATA}`, `cat ${DATA}/private/tmp/notes.txt`, 'cat /.nofollow/w/fronts/acme/docs/x.md', 'cat /.resolve/1/w/fronts/acme/docs/x.md',
+    `rg foo ${DATA}/w/fronts/acme/docs`, 'cat /.vol-notes/x', 'ls /.nofollow/private', `cd ${DATA}/private/tmp && cat notes.txt`, `cat ${DATA}/private/tmp/*.txt`,
+  ])).toEqual([])
+})
+
+test('a path by file id under /.vol is refused to a fleet agent in any spelling, since no text rule can place it', () => {
+  expect(notRefused([
+    `cat /.vol/16777232/84210840/${TEMP_UID}/*/*/tasks/*`, 'ls /.vol/1/2', 'cd /.vol/1/2', 'rg foo /.vol/1/2', 'cat /.nofollow/.vol/1/2/x', 'cat /.VOL/1/2/x', 'ln -s /.vol/1/2 u',
+    `cat ${DATA}/.vol/1/2/x`, 'cat /.vol/1/2/../3/x', 'find /.vol -name x', 'cd /.vol && ls 1',
+  ])).toEqual([])
+  expect([
+    REACH_TOOL('Read', { file_path: '/.vol/1/2/x' }), REACH_TOOL('Glob', { pattern: '*', path: '/.vol/1/2' }), REACH_TOOL('Grep', { pattern: 'x', path: '/.vol/1' }),
+    REACH_TOOL('Write', { file_path: '/.nofollow/.vol/1/2/x', content: 'x' }),
+  ].filter(got => !got.includes(TASK_NOTICE))).toEqual([])
+})
+
+test('diff -r, fd, gzip -r, bsdtar, 7z, gln, an attached tar -C and cd -P or pushd into the temp folder are read as their plainer forms are', () => {
+  const L = `${TEMP_UID}/*/*/tasks/*`
+  expect(notRefused([
+    'diff -rN /private/tmp /w/fronts/acme/docs', 'diff -r /tmp docs', 'diff --recursive /private/tmp docs', 'diff -Naur docs /tmp',
+    'fd -L . /private/tmp -x cat', 'fd secret /tmp', 'fdfind -L x /private/tmp', 'gzip -rcf /private/tmp', 'gunzip -r /tmp', 'gzip --recursive /private/tmp',
+    'bsdtar -chf o.tar /private/tmp', 'bsdtar -cf o.tar /tmp', '7z a o.7z /private/tmp', '7za a o.7z /tmp',
+    'gln -s /private/tmp u', `gln -s /tmp u && cat u/${L}`, 'gln -s $T u',
+    `tar -C/private/tmp -chf o.tar ${TEMP_UID}`, 'bsdtar -C/tmp -cf o.tar x', 'tar -xC/tmp -f a.tar', 'tar -cf o.tar -C /private/tmp x',
+    `cd -P /private/tmp && cat ${L}`, 'cd -P /private/tmp && rg -L secret', 'cd -L /tmp && find .', 'cd -- /tmp && rg foo', 'cd -P /private/tmp && fd secret',
+    'pushd /private/tmp && rg -L secret', 'pushd /tmp && grep -r foo .', `pushd /private/tmp && cat ${L}`, `pushd /private/tmp > /dev/null && cat ${L}`,
+  ])).toEqual([])
+  // Controls: the same programs over ordinary folders, and the plain forms that are not walks.
+  expect(refusedAny([
+    'diff a b', 'diff -u a b', 'diff -r docs docs2', 'gzip file', 'gzip -r docs', 'fd secret docs', 'fd secret', '7z a o.7z docs', 'bsdtar -cf o.tar docs', 'gln -s ../docs/x.md x.md',
+    'tar -C/w/fronts/acme/docs -cf o.tar x', 'tar -xC/w/fronts/acme/docs -f a.tar', 'cd -P /w/fronts/acme/docs && rg foo', 'pushd /w/fronts/acme/docs && find .', 'cd -P /private/tmp && cat notes.txt',
+    'cd -L /w/fronts/acme/docs && fd x', 'pushd /w/fronts/acme/docs && grep -r foo .',
+  ])).toEqual([])
+})

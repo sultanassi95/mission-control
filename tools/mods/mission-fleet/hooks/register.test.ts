@@ -59,7 +59,7 @@ const DIRS: Record<string, { name: string; kind: 'file' | 'dir'; size: number }[
 // other path is not there and rejects ENOENT, as the engine's does. A path lands as itself with `.` and `..` folded, except
 // a `links` path, which lands where it leads, and a `missing` one beneath a folder of the world, which is not there.
 const WORLD = ['/p/fronts/fieldkit', '/p/fronts/kiln', '/p/fronts/shelf', '/p/fronts/globex', '/p/fronts/mission-control', '/p/fronts/field kit']
-type Disk = { links?: Record<string, string>; missing?: string[]; present?: string[] }
+type Disk = { links?: Record<string, string>; missing?: string[]; present?: string[]; fail?: string[]; notdir?: string[]; withheld?: string[] }
 // deno-lint-ignore no-explicit-any
 const diskOn = (on: any, disk: Disk = {}) => {
   on('fs.stat', (_$: unknown, e: { path: string; resolve: boolean }) => {
@@ -72,6 +72,11 @@ const diskOn = (on: any, disk: Disk = {}) => {
     for (const [from, to] of Object.entries(disk.links ?? {})) {
       if (real === from || real.startsWith(`${from}/`)) real = `${to}${real.slice(from.length)}`
     }
+    const under = (list: string[] | undefined) => (list ?? []).some(m => real === m || real.startsWith(`${m}/`))
+    // An OS refusal answers with its errno, a file where a folder should be with ENOTDIR, and a path a hook above withheld resolves with no realPath.
+    if (under(disk.fail)) return { deny: `EACCES ${e.path}` }
+    if (under(disk.notdir)) return { deny: `ENOTDIR ${e.path}` }
+    if (under(disk.withheld)) return { value: { kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false } }
     const there = real === '/p' || real === '/p/fronts' || [...WORLD, ...(disk.present ?? [])].some(w => real === w || real.startsWith(`${w}/`))
     if (!there || (disk.missing ?? []).some(m => real === m || real.startsWith(`${m}/`))) return { deny: `ENOENT ${e.path}` }
     return { value: { kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false, ...(e.resolve ? { realPath: real } : {}) } }
@@ -2436,6 +2441,25 @@ test('a relative word on a Bash line is read from the folder the fleet follows t
   expect((await bashBy($, links)).decision).toBe('allow')
   await moved($, 'f1', '/private/tmp')
   expect((await bashBy($, 'git status')).reason).toContain('Pin the repo')
+})
+
+test('an engine error that is not "not there" is refused as unanswered, and ENOENT, ENOTDIR and a link to nowhere keep the parent fallback (MC-218)', async ($, on) => {
+  portfolio(on, false, { fail: ['/p/fronts/fieldkit/locked'], notdir: ['/p/fronts/fieldkit/file.txt'], withheld: ['/p/fronts/fieldkit/withheld'] })
+  seed(on, { consoles: [FK] })
+  on('agent.list', () => ({ value: [] }))
+  on('tool.check', () => ({ decision: 'allow' as const }))
+  const NOTICE = 'arrive by notification'
+  // Answered as not there (ENOENT for a path under a folder of the world, ENOTDIR for a name under a file): judged from the folder that holds it.
+  expect((await bashBy($, 'cat /p/fronts/fieldkit/ghost/x.md')).decision).toBe('allow')
+  expect((await bashBy($, 'cat /p/fronts/fieldkit/file.txt/x.md')).decision).toBe('allow')
+  // Not answered: an OS refusal (EACCES), and an answer that places nothing for a path that is there.
+  for (const command of ['cat /p/fronts/fieldkit/locked/x.md', 'cat /p/fronts/fieldkit/withheld/x.md']) {
+    const refused = await bashBy($, command)
+    expect(`${command} ${refused.decision}`).toBe(`${command} deny`)
+    expect(refused.reason).toContain(NOTICE)
+  }
+  const viaRead = await $.tool.check({ tool: 'Read', input: { file_path: '/p/fronts/fieldkit/locked/x.md' }, agentId: 'f1' } as Parameters<Engine['tool']['check']>[0])
+  expect(viaRead.decision).toBe('deny')
 })
 
 test('a Controller on a front with no folder of its own under fronts/ is not refused an in-scope pin (MC-149)', async ($, on) => {

@@ -909,9 +909,32 @@ async function guardScope($: EngineInterface, c: Console, text: string, start: s
   return { clone, worktrees }
 }
 
-/** Where the engine says a path lands (every link followed), or undefined when it leads nowhere or the engine will not say. */
-const landsAt = ($: EngineInterface) => async (path: string): Promise<string | undefined> =>
-  (await $.fs.stat(path, { resolve: true }).catch(() => undefined))?.realPath
+/** True for the engine's answer that a path is not there: its `ENOENT`, or `ENOTDIR` when a folder on the way is a file. */
+function isNotThere(error: unknown): boolean {
+  const code = (error as { code?: unknown } | undefined)?.code
+  const said = typeof code === 'string' ? code : String((error as { message?: unknown } | undefined)?.message ?? error)
+  return /\b(ENOENT|ENOTDIR)\b/.test(said)
+}
+
+/**
+ * Where the engine says a path lands (every link followed), or undefined when the engine answers that it leads nowhere:
+ * `$.fs.stat` rejects `ENOENT` for a missing path, resolves without a `realPath` for a link whose target is gone, and
+ * rejects with the OS's errno for anything else. Any other failure, and an answer with no place for a path that is
+ * there, throw: the contract cannot tell a path it would not answer (a refusal, a hook above withholding it) from one that
+ * is not there by anything but that code, so the guard reads those as unanswered and refuses.
+ */
+const landsAt = ($: EngineInterface) => async (path: string): Promise<string | undefined> => {
+  let stat
+  try {
+    stat = await $.fs.stat(path, { resolve: true })
+  } catch (error) {
+    if (isNotThere(error)) return undefined
+    throw error
+  }
+  if (stat.realPath !== undefined) return stat.realPath
+  if (stat.isLink && stat.kind === 'other') return undefined
+  throw new Error(`the engine gave no place for ${path}`)
+}
 
 /**
  * Who an agent is in the fleet, read live from the engine's own parent chain:
