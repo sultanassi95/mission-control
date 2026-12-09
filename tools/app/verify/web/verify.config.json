@@ -16,6 +16,13 @@
     "light",
     "dark"
   ],
+  "axeTags": [
+    "wcag2a",
+    "wcag2aa",
+    "wcag21a",
+    "wcag21aa",
+    "best-practice"
+  ],
   "tokens": "../../tokens.json",
   "pairs": [
     {

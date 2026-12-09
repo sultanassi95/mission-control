@@ -9,7 +9,10 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
 const html = readFileSync(new URL('../app/public/index.html', import.meta.url), 'utf8')
-const VOID = new Set(['meta', 'link', 'input', 'br', 'img', 'hr', 'path', 'circle'])
+// The HTML void elements, which never have a closing tag. SVG shapes (path, circle) are not void in
+// HTML: they close with `/>`, and one written without the slash is dropped from the open-element
+// stack when its parent's closing tag (</svg>) arrives, so it cannot swallow the markup after it.
+const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr'])
 
 // Each element with its tag, its attributes and the chain of ancestors from the root down.
 function elements(source) {

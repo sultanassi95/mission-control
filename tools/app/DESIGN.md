@@ -90,7 +90,7 @@ moves under `prefers-reduced-motion: reduce`.
 
 | Component | States | Pattern it follows | Notes |
 |---|---|---|---|
-| Tab bar | default, selected, badge, focus | iOS tab bar / Material navigation bar (3 destinations) | bottom, thumb zone; the Flight tab's badge (its number hidden from screen readers, which read ", 3 waiting" with the tab's name) = what waits on the founder: the Controllers' open questions (Flight asks them) and open to-dos |
+| Tab bar | default, selected, badge, focus | iOS tab bar / Material navigation bar (3 destinations) | bottom, thumb zone; the tab list sits inside a `nav` named "Views"; the Flight tab's badge (its number hidden from screen readers, which read ", 3 waiting" with the tab's name) = what waits on the founder: the Controllers' open questions (Flight asks them) and open to-dos |
 | Composer | empty, typing, with attachments, sending, queued, refused | messaging composer | `/` opens the command sheet; the paperclip attaches files (Attachments); Enter sends on desktop. A queued message shows as the founder's bubble until Flight's transcript holds it, or until the fleet answers its op itself (a console command such as list); a slash command reads back as typed, never as the engine's command tags |
 | Command sheet | open, filtered, empty result | bottom sheet + search | grouped by source; "at the Mac" mark for terminal menus |
 | Console card | running, waiting, idle, stood down, failed, focus | list card with a state stripe | stripe + pill, never colour alone |
@@ -156,5 +156,5 @@ discoverable).
 - Shipping sizes: 320, 390 and 1280 px wide.
 - Themes: light and dark, following the system setting unless the founder picks Light or Dark in the menu (Theme choice).
 - Offline: no http(s) load other than the app's own origin (CSP `default-src 'self'`).
-- Accessibility: every control reachable by keyboard with a visible focus; every icon-only control (tab icons, the `/` button, sheet close) carries an accessible name; live regions for toasts and the link line; the gate is axe-core with no violations, run on a view when it changes.
+- Accessibility: every control reachable by keyboard with a visible focus; every icon-only control (tab icons, the `/` button, sheet close) carries an accessible name; live regions for toasts and the link line; the composer is a `section` named "Composer" and the tab list sits in a `nav` named "Views", so no control sits outside a landmark; the gate is axe-core with no violations, run on a view when it changes with the best-practice rules on (`axeTags` in `verify/web/verify.config.json`), which is what reports a control outside every landmark.
 - Visual baselines: screenshots at 390 px, light and dark, taken when a view changes and kept with that change's evidence, not in this repo.
