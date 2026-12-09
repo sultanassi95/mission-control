@@ -266,6 +266,8 @@ const APP_PORT_LAST = 4797
 
 /** The text the app-port rule reads: compatibility forms folded (fullwidth letters, digits and dots), and the dots of other scripts made dots, as a URL parser reads them. */
 function foldHostText(text: string): string {
+  // ASCII is its own NFKC form and holds neither of the dots below.
+  if (!/[^\x00-\x7f]/.test(text)) return text
   return text.normalize('NFKC').replace(/[\u3002\uff61]/g, '.')
 }
 
@@ -285,6 +287,8 @@ function asciiDigits(run: string): string {
 /** Where an app port is written in folded text: after a colon, with spaces, a plus sign, underscores and non-ASCII digits as some programs read a port. */
 function appPortsIn(text: string): { colon: number; end: number }[] {
   const found: { colon: number; end: number }[] = []
+  // Every match starts at a colon.
+  if (!text.includes(':')) return found
   for (const m of text.matchAll(/:\s*\+?([\p{Nd}_]+)(?![\p{L}\p{Nd}])/gu)) {
     const port = Number(asciiDigits(m[1] as string))
     if (port >= APP_PORT_FIRST && port <= APP_PORT_LAST) found.push({ colon: m.index, end: m.index + m[0].length })
@@ -1429,7 +1433,7 @@ const foldSegment = (p: string) => p.normalize('NFKC').toLowerCase()
  * never becomes a separator or a dot segment the disk does not see. A leading and a trailing `/` are kept.
  */
 export function normalisePath(raw: string): string {
-  const s = raw.replace(/\\/g, '/')
+  const s = raw.includes('\\') ? raw.replace(/\\/g, '/') : raw
   const out: string[] = []
   for (const part of s.split('/')) {
     if (part === '' || part === '.') continue
@@ -1488,9 +1492,19 @@ function namesSessionTemp(text: string): boolean {
   })
 }
 
+/** The full check: the task output link pattern over every view of the text, and the session temp folder shapes. */
+export function taskOutputInViews(text: string): boolean {
+  return TASK_OUTPUT_LINK.test(normaliseText(text)) || namesSessionTemp(text)
+}
+
+/** Any character outside ASCII, or a `/` or `\`: the only texts that can fold to a path (a fullwidth solidus is `/` after NFKC). */
+const COULD_HOLD_PATH = /[^\x00-\x2e\x30-\x5b\x5d-\x7f]/
+
 /** True when the text spells one of the session's task output links (a view only ever adds names to the scan). */
 export function mentionsTaskOutput(text: string): boolean {
-  return TASK_OUTPUT_LINK.test(normaliseText(text)) || namesSessionTemp(text)
+  // Plain ASCII with no separator has no `/` in any view, and every link and temp folder shape needs one: it is a name, not a path.
+  if (!COULD_HOLD_PATH.test(text)) return false
+  return taskOutputInViews(text)
 }
 
 /**
