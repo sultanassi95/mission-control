@@ -361,7 +361,9 @@ export const register: Register = on => {
     // A workflow whose call has no id could not be told apart from another's, so its agents could not be guarded.
     // A tool other than Bash reads a relative path from the folder the fleet follows the agent's shell to.
     const base = start ?? (e.tool === 'Bash' ? undefined : trackedDir(e.agentId))
-    const why = (await judgedOnDisk(landsAt($), resolve => toolRefusal(role.kind, e.tool, e.input, c.protectedBranches, c.cwd, clone, base, worktrees, room, resolve))) ??
+    // A Bash line is not pinned by where the shell is (a bare repo call is refused or rewritten above), but a relative word on it is read from there.
+    const shellDir = e.tool === 'Bash' && start === undefined ? trackedDir(e.agentId) : undefined
+    const why = (await judgedOnDisk(landsAt($), resolve => toolRefusal(role.kind, e.tool, e.input, c.protectedBranches, c.cwd, clone, base, worktrees, room, resolve, shellDir))) ??
       (room !== undefined && !e.tool_use_id ? 'This Workflow call has no id the guard can follow its agents by, so it is refused.' : undefined)
     // An admitted workflow is remembered by its tool call, so each agent it starts is known as this Controller's.
     if (!why && room !== undefined) {

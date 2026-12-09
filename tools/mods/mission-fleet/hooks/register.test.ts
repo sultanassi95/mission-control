@@ -2413,6 +2413,31 @@ test('the tool.check hook asks fs.stat where a path lands, and refuses a task ou
   expect(viaRead.reason).toContain(NOTICE)
 })
 
+test('a relative word on a Bash line is read from the folder the fleet follows the shell to, not from the console\'s folder (MC-218)', async ($, on) => {
+  portfolio(on, false, { present: ['/private/tmp'] })
+  seed(on, { consoles: [FK] })
+  on('agent.list', () => ({ value: [] }))
+  on('tool.check', () => ({ decision: 'allow' as const }))
+  on('classic.CwdChanged', () => ({}))
+  const uid = ['claude', '501'].join('-')
+  const links = `cat ${uid}/*/*/tasks/*`
+  // The instrument: from the console's own folder the word names nothing in the temp folder, and a plain read in the temp folder is allowed.
+  await moved($, 'f1', '/p/fronts/fieldkit')
+  expect((await bashBy($, links)).decision).toBe('allow')
+  await moved($, 'f1', '/private/tmp')
+  expect((await bashBy($, 'cat notes.txt')).decision).toBe('allow')
+  // An earlier call cd'd to the temp folder: this call has no cd of its own, and the word is the links' from there.
+  const refused = await bashBy($, links)
+  expect(refused.decision).toBe('deny')
+  expect(refused.reason).toContain('arrive by notification')
+  // Another agent's move is not this one's, and a bare repo call is still refused unless the fleet pins it.
+  await moved($, 'other', '/private/tmp')
+  await moved($, 'f1', '/p/fronts/fieldkit')
+  expect((await bashBy($, links)).decision).toBe('allow')
+  await moved($, 'f1', '/private/tmp')
+  expect((await bashBy($, 'git status')).reason).toContain('Pin the repo')
+})
+
 test('a Controller on a front with no folder of its own under fronts/ is not refused an in-scope pin (MC-149)', async ($, on) => {
   // research has no code: its console is the portfolio folder and its clone home, /p/fronts/research, is not on the disk.
   const RS: Console = { ...FK, callSign: 'RESEARCH', front: 'research', name: 'console-research', agentId: 'r1', cwd: '/p', cloneHome: '/p/fronts/research', cloneFronts: ['research'] }

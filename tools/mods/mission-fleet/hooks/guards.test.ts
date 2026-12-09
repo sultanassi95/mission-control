@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { FLIGHT_ONLY_FILES, fleetSelfApproval, headOf, isFlightOnly, isRelayedVerb, RELAY_TTL, splitRelayCode, spendRelayCode, taskOutputInViews, isShellLikeTool, mentionsFlightFile, mentionsTaskOutput, pinnedDir, protectedFromSpoke, pushDestination, registersWorktree, shellAfter, shellRefusal, tokenize, toolRefusal, unpinnedGitGh } from './guards'
+import { FLIGHT_ONLY_FILES, PathNotAnswered, fleetSelfApproval, headOf, isFlightOnly, isRelayedVerb, RELAY_TTL, splitRelayCode, spendRelayCode, taskOutputInViews, isShellLikeTool, mentionsFlightFile, mentionsTaskOutput, pinnedDir, protectedFromSpoke, pushDestination, registersWorktree, shellAfter, shellRefusal, tokenize, toolRefusal, unpinnedGitGh } from './guards'
 import type { CloneScope, PathResolver, RelayCodes } from './guards'
 
 const C = (cmd: string, prot: string[] = []) => shellRefusal('controller', cmd, prot)
@@ -292,6 +292,8 @@ const linearShapes: [string, (command: string) => string | undefined, (n: number
   ['bare', command => shellRefusal('controller', command, []), linearLineOf],
   ['scoped with a resolver', command => shellRefusal('controller', command, [], linearScope, undefined, linearScope, [], p => p), linearLineOf],
   ['scoped behind a cd', command => shellRefusal('controller', command, [], linearScope, undefined, linearScope, [], p => p), n => `cd ${linearScope} && ${linearLineOf(n)}`],
+  // Each call has a folder change before it that is no change to its pin: every call is compared with every earlier event (MC-218).
+  ['scoped, a folder change before each call', command => shellRefusal('controller', command, [], linearScope, undefined, linearScope, [], p => p), n => Array.from({ length: n }, (_, i) => `rm x${i} && git status`).join(' && ') + ' && git push origin main'],
 ]
 for (const [label, call, build] of linearShapes) {
   test(`a very long command is handled in linear time, ${label}`, () => {
@@ -2776,4 +2778,164 @@ test('exec is skipped as a runner, so no command is ever headed by it, and the l
   expect(C(`X='git -C /w/fronts/acme/api push origin main'; exec ls sh`)).toContain('never through exec')
   expect(B('cat tools/branch.sh && exec ls')).toContain('must name the script itself')
   expect(C('git -C /w/fronts/acme/api status && xargs exec ls')).toContain('never through xargs')
+})
+
+// ---- the task output rule, second round (MC-218) ----
+// Each refusal below was allowed before: a path the disk was never asked about, a link made on the line that then reads
+// it, an expansion above the session folder, the temp folder walked by a recursive reader, a sed script written another
+// way, and the token ledger named by a glob. The controls beside them stay allowed.
+
+const AT = (cmd: string, disk: PathResolver | null = REACH_DISK) => REACH(cmd, disk) ?? 'allowed'
+/** The lines among `cmds` that are not refused as a task output link, each with what it got. */
+const notRefused = (cmds: string[], disk: PathResolver | null = REACH_DISK) => cmds.filter(c => !AT(c, disk).includes(TASK_NOTICE)).map(c => `${c} -> ${AT(c, disk)}`)
+/** The lines among `cmds` that are refused for any reason, each with the reason. */
+const refusedAny = (cmds: string[]) => cmds.filter(c => AT(c) !== 'allowed').map(c => `${c} -> ${AT(c)}`)
+
+test('a path the disk was never asked about is refused, and a path the disk answered as not there keeps its parent fallback', () => {
+  const never: PathResolver = path => { throw new PathNotAnswered(`${path} was never asked of the disk`) }
+  // No answer, so no judgement: a read of an ordinary file, a Read call and a read through a link are all refused.
+  expect(AT('cat /w/fronts/acme/docs/x.md', never)).toContain(TASK_NOTICE)
+  expect(AT(`cat /w/fronts/acme/t/${TEMP_UID}/*/*/tasks/*`, never)).toContain(TASK_NOTICE)
+  expect(REACH_TOOL('Read', { file_path: '/w/fronts/acme/docs/x.md' }, never)).toContain(TASK_NOTICE)
+  // Answered as not there: the last name is judged from the folder that holds it, which still reaches the links by a link on the way.
+  expect(AT('cat /w/fronts/acme/docs/missing.md')).toBe('allowed')
+  expect(AT(`cat /w/fronts/acme/t/${TEMP_UID}/ghost`)).toContain(TASK_NOTICE)
+  // The instrument: the same line is allowed to a guard with no resolver, so the refusal came from the disk's answer.
+  expect(AT(`cat /w/fronts/acme/t/${TEMP_UID}/ghost`, null)).toBe('allowed')
+})
+
+test('a link made on the line is refused by its source, since the disk is asked before the line\'s own ln runs', () => {
+  const U = `/w/fronts/acme/u/${TEMP_UID}/*/*/tasks/*`
+  expect(notRefused([
+    // The source is the temp folder, or a folder above it, or the folder holding the links, by any name, and the read comes after.
+    `ln -s /private/tmp /w/fronts/acme/u && cat ${U}`,
+    `ln -s /private/tmp u && cat u/${TEMP_UID}/*/*/tasks/*`,
+    `ln -sfn /tmp u && cat u/${TEMP_UID}/*/*/tasks/*`,
+    `ln -s /private u && cat u/tmp/${TEMP_UID}/*/*/tasks/*`,
+    `ln -s / u && cat u/private/tmp/${TEMP_UID}/*/*/tasks/*`,
+    `ln -s /private/tmp/${TEMP_UID} u && cat u/*/*/tasks/*`,
+    `ln -s /private//tmp u && cat u/${TEMP_UID}/*/*/tasks/*`,
+    // Alone, with nothing read: the link itself is what is refused.
+    'ln -s /private/tmp u',
+    'ln -s /tmp /w/fronts/acme/docs/u',
+    // A relative source is read from the shell's folder and from the folder the link is made in.
+    'ln -s ../../../private/tmp u',
+    'cd /w/fronts/acme/docs && ln -s ../../../../private/tmp u',
+    'ln -s ../../../../private/tmp docs/u',
+    // A source that is a link on disk to the temp folder, which only the disk shows.
+    `ln -s /w/fronts/acme/t u && cat u/${TEMP_UID}/*/*/tasks/*`,
+    `mv /w/fronts/acme/t u && cat u/${TEMP_UID}/*/*/tasks/*`,
+    `cp -R /w/fronts/acme/t u && cat u/${TEMP_UID}/*/*/tasks/*`,
+    // The other link makers: cp -s and cp -l (GNU), install -l, a made folder first, a link of a link.
+    `cp -s /private/tmp u && cat u/${TEMP_UID}/*/*/tasks/*`,
+    `cp -l /private/tmp u && cat u/${TEMP_UID}/*/*/tasks/*`,
+    `install -l s /private/tmp u && cat u/${TEMP_UID}/*/*/tasks/*`,
+    `mkdir -p d && ln -s /private/tmp d/u && cat d/u/${TEMP_UID}/*/*/tasks/*`,
+    // A source the guard cannot read is not one it can clear.
+    `T=/private/tmp; ln -s $T u && cat u/${TEMP_UID}/*/*/tasks/*`,
+  ])).toEqual([])
+  // Controls: links and moves among ordinary files, the scratchpad and files in the temp folder.
+  expect(refusedAny([
+    'ln -s /w/fronts/acme/docs link', 'ln -sf README.md readme', 'ln -s ../docs/x.md x.md', `ln -s ${SESSION}/scratchpad/out.md out.md`, 'ln -s /private/tmp/notes.txt notes',
+    'cp /private/tmp/notes.txt .', 'mv /private/tmp/old.txt /private/tmp/new.txt', 'cp -R /w/fronts/acme/docs /w/fronts/acme/docs2', 'mv /w/fronts/acme/docs x',
+  ])).toEqual([])
+})
+
+test('an expansion above the session folder is refused when the shape that follows is the links\'', () => {
+  expect(notRefused([
+    `T=/private/tmp; cat $T/${TEMP_UID}/*/*/tasks/*`,
+    `cat $T/${TEMP_UID}/*/*/tasks/*`,
+    `cat /private/tm?/${TEMP_UID}/*/*/tasks/*`,
+    `cat /private/{tmp,x}/${TEMP_UID}/*/*/tasks/*`,
+    `cat /{private,x}/tmp/${TEMP_UID}/*/*/tasks/*`,
+    `cat /private/tmp/*/*/*/tasks/*`,
+    `cat /private/tmp/c*/*/*/tasks/*`,
+    `cat /private/tmp/**/tasks/*`,
+    `cat /*/${TEMP_UID}/*/*/tasks/*`,
+    `cat /p*/t*/${TEMP_UID}/*/*/tasks/*`,
+    `cat /private/$T/${TEMP_UID}/*/*/tasks/*`,
+    // A word that starts with an expansion, by the shape of its tail.
+    `cat */${TEMP_UID}/proj/sess/tasks/x`,
+    'cat */*/tasks/*.output',
+    'cat $D/proj/sess/tasks/a.output',
+    // The folder the shell is in moved by env -C or by a cd to a glob, then a relative word.
+    `env -C /private/tmp cat ${TEMP_UID}/*/*/tasks/*`,
+    `env --chdir=/private/tmp cat ${TEMP_UID}/*/*/tasks/*`,
+    `env -u HOME -C /private/tmp cat ${TEMP_UID}/*/*/tasks/*`,
+    `FOO=1 env -C /private/tmp cat ${TEMP_UID}/*/*/tasks/*`,
+    // A word named env after the program is an argument: it moves nothing, so the relative word is still read from where the shell is.
+    `cd /private/tmp && cat env -C /w/fronts/acme/docs ${TEMP_UID}/*/*/tasks/*`,
+    'cd /private/tmp && cd claude-*',
+    'cd /private/tmp && cd c* && cat */*/tasks/*',
+    'cd /private/tm? && cat */*/*/tasks/*',
+  ])).toEqual([])
+  // Controls: ordinary globs, variables and the scratchpad's own, and a word that merely starts with an expansion.
+  expect(refusedAny([
+    'ls /usr/*/bin', 'cat src/**/*.ts', 'cat $HOME/.config/*', 'cat $T/*.log', 'ls /tmp/*.log', 'cat /private/tmp/*.txt', 'ls /private/tmp/notes-*', 'cat /*/docs',
+    `cat ${SESSION}/scratchpad/*`, `cat ${SESSION}/scratchpad/**/*.md`, 'cat $X/a/b', 'ls *', 'cat */x/y', 'for f in *.md; do cat $f; done', 'cat /w/fronts/acme/*/tasks.md',
+    `env -C /w/fronts/acme/docs cat ${TEMP_UID}-notes.md`, 'cd /w/fronts/acme/docs && cat *',
+  ])).toEqual([])
+})
+
+test('the root, /private, /tmp and /private/tmp named to a recursive reader, a copier or an archiver are refused, and an ordinary reader may name them', () => {
+  expect(notRefused([
+    'find /private/tmp -exec cat {} +', 'find /tmp -name x', 'find / -name x', 'find /private -type l', 'find -L /tmp -name x',
+    'tar -chf x.tar /private/tmp', 'tar -cf x.tar /tmp', 'zip -r a.zip /tmp', 'cp -RL /private/tmp d', 'cp -R /tmp d', 'rsync -a /private/tmp/ d/', 'ditto /tmp d',
+    'rg -L foo /private/tmp', 'rg foo /tmp', 'rg foo /', 'rg foo /private', 'grep -r foo /tmp', 'grep -R foo /private/tmp', 'grep -rn foo /', 'grep --recursive foo /tmp', 'egrep -r foo /private',
+    'ls -R /tmp', 'ls -lR /private/tmp', 'tree /tmp',
+    // By an expansion that can be one of them, and by where the path lands on disk.
+    'find /tm? -name x', 'find /* -name x', 'rg foo /private/tm?', 'grep -r foo /{tmp,x}', 'rg -L foo /w/fronts/acme/t', 'grep -r foo /w/fronts/acme/t', 'tar -chf x.tar /w/fronts/acme/t',
+    // A call that names no folder walks the one the shell is in.
+    'cd /private/tmp && find . -name x', 'cd /tmp && rg foo', 'cd /private && grep -r foo .', 'cd /tmp && find', 'cd /private/tmp && tree',
+  ])).toEqual([])
+  // Controls: an ordinary reader names the folder, a recursive reader names a file or a folder below it, and a plain grep reads a file.
+  expect(refusedAny([
+    'ls /tmp', 'ls /private', 'ls /', 'cat /tmp/notes.txt', 'grep foo /tmp/notes.txt', 'grep foo /tmp/a.txt /tmp/b.txt', 'cp /tmp/notes.txt .', 'cd /tmp && ls', 'cd /tmp && cat notes.txt',
+    'grep -r foo /w/fronts/acme/docs', 'rg foo /w/fronts/acme/docs', 'find /w/fronts/acme -name x', 'find /usr/local -name x', 'find . -name x', `rg foo ${SESSION}/scratchpad`,
+    'tar -cf x.tar docs', 'zip -r a.zip docs', 'ls -R docs', 'tree docs', 'rg foo', 'grep -r foo docs', 'cd /w/fronts/acme/docs && find . -name x', 'rsync -a docs/ /w/fronts/acme/docs2/',
+    'cat /w/fronts/acme/t/notes.txt', 'grep foo /w/fronts/acme/t/notes.txt',
+  ])).toEqual([])
+})
+
+test('a sed script written as a file, as -e, as --expression or in a cluster is judged as the inline script is', () => {
+  const PIN = 'git -C /w/fronts/acme/pin status'
+  const WHY = 'which the guard cannot read'
+  for (const cmd of [
+    `sed -f script.sed f && ${PIN}`, `sed --file=script.sed f && ${PIN}`, `sed --file script.sed f && ${PIN}`, `sed -nf script.sed f && ${PIN}`, `sed -n -f script.sed f && ${PIN}`,
+    `sed -e '1e date' f && ${PIN}`, `sed -e1e f && ${PIN}`, `sed -e'1e date' f && ${PIN}`, `sed --expression='1e date' f && ${PIN}`, `sed --expression=1e f && ${PIN}`,
+    `sed --expression '1e date' f && ${PIN}`, `sed -ne '1e date' f && ${PIN}`, `sed -ne1e f && ${PIN}`, `sed -e 's/a/b/' -e '2e date' f && ${PIN}`, `sed -e 's/x/y/e' f && ${PIN}`,
+    `sed --expression='s/x/y/e' f && ${PIN}`, `sed -s -f script.sed f && ${PIN}`, `sed $X f && ${PIN}`,
+  ]) expect(`${cmd} -> ${SW(cmd) ?? 'allowed'}`).toContain(WHY)
+  // Controls: the same options carrying a script that only edits text.
+  for (const cmd of [
+    `sed -n -e 1,5p f && ${PIN}`, `sed -e 's/a/b/' -e 's/c/d/' f && ${PIN}`, `sed --expression=s/a/b/ f && ${PIN}`, `sed --expression 's/a/b/' f && ${PIN}`, `sed -ne 's/a/b/p' f && ${PIN}`,
+    `sed -i.bak -e s/a/b/ f && ${PIN}`, `sed -E 's/(a)/b/' f && ${PIN}`, `sed --in-place=.bak 's/a/b/' f && ${PIN}`, `sed -n '/^status/p' f && ${PIN}`, `sed -e '/e/d' f && ${PIN}`,
+    `sed -e 's/exec/run/' f && ${PIN}`,
+  ]) expect(`${cmd} -> ${SW(cmd) ?? 'allowed'}`).toBe(`${cmd} -> allowed`)
+})
+
+test('the token ledger is refused by a glob, a bracket or a brace that names it, as it is by its name', () => {
+  const NAMED = 'token-ledger.mjs reads Claude session logs across every profile'
+  for (const cmd of [
+    'node tools/token-l*.mjs', 'node tools/token-ledger.m?s', 'node tools/token-led[g]er.mjs', 'node tools/token-{ledger,x}.mjs', 'node tools/token-{a,ledger}.mjs 0a0a', 'node tools/token-ledger.{mjs,x}',
+    'bun tools/token-l??ger.mjs', 'node tools/to*ken-ledger.mjs', 'cat tools/token-l*.mjs | node', 'cd tools && node ./token-l*',
+  ]) {
+    expect(`${cmd} -> ${C(cmd) ?? 'allowed'}`).toContain(NAMED)
+    expect(`${cmd} -> ${B(cmd) ?? 'allowed'}`).toContain(NAMED)
+  }
+  // Controls: other names the same glob shapes spell, and a quoted star that is no glob.
+  for (const cmd of ['node tools/token-lint.mjs', 'ls tools/token-l*.py', 'bun test tools/tests/token-l*.tests.mjs', 'node tools/token-{lint,x}.mjs', 'ls tools/*.sh', "echo 'token-l*.mjs'", 'node tools/leak-{guard,sweep}.js']) {
+    expect(`${cmd} -> ${C(cmd) ?? 'allowed'}`).toBe(`${cmd} -> allowed`)
+  }
+})
+
+test('a relative word is read from the folder the fleet follows the shell to when the call is not pinned', () => {
+  const read = (cmd: string, shellDir?: string) => toolRefusal('controller', 'Bash', { command: cmd }, [], '/w/fronts/acme', ACME_SCOPE, undefined, [], undefined, REACH_DISK, shellDir) ?? 'allowed'
+  const cmd = `cat ${TEMP_UID}/*/*/tasks/*`
+  // The shell is in the temp folder (an earlier call cd'd there): the relative word reaches the links from it.
+  expect(read(cmd, '/private/tmp')).toContain(TASK_NOTICE)
+  // Controls: the same word from the console's folder, from a folder the fleet does not follow, and a pinned git call.
+  expect(read(cmd)).toBe('allowed')
+  expect(read(cmd, '/w/fronts/acme/docs')).toBe('allowed')
+  expect(read('git status', '/private/tmp')).toContain('Pin the repo')
 })

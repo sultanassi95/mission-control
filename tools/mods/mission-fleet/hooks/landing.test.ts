@@ -1,6 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { judgedOnDisk, LANDING_ROUNDS } from './landing'
+import { PathNotAnswered, toolRefusal } from './guards'
 import type { PathResolver } from './guards'
 
 // A disk that moves every path one folder over: where a path lands is the path with `!` added.
@@ -47,4 +48,60 @@ test('a chain of paths each asked from the last answer is followed up to the rou
   expect(await judgedOnDisk(moved(), chain(LANDING_ROUNDS))).toBe(`reached /start${'!'.repeat(LANDING_ROUNDS)}`)
   expect(await judgedOnDisk(moved(), chain(LANDING_ROUNDS + 1))).toBe('refused')
   expect(await judgedOnDisk(moved(), chain(LANDING_ROUNDS + 5))).toBe('refused')
+})
+
+test('after the round cap the resolver throws PathNotAnswered for a path it never asked, and a plain Error for one the disk answered as not there', async () => {
+  // Reports which error the last step of a chain met, so the two are told apart by class and not by their text.
+  const meets = (depth: number) => (resolve: PathResolver): string => {
+    let at = '/start'
+    try {
+      for (let i = 0; i < depth; i++) at = resolve(at)
+      return 'reached'
+    } catch (e) {
+      return e instanceof PathNotAnswered ? 'not answered' : 'leads nowhere'
+    }
+  }
+  expect(await judgedOnDisk(moved(), meets(LANDING_ROUNDS))).toBe('reached')
+  expect(await judgedOnDisk(moved(), meets(LANDING_ROUNDS + 1))).toBe('not answered')
+  expect(await judgedOnDisk(async () => undefined, meets(1))).toBe('leads nowhere')
+})
+
+// A disk of links in which each /yN/lN+1 leads to /yN+1/z and each /yN/t to the system temp folder: a path that goes down
+// a link and back up with `..` has its next folder known only once the step before it is answered, so each hop costs a round.
+const TEMP = '/private/tmp'
+const UID = ['claude', '501'].join('-')
+const links = new Map<string, string>([['/x/A/l1', '/y1/z']])
+for (let i = 1; i < 12; i++) links.set(`/y${i}/l${i + 1}`, `/y${i + 1}/z`)
+for (let i = 1; i <= 12; i++) links.set(`/y${i}/t`, TEMP)
+// realpath over the table, taking each `..` from the folder the part before it landed in, as the disk does.
+function real(path: string): string {
+  let at: string[] = []
+  const parts = path.split('/').filter(p => p !== '' && p !== '.')
+  for (const part of parts) {
+    if (part === '..') {
+      at.pop()
+      continue
+    }
+    at.push(part)
+    const to = links.get(`/${at.join('/')}`)
+    if (to) at = to.split('/').filter(x => x !== '')
+  }
+  return `/${at.join('/')}`
+}
+const hops = (depth: number) => Array.from({ length: depth }, (_, i) => `/l${i + 1}/..`).join('')
+
+test('a task output link reached by more hops than the round cap is refused, not allowed as leading nowhere', async () => {
+  const NOTICE = 'arrive by notification'
+  const landsAt = async (path: string) => real(path)
+  for (const depth of [1, LANDING_ROUNDS - 1, LANDING_ROUNDS, LANDING_ROUNDS + 1, LANDING_ROUNDS + 3]) {
+    // The instrument: after `depth` hops the walk stands in /y<depth>, whose `t` leads to the temp folder, so the line does reach the links.
+    expect(`depth ${depth} lands at ${real(`/x/A${hops(depth)}/t/${UID}`)}`).toBe(`depth ${depth} lands at ${TEMP}/${UID}`)
+    const bash = await judgedOnDisk(landsAt, resolve => toolRefusal('controller', 'Bash', { command: `cat /x/A${hops(depth)}/t/${UID}/*/*/tasks/*` }, ['main'], '/x/A', undefined, undefined, [], undefined, resolve))
+    expect(`Bash at depth ${depth}: ${bash ?? 'allowed'}`).toContain(NOTICE)
+    const read = await judgedOnDisk(landsAt, resolve => toolRefusal('controller', 'Read', { file_path: `/x/A${hops(depth)}/t/${UID}/p/s/tasks/abc` }, ['main'], '/x/A', undefined, '/x/A', [], undefined, resolve))
+    expect(`Read at depth ${depth}: ${read ?? 'allowed'}`).toContain(NOTICE)
+  }
+  // A control that is no link: within the cap a file that is not the links is allowed, so the refusal above is the links' and not the hops'.
+  const ordinary = await judgedOnDisk(landsAt, resolve => toolRefusal('controller', 'Bash', { command: `cat /x/A${hops(LANDING_ROUNDS - 1)}/z/notes.txt` }, ['main'], '/x/A', undefined, undefined, [], undefined, resolve))
+  expect(`ordinary: ${ordinary ?? 'allowed'}`).toBe('ordinary: allowed')
 })
