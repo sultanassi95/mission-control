@@ -176,6 +176,21 @@ const slowTailscale = () => {
   chmodSync(file, 0o755)
   return { MCAPP_TAILSCALE: file }
 }
+const fastTailscale = () => {
+  const file = join(scratch, 'fast-tailscale.sh')
+  writeFileSync(file, '#!/bin/sh\nexit 1\n')
+  chmodSync(file, 0o755)
+  return { MCAPP_TAILSCALE: file }
+}
+// Waits for a server's claim (its registry entry before it is up, with port 0) to be on disk.
+const claimed = async name => {
+  const file = join(HOME, 'flights', `${name}.json`)
+  for (let waited = 0; waited < 5000; waited += 20) {
+    if (existsSync(file) && JSON.parse(readFileSync(file, 'utf8')).port === 0) return file
+    await new Promise(r => setTimeout(r, 20))
+  }
+  throw new Error(`no claim for ${name}`)
+}
 const REFUSAL = /^session gamma already has an app server \(pid (\d+), profile (\w+)\); \/console app stop in that session first$/
 
 test('two servers started together for one name: exactly one is ready, the other is refused naming it', async () => {
@@ -233,4 +248,35 @@ test('a server stopped before it came up leaves no claim behind', async () => {
   child.kill('SIGTERM')
   await within(6000, 'the server to exit', waitExit(child))
   assert.ok(!existsSync(file), 'the claim outlived its server')
+})
+
+test('a claim judged stale by age while its server still waits is displaced, and only the new server comes up', async () => {
+  const slow = start('work', 'kappa', 'sid-16', ['ready'], slowTailscale())
+  const file = await claimed('kappa')
+  const claim = JSON.parse(readFileSync(file, 'utf8'))
+  writeFileSync(file, JSON.stringify({ ...claim, at: new Date(Date.now() - 60_000).toISOString() }))
+  const fast = start('personal', 'kappa', 'sid-17', ['ready'], fastTailscale())
+  const outcomes = await Promise.allSettled([slow, fast])
+  assert.deepEqual(outcomes.map(o => o.status), ['rejected', 'fulfilled'], 'both servers came up, or neither')
+  const winner = outcomes[1].value.pid
+  assert.match(outcomes[0].reason.message, new RegExp(`kappa refused: session kappa already has an app server \\(pid ${winner}, profile personal\\)`))
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).pid, winner)
+})
+
+test('a restart of the same session during its own claim phase takes the name over; the earlier start refuses itself', async () => {
+  const first = start('work', 'lambda', 'sid-18', ['ready'], slowTailscale())
+  await claimed('lambda')
+  const again = start('work', 'lambda', 'sid-18', ['ready'], fastTailscale())
+  const outcomes = await Promise.allSettled([first, again])
+  assert.deepEqual(outcomes.map(o => o.status), ['rejected', 'fulfilled'])
+  assert.match(outcomes[0].reason.message, /lambda refused: session lambda already has an app server \(pid \d+/)
+  assert.equal(JSON.parse(readFileSync(join(HOME, 'flights', 'lambda.json'), 'utf8')).pid, outcomes[1].value.pid)
+})
+
+test('a claim whose time is unreadable counts as aged and is cleared', async () => {
+  const claimant = bystander()
+  writeFileSync(join(HOME, 'flights', 'mu.json'), JSON.stringify({ name: 'mu', profile: 'work', session: 'sid-19', port: 0, pid: claimant.pid, at: 'not a time' }))
+  const mu = await start('work', 'mu', 'sid-20', ['ready'])
+  assert.equal(JSON.parse(readFileSync(join(HOME, 'flights', 'mu.json'), 'utf8')).pid, mu.pid)
+  assert.ok(isAlive(claimant.pid))
 })

@@ -36,7 +36,8 @@ const appKey = (id: string) => `app:${id}`
 // A /clear ends the session under its old id and no session.start follows (the engine's SessionEndInput
 // says so), so a plugin reload before Flight's next turn loses the in-process id that followApp moves the
 // wish from. The end leaves this marker in the store, which survives the reload, naming the old id and the
-// folder; the next session start or turn moves the wish from it. See adoptCleared.
+// folder and when it happened; a session start a few seconds after that moment, in that folder, moves the
+// wish from it. See adoptCleared.
 const clearedKey = (id: string) => `appCleared:${id}`
 const APP_NAME = /^[a-z0-9-]{1,40}$/
 const APP_TTL = 14 * 24 * 3_600_000
@@ -261,17 +262,22 @@ export const register: Register = on => {
   // Leaving the session ends its app for good; a /clear or a resume goes on in this process, so the app stays.
   on('session.end', async ($, e, next) => {
     if (e.reason === 'prompt_input_exit' || e.reason === 'logout' || e.reason === 'other') {
-      // Only this session's own end: a Controller's background session ends with its own id.
-      const id = appSession ?? (await $.session.id().catch(() => undefined))
-      if (e.sessionId === id) {
-        await $.store.delete(appKey(id)).catch(() => undefined)
-        await $.store.delete(clearedKey(id)).catch(() => undefined)
+      // Only this session's own end: a Controller's background session ends with its own id. After a /clear
+      // with no turn since, the process id is the new one while appSession is still the old one: both go.
+      const current = await $.session.id().catch(() => undefined)
+      if (e.sessionId === appSession || e.sessionId === current) {
+        for (const id of new Set([appSession, e.sessionId])) {
+          if (id === undefined) continue
+          await $.store.delete(appKey(id)).catch(() => undefined)
+          await $.store.delete(clearedKey(id)).catch(() => undefined)
+        }
       }
     } else if (e.reason === 'clear') {
-      // The new id is not known yet; the marker says which wish to move once it is.
+      // The new id is not known yet; the marker says which wish to move once it is, and when the clear was.
       const id = appSession ?? (await $.session.id().catch(() => undefined))
       if (id !== undefined && e.sessionId === id && (await $.store.get(appKey(id)).catch(() => undefined)) !== undefined) {
-        await $.store.set(clearedKey(id), { at: new Date().toISOString(), root: await $.session.root().catch(() => '') }).catch(() => undefined)
+        const clearedAt = await $.clock.now().catch(() => Date.now())
+        await $.store.set(clearedKey(id), { at: new Date(clearedAt).toISOString(), clearedAt, root: await $.session.root().catch(() => '') }).catch(() => undefined)
       }
     }
     return next(e)
@@ -1895,25 +1901,35 @@ async function pruneApps($: EngineInterface) {
   }
 }
 
+// How far a session's start may lie from a clear's moment for the session to be the one that cleared.
+// A /clear resets the session's startedAt at that moment (SessionUsage.startedAt, index.d.ts:11624-11636),
+// so the cleared session's startedAt sits next to the marker's clearedAt, while a session launched
+// separately has its own, far from it. The few seconds between the end hook and the reset are [UNVERIFIED].
+const CLEAR_WINDOW_MS = 5000
+
 /**
- * After a /clear and a plugin reload with no turn between: this process has no id to move the wish from, so
- * it takes the one wish a clear's marker names for this folder, when this session holds none of its own.
- * Two such markers for one folder are ambiguous (two sessions cleared and idle), so neither is taken.
+ * At session start only: after a /clear and a plugin reload with no turn between, this process has no id to
+ * move the wish from, so it takes the one wish a clear's marker names, when this session holds none of its
+ * own, runs in the marker's folder and began at the marker's moment (it is the session that cleared). Two
+ * such markers are ambiguous, so neither is taken. A turn never adopts: a session that did not clear must
+ * not take another's wish.
  */
 async function adoptCleared($: EngineInterface) {
   const id = await $.session.id()
   if ((await $.store.get(appKey(id))) !== undefined) return
   const root = await $.session.root().catch(() => '')
+  const started = (await $.session.usage().catch(() => undefined))?.startedAt
+  if (typeof started !== 'number') return
   const found: { from: string; kept: AppWish }[] = []
   for (const key of await $.store.keys()) {
     if (!key.startsWith('appCleared:')) continue
     const from = key.slice('appCleared:'.length)
-    const marker = (await $.store.get(key)) as { at?: unknown; root?: unknown } | undefined
-    if (from === id || marker?.root !== root || typeof marker.at !== 'string' || Date.now() - Date.parse(marker.at) >= APP_TTL) continue
+    const marker = (await $.store.get(key)) as { at?: unknown; clearedAt?: unknown; root?: unknown } | undefined
+    if (from === id || marker?.root !== root || typeof marker.clearedAt !== 'number' || Math.abs(started - marker.clearedAt) > CLEAR_WINDOW_MS) continue
     const kept = await $.store.get(appKey(from))
     if (fresh(kept)) found.push({ from, kept })
   }
-  if (found.length > 1) await log($, 'app', 'wish', `${found.length} sessions cleared in this folder and none has taken its name yet; left where they are`)
+  if (found.length > 1) await log($, 'app', 'wish', `${found.length} sessions cleared in this folder at this moment; their names are left where they are`)
   const only = found.length === 1 ? found[0] : undefined
   if (!only) return
   await $.store.set(appKey(id), { sid: only.from, ...only.kept })
@@ -1925,8 +1941,6 @@ async function adoptCleared($: EngineInterface) {
 /** At Flight's turn: a /clear gave the session a new id, so the wish moves to it; then the app runs if wanted. */
 async function followApp($: EngineInterface) {
   const id = await $.session.id()
-  // A reload since the clear left no id to move from; the clear's marker has it.
-  if (!appSession) await adoptCleared($).catch(() => undefined)
   if (appSession && appSession !== id) {
     const kept = await $.store.get(appKey(appSession))
     await $.store.delete(appKey(appSession))
