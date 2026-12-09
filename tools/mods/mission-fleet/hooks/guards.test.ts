@@ -296,6 +296,25 @@ test('a very long command is handled in linear time', () => {
   expect(ratio).toBeLessThan(2.6)
 })
 
+test('timing probe on this runner', () => {
+  const lineOf = (n: number) => 'git status && '.repeat(n) + 'git push origin main'
+  const bestOf = (f: () => unknown) => {
+    let fastest = Infinity
+    for (let i = 0; i < 3; i++) {
+      const t0 = performance.now()
+      f()
+      fastest = Math.min(fastest, performance.now() - t0)
+    }
+    return Math.round(fastest)
+  }
+  const rows: string[] = []
+  for (const n of [2500, 5000, 10000, 20000, 40000]) {
+    const line = lineOf(n)
+    rows.push(`n=${n} base=${bestOf(() => line.split(' ').join('+').length)} tokenize=${bestOf(() => tokenize(line))} refusal=${bestOf(() => shellRefusal('controller', line, []))}`)
+  }
+  expect(rows.join(' | ')).toBe('')
+})
+
 test('re-pass findings F1-F8: each former push to main is refused', () => {
   expect(C('cat <<EOF\n$(git push origin main)\nEOF')).toContain('run plainly')
   expect(C("echo \"$(cat <<'EOF'\na\nEOF\ngit push origin main\ncat <<'EOF'\nb\nEOF\n)\"")).toContain('run plainly')
