@@ -930,6 +930,9 @@ const landsAt = ($: EngineInterface) => async (path: string): Promise<string | u
   try {
     stat = await $.fs.stat(path, { resolve: true })
   } catch (error) {
+    // deno-lint-ignore no-explicit-any
+    const x = error as any
+    await log($, 'diag', 'stat', JSON.stringify({ p: path, s: String(error), m: x?.message, c: x?.code, n: x?.name, k: x && typeof x === 'object' ? Object.getOwnPropertyNames(x) : typeof x }))
     if (isNotThere(error)) return undefined
     throw error
   }
