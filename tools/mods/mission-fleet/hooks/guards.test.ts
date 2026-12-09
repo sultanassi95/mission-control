@@ -275,13 +275,16 @@ test('paths and push destinations are normalised before comparison', () => {
   expect(pushDestination('HEAD:refs/heads/Main')).toBe('main')
 })
 
-// Time grows with length, not with its square: doubling the command must not much more than double the time.
-// A wall-clock bar passes or fails by runner speed; the ratio of two runs on one runner does not, and a quadratic doubles to 4x.
-// The two sizes alternate so a slow spell hits both, each is warmed by its own refusal check first, and the best of the rounds is
-// kept. Rounds stop at five, or after the third once 1.5 s are spent, so a runner ten times slower still finishes well inside a test's 5 s.
+// Time grows with length, not with its square: an eight times longer command must take about eight times as long, not sixty-four.
+// A wall-clock bar passes or fails by runner speed; the ratio of two runs on one runner does not. The sizes are eight apart because
+// fixed costs flatten a quadratic's ratio at these lengths: two apart, the linear guard read about 2 and a planted quadratic only
+// 2.8 to 3.5, so CI noise (2.8 seen on the linear guard) could not be told from the defect. Eight apart, the linear guard reads
+// about 6.6 and the planted quadratic about 26 (best of three on an M-series Mac), and the bar of 13 sits between them with room
+// on both sides. The two sizes alternate so a slow spell hits both, each is warmed by its own refusal check first, and the best of
+// the rounds is kept. Rounds stop at five, or after the third once 1.5 s are spent, so a slow runner still finishes inside 5 s.
 test('a very long command is handled in linear time', () => {
   const lineOf = (n: number) => 'git status && '.repeat(n) + 'git push origin main'
-  const small = lineOf(10000)
+  const small = lineOf(2500)
   const large = lineOf(20000)
   expect(C(small)).toContain('base or deploy branch')
   expect(C(large)).toContain('base or deploy branch')
@@ -298,7 +301,7 @@ test('a very long command is handled in linear time', () => {
     bestLarge = Math.min(bestLarge, took(large))
     if (round >= 2 && performance.now() - start > 1500) break
   }
-  expect(bestLarge / bestSmall).toBeLessThan(2.6)
+  expect(bestLarge / bestSmall).toBeLessThan(13)
 })
 
 // mentionsTaskOutput skips the views for a text that cannot hold a path. Every text built from these pieces, up to three of them,
