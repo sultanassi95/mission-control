@@ -83,11 +83,23 @@ A Controller's status check may add, below its four lines, a `decisions:`
 block, a `notes:` line and a `for you to do:` block:
 
     decisions:
-    - Retry failed card charges once, or three times? | 1) Once: fewer duplicate-charge risks | 2) Three times: recovers more revenue
+    - founder: Retry failed card charges once, or three times? | 1) Once: fewer duplicate-charge risks | 2) Three times: recovers more revenue
     notes: the leak sweep found 0 hits
     for you to do:
     - Close PR #31, superseded by #37 https://github.com/OWNER/REPO/pull/31
+    - flight: Rebuild the index
 
+- Each `decisions:` line starts with who reads it: `founder:` (product, strategy,
+  money, risk, anything irreversible or outward-facing) or `engineering:`
+  (how the work is built). The marker may sit before or after `urgent: `. An
+  engineering question, and a line with no marker, goes to Flight alone: it
+  never reaches the app's cards or the founder's prompt. Flight is handed it
+  to decide and answers with `/console answer <id> <n|text>`, and the
+  Controller is told Flight answered. A question with no marker that names
+  money, a merge or a third party is listed in Flight's prompt as "may be
+  founder-kind". Each routed item writes `route <id> engineering|founder` to
+  the audit log. An item stored before the marker existed reads as the
+  founder's.
 - Each `decisions:` line opens one question with its options (two to four,
   the most AskUserQuestion shows; past four the rest are dropped, and a line
   with fewer than two is asked as Go or No-go). A question that starts
@@ -99,7 +111,11 @@ block, a `notes:` line and a `for you to do:` block:
   Flight is asking at that moment is never replaced. A `decisions:` header
   whose items do not parse changes nothing, so a malformed block never
   withdraws the open questions.
-- Each `for you to do:` line opens a to-do, checked off with
+- Each `for you to do:` line opens a to-do. One that opens with `flight:` or
+  `engineering:` is Flight's: Flight runs it and closes it with
+  `/console done <id>` (Flight's tool may close only such a to-do), and the app
+  never shows it. Any other is the founder's, and stays so when it only
+  mentions Flight. A founder's to-do is checked off with
   `/console done <id>` or the app's Done, which tells the Controller, or
   closed with the app's Dismiss (`/console dismiss-gate <id>`), which tells
   the Controller to drop it. A to-do with the same words and links as one

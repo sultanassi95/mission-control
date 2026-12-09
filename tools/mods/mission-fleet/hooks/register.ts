@@ -12,7 +12,7 @@ import type { Run as ProtectionRun } from './protection'
 import { workflowCheck } from './workflow'
 import { fleetSelfApproval, isRelayedVerb, protectedFromSpoke, leadingCd, registersWorktree, RELAY_TTL, shellAfter, splitRelayCode, spendRelayCode, toolRefusal, unpinnedGitGh } from './guards'
 import type { CloneScope, RelayCodes } from './guards'
-import { advisoryText, answerWord, askPrompt, asSlots, callSignOf, choiceOf, decisionText, dependentsOf, freeSign, isAsked, isNothing, liveSeat, matchAnswers, migratePoll, newTodos, nextAsks, optionsOf, outcomeText, parseReport, parseStatus, placeSlots, plainReason, POLL_ID, pollId, prSignature, prsIn, sameItem } from './loops'
+import { advisoryText, answerWord, askPrompt, asSlots, callSignOf, choiceOf, decidePrompt, decisionAudience, decisionText, dependentsOf, freeSign, isAsked, isNothing, liveSeat, matchAnswers, migratePoll, newTodos, nextAsks, nextForFlight, optionsOf, outcomeText, parseReport, parseStatus, placeSlots, plainReason, POLL_ID, pollId, prSignature, prsIn, routeOf, sameItem, todoAudience } from './loops'
 import { ACTIVE_STATUS, claimsSign, holdsSeat, isLive, isStaffing, listState, seatFlags, signsTaken, stoodDownOf, withoutGone } from './seats'
 import type { StoredPollItem } from './loops'
 import type { Role as GuardRole } from './guards'
@@ -125,8 +125,8 @@ const USAGE = [
   '  /console dismiss <call-sign>         (ends it with nothing written: a test, or no work done)',
   '  /console answer <n|text>[ | <n|text>] (answers the question Flight sent to the app, from the Mac)',
   '  /console answer <id> <n|text>       (answers that open question wherever it waits, and tells its Controller)',
-  '  /console poll                       (lists the Controllers\' open questions, which Flight asks you, and their to-dos)',
-  '  /console done <id>                  (checks off a to-do a Controller left for you, and tells that Controller)',
+  '  /console poll                       (lists the Controllers\' open questions and to-dos: the founder\'s, which Flight asks, and Flight\'s own engineering items)',
+  '  /console done <id>                  (checks off a to-do a Controller left, and tells that Controller; Flight closes only one addressed to Flight)',
   '  /console dismiss-gate <id>          (closes a question or to-do that no longer matters, and tells its Controller to drop it)',
   '  /console tell <id>                  (sends a closed item\'s outcome to its Controller if it was not told; idempotent: already told answers so)',
   '  /console workflows [on|off]          (lets Controllers run sized, readable Workflow scripts within their budget; off by default)',
@@ -687,12 +687,20 @@ async function runConsole($: EngineInterface, args: string, fromPerson: boolean)
     const open = all.filter(p => p.state === 'open')
     const replaced = all.filter(p => p.state === 'superseded').slice(-3)
     const lines: string[] = []
-    for (const p of open) {
+    const listed = (p: PollItem) => {
       lines.push(`${p.id}  ${p.from}${p.urgent ? ' (urgent)' : ''}  ${p.kind}: ${p.title}${p.targets?.length ? `  (tells: ${p.targets.join(', ')})` : ''}`)
       if (p.kind !== 'todo') optionsOf(p).forEach((o, k) => lines.push(`      ${k + 1}) ${o.label}${o.does ? ` - ${o.does}` : ''}`))
     }
-    if (lines.length === 0) lines.push('Nothing is waiting on the founder.')
+    // The founder's items and Flight's own, apart: an engineering item never waits on the founder.
+    const forFounder = open.filter(p => routeOf(p) === 'founder')
+    const forFlight = open.filter(p => routeOf(p) === 'engineering')
+    forFounder.forEach(listed)
+    if (forFounder.length === 0) lines.push('Nothing is waiting on the founder.')
     else lines.push('', 'Flight asks each question as its own, in the app and here; check off a to-do with /console done <id>.')
+    if (forFlight.length) {
+      lines.push('', 'For Flight (engineering, decided without the founder): answer a question with /console answer <id> <n|text>, close a to-do it ran with /console done <id>.')
+      forFlight.forEach(listed)
+    }
     const untold = all.filter(p => isClosed(p) && !p.outcomeToldAt && p.kind !== 'advisory' && Date.now() - Date.parse(p.decidedAt ?? p.at) <= REPEAT_WINDOW)
     if (untold.length) lines.push('', ...untold.map(p => `closed, ${p.from} not yet told: ${p.id} ${p.title.slice(0, 100)}`), '/console tell <id> sends it.')
     if (replaced.length) lines.push('', 'Recently replaced by a newer report:', ...replaced.map(p => `  ${p.id}  ${p.from}: ${p.title.slice(0, 100)}`))
@@ -723,7 +731,7 @@ async function runConsole($: EngineInterface, args: string, fromPerson: boolean)
   }
 
   if (verb === 'done') {
-    if (!fromPerson) return 'A to-do is the founder\'s to check off: type /console done <id> yourself, or use the app.'
+    if (!fromPerson) return flightDone($, rest[0] ?? '')
     return checkOff($, rest[0] ?? '')
   }
 
@@ -1180,9 +1188,13 @@ async function recordReport($: EngineInterface, agentId: string, answer: string)
   const items: Omit<PollItem, 'id'>[] = []
   const at = new Date().toISOString()
   const base = { at, from: c.callSign, agentId, detail: answer.trim(), state: 'open' as const }
-  if (report.decisions) for (const d of report.decisions) items.push({ ...base, kind: 'question', title: d.question, ...(d.options.length ? { options: d.options } : {}), ...(d.urgent ? { urgent: true as const } : {}) })
+  // Each question and to-do carries who reads it. A legacy blocked line and an advisory carry none, and read as the founder's.
+  if (report.decisions) for (const d of report.decisions) items.push({ ...base, kind: 'question', title: d.question, ...(d.options.length ? { options: d.options } : {}), ...(d.urgent ? { urgent: true as const } : {}), audience: decisionAudience(d), ...(d.audience ? {} : { unmarked: true as const }) })
   else if (report.todos === undefined && report.notes === undefined && !isNothing(report.blocked)) items.push({ ...base, kind: 'gate', title: report.blocked ?? '' })
-  for (const t of report.todos ?? []) items.push({ ...base, kind: 'todo', title: t })
+  for (const t of report.todos ?? []) {
+    const to = todoAudience(t)
+    items.push({ ...base, kind: 'todo', title: to.text, audience: to.audience })
+  }
   if (!isNothing(report.contract)) {
     const root = await findRoot($)
     const maps: { front: string; text: string }[] = []
@@ -1220,7 +1232,13 @@ async function recordReport($: EngineInterface, agentId: string, answer: string)
       if (again) {
         const options = again.options && JSON.stringify(again.options) !== JSON.stringify(p.options ?? []) ? { options: again.options } : {}
         const urgent = again.urgent && !p.urgent ? { urgent: true as const } : {}
-        return Object.keys(options).length || Object.keys(urgent).length ? { ...p, ...options, ...urgent } : p
+        // A line that now carries a marker sets who reads the item; a line that carries none leaves it as it was.
+        const marked = !again.unmarked && again.audience !== undefined
+        const audience = marked && again.audience !== p.audience ? { audience: again.audience } : {}
+        const nowMarked = marked && p.unmarked === true
+        if (!Object.keys(options).length && !Object.keys(urgent).length && !Object.keys(audience).length && !nowMarked) return p
+        const { unmarked, ...marks } = p
+        return { ...(nowMarked ? marks : p), ...options, ...urgent, ...audience }
       }
       return replacing && replaces(p) ? { ...p, state: 'superseded' as const } : p
     })
@@ -1251,13 +1269,18 @@ async function recordReport($: EngineInterface, agentId: string, answer: string)
     }
     await log($, 'repeat', r.old.id, `${c.callSign}: ${r.title.slice(0, 100)}${tell ? '; relayed tell' : ''}`)
   }
-  for (const i of fresh) await log($, i.kind === 'todo' ? 'todo' : 'asked', i.id, `${c.callSign} ${i.kind}: ${i.title.slice(0, 120)}`)
-  const asked = fresh.filter(i => i.kind !== 'todo')
-  const todos = fresh.filter(i => i.kind === 'todo')
+  for (const i of fresh) {
+    await log($, i.kind === 'todo' ? 'todo' : 'asked', i.id, `${c.callSign} ${i.kind}: ${i.title.slice(0, 120)}`)
+    // One line per routed item: who reads it.
+    await log($, 'route', i.id, routeOf(i))
+  }
+  // Only what is the founder's alerts the founder; an engineering item is Flight's alone.
+  const asked = fresh.filter(i => i.kind !== 'todo' && routeOf(i) === 'founder')
+  const todos = fresh.filter(i => i.kind === 'todo' && routeOf(i) === 'founder')
   // The alert names the call sign and a count, never the Controller's words.
   if (asked.length) await alert($, `${c.callSign} asks you ${asked.length === 1 ? 'a question' : `${asked.length} questions`}${asked.some(i => i.urgent) ? ' (urgent)' : ''}: Flight asks ${asked.length === 1 ? 'it' : 'them'} in the app and at the Mac.`)
   if (todos.length) await alert($, `${c.callSign} left you ${todos.length === 1 ? 'a to-do' : `${todos.length} to-dos`}: see the app's Flight tab, or /console poll.`)
-  if (asked.length) await askQueue($).catch((err: unknown) => log($, 'ask', c.callSign, `not put to Flight: ${String(err).slice(0, 160)}`))
+  if (fresh.some(i => i.kind !== 'todo' || routeOf(i) === 'engineering')) await askQueue($).catch((err: unknown) => log($, 'ask', c.callSign, `not put to Flight: ${String(err).slice(0, 160)}`))
 }
 
 /** Questions put to Flight one batch at a time; a call while one is being put runs again once it is done. */
@@ -1280,15 +1303,20 @@ async function askQueue($: EngineInterface): Promise<void> {
   putting = true
   try {
     const now = Date.now()
-    const batch = nextAsks(await read($, poll), now, await read($, consoles))
+    const items = await read($, poll)
+    const seats = await read($, consoles)
+    // Two kinds of item reach Flight: engineering ones it decides or runs itself, and the founder's, which it asks.
+    const decide = nextForFlight(items, now, seats)
+    const batch = [...decide, ...nextAsks(items, now, seats)]
     if (!batch.length) return
+    const text = [decide.length ? decidePrompt(decide) : '', batch.length > decide.length ? askPrompt(batch.slice(decide.length)) : ''].filter(Boolean).join('\n\n')
     const ids = new Set(batch.map(p => p.id))
     const at = new Date(now).toISOString()
     await update($, poll, list => list.map(p => (ids.has(p.id) && p.state === 'open' ? { ...p, askedAt: at } : p)))
     const unmark = () => update($, poll, list => list.map(p => (ids.has(p.id) && p.askedAt === at ? omitAsked(p) : p)))
     let sent: Awaited<ReturnType<EngineInterface['prompt']['submit']>>
     try {
-      sent = await $.prompt.submit({ text: askPrompt(batch) })
+      sent = await $.prompt.submit({ text })
     } catch (err) {
       await unmark()
       await log($, 'ask', [...ids].join(','), `NOT put to Flight: ${String(err).slice(0, 160)}`)
@@ -1561,16 +1589,27 @@ async function deliver($: EngineInterface, item: PollItem, choice: number, note:
  * Checks off an open to-do a Controller left and tells that Controller it is done. With tell false
  * (the app's Done) only the state is written; the notice goes through Flight as tell.
  */
-async function checkOff($: EngineInterface, id: string, tell = true): Promise<string> {
+async function checkOff($: EngineInterface, id: string, tell = true, by?: string): Promise<string> {
   const item = await itemById($, id)
   if (!item) return `No poll item ${id}. /console poll lists them.`
   if (item.kind !== 'todo') return `${item.id} is not a to-do: Flight asks it as a question.`
   if (item.state !== 'open') return `${item.id} is already closed: ${item.state}.`
   await update($, poll, list => list.map(p => (p.id === item.id && p.at === item.at && p.state === 'open' ? { ...p, state: 'done' as const, decidedAt: new Date().toISOString() } : p)))
-  await log($, 'done', item.id, `${item.from}: ${item.title.slice(0, 100)}`)
+  await log($, 'done', item.id, `${by ? `by ${by}; ` : ''}${item.from}: ${item.title.slice(0, 100)}`)
   if (!tell) return `${item.id} done.`
   const told = await tellOutcome($, { ...item, state: 'done' })
   return told.told ? `${item.id} done; ${item.from} was told.` : `${item.id} done, but ${item.from} was not told: ${told.why}`
+}
+
+/**
+ * Flight closes a to-do it ran itself, and only one addressed to Flight (engineering): a to-do addressed to the
+ * founder stays the founder's to check off, so Flight's own tool call cannot close it.
+ */
+async function flightDone($: EngineInterface, id: string): Promise<string> {
+  const item = await itemById($, id)
+  if (!item) return `No poll item ${id}. /console poll lists them.`
+  if (item.kind !== 'todo' || routeOf(item) !== 'engineering') return `A to-do is the founder's to check off unless its Controller addressed it to Flight: type /console done ${item.id} yourself, or use the app.`
+  return checkOff($, id, true, 'Flight')
 }
 
 /** The question as the terminal shows it while the app holds the answer. */
@@ -1857,8 +1896,9 @@ async function snapshot($: EngineInterface) {
     }),
     // What waits on the founder: each Controller's open question (which Flight asks) and to-do.
     // A question's stoodDown is not a console's: it says no console holds a seat for the item (liveSeat), so Flight will not ask it.
-    questions: items.filter(isAsked).map(p => ({ id: p.id, at: p.at, from: p.from, kind: p.kind, title: p.title, asks: optionsOf(p), ...(p.urgent ? { urgent: true } : {}), ...(p.askedAt ? { askedAt: p.askedAt } : {}), ...(liveSeat(p, fleet) ? {} : { stoodDown: true }) })),
-    todos: items.filter(p => p.state === 'open' && p.kind === 'todo').map(p => ({ id: p.id, at: p.at, from: p.from, title: p.title, detail: p.detail })),
+    // Only the founder's: an engineering item (routeOf) is Flight's alone and never reaches a founder card.
+    questions: items.filter(p => isAsked(p) && routeOf(p) === 'founder').map(p => ({ id: p.id, at: p.at, from: p.from, kind: p.kind, title: p.title, asks: optionsOf(p), ...(p.urgent ? { urgent: true } : {}), ...(p.askedAt ? { askedAt: p.askedAt } : {}), ...(liveSeat(p, fleet) ? {} : { stoodDown: true }) })),
+    todos: items.filter(p => p.state === 'open' && p.kind === 'todo' && routeOf(p) === 'founder').map(p => ({ id: p.id, at: p.at, from: p.from, title: p.title, detail: p.detail })),
     // Each call sign's colour slot; while the store cannot be read, the live consoles still get distinct ones.
     slots: kept ?? placeSlots({}, fleet),
     loops: traffic.slice(-80),

@@ -107,8 +107,10 @@
   const fleet = () => S.state?.fleet ?? {}
   const consoles = () => fleet().consoles ?? []
   // What waits on the founder, as the fleet sends it: each Controller's open question (Flight asks it) and to-do.
-  const questions = () => fleet().questions ?? []
-  const todos = () => fleet().todos ?? []
+  // The fleet sends only the founder's items; one marked engineering (Flight's own) is never drawn, whatever sent it. A state with no audience field is the founder's, as before.
+  const forFounder = p => p.audience !== 'engineering'
+  const questions = () => (fleet().questions ?? []).filter(forFounder)
+  const todos = () => (fleet().todos ?? []).filter(forFounder)
   const onYou = () => [...questions(), ...todos()]
   // Each call sign's colour slot, 0 to 7, as the fleet keeps it (placeSlots in the mod's hooks/loops.ts).
   const slots = () => fleet().slots ?? {}

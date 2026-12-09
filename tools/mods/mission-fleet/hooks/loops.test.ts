@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import type { PollItem } from '../types'
-import { advisoryText, answerWord, ASK_AGAIN, ASK_BATCH, askPrompt, asSlots, choiceOf, decisionText, dependentsOf, freeSign, GO_NOGO, isAsked, isNothing, liveSeat, matchAnswers, MAX_DECISIONS, MAX_OPTIONS, MAX_TODOS, migratePoll, newTodos, nextAsks, optionsOf, outcomeText, parseDecision, parseReport, parseStatus, placeSlots, plainReason, POLL_ID, pollId, prSignature, prsIn, sameItem, SLOT_COUNT } from './loops'
+import { advisoryText, answerWord, ASK_AGAIN, ASK_BATCH, askPrompt, asSlots, choiceOf, DECIDE_BATCH, decidePrompt, decisionAudience, decisionText, dependentsOf, freeSign, GO_NOGO, isAsked, isNothing, liveSeat, matchAnswers, MAX_DECISIONS, MAX_OPTIONS, MAX_TODOS, mayBeFounderKind, migratePoll, newTodos, nextAsks, nextForFlight, optionsOf, outcomeText, parseDecision, parseReport, parseStatus, placeSlots, plainReason, POLL_ID, pollId, prSignature, prsIn, routeOf, sameItem, SLOT_COUNT, todoAudience } from './loops'
 import type { StoredPollItem } from './loops'
 
 // The refusal MI1's GO met on 2026-10-16, in part: written for the model, not for the founder.
@@ -374,4 +374,117 @@ test('a typed answer is an option by its label first, ignoring case and spacing,
 test('a poll id is two letters and a number, read in any case', () => {
   for (const id of ['MI7', 'mi7', 'Ta24']) expect(POLL_ID.test(id)).toBe(true)
   for (const id of ['M7', 'MIS7', 'MI', '7', 'MI7x']) expect(POLL_ID.test(id)).toBe(false)
+})
+
+// ---- Who reads each decision and to-do (MC-175) ----
+
+/** A report's decisions and to-dos as recordReport files them: each with the audience it routes by. */
+const filed = (report: string): PollItem[] => {
+  const r = parseReport(report)
+  const base = { at: '2026-12-09T08:00:00.000Z', from: 'MISSION-CONTROL', agentId: 'a1', detail: report, state: 'open' as const }
+  return [
+    ...(r.decisions ?? []).map((d, k): PollItem => ({ ...base, id: `MI${k + 1}`, kind: 'question', title: d.question, audience: decisionAudience(d), ...(d.audience ? {} : { unmarked: true as const }) })),
+    ...(r.todos ?? []).map((t, k): PollItem => ({ ...base, id: `MI${k + 5}`, kind: 'todo', title: todoAudience(t).text, audience: todoAudience(t).audience })),
+  ]
+}
+const NOW = Date.parse('2026-12-09T09:00:00.000Z')
+
+test('a decision line carries its audience as a marker, in either order with urgent, and an unmarked one carries none', () => {
+  expect(parseDecision('founder: Spend $40 a month? | 1) Yes: faster | 2) No: slower')).toEqual({ question: 'Spend $40 a month?', options: [{ label: 'Yes', does: 'faster' }, { label: 'No', does: 'slower' }], audience: 'founder' })
+  expect(parseDecision('engineering: Merge #12 first?')).toEqual({ question: 'Merge #12 first?', options: [], audience: 'engineering' })
+  expect(parseDecision('Flight: Which endpoint?').audience).toBe('engineering')
+  expect(parseDecision('urgent: founder: Roll back?')).toEqual({ question: 'Roll back?', options: [], urgent: true, audience: 'founder' })
+  expect(parseDecision('FOUNDER: urgent: Roll back?')).toEqual({ question: 'Roll back?', options: [], urgent: true, audience: 'founder' })
+  expect(parseDecision('Merge #12 first?')).toEqual({ question: 'Merge #12 first?', options: [] })
+  // A marker word later in the question is part of the question.
+  expect(parseDecision('Ask the founder: which one?').question).toBe('Ask the founder: which one?')
+})
+
+test('an unmarked question routes to Flight, never to the founder; a marked founder question routes to the founder', () => {
+  const items = filed('state: planned\ndecisions:\n- Which branch should it build on? | 1) A: a | 2) B: b\n- founder: Buy the paid tier? | 1) Yes: y | 2) No: n\n- engineering: Remove the old worktree? | 1) Yes: y | 2) No: n\nnext: wait')
+  expect(items.map(p => `${p.title} ${p.audience}${p.unmarked ? ' unmarked' : ''}`)).toEqual([
+    'Which branch should it build on? engineering unmarked',
+    'Buy the paid tier? founder',
+    'Remove the old worktree? engineering',
+  ])
+  expect(decisionAudience({})).toBe('engineering')
+  expect(nextAsks(items, NOW, SEATS).map(p => p.title)).toEqual(['Buy the paid tier?'])
+  expect(nextForFlight(items, NOW, SEATS).map(p => p.title)).toEqual(['Which branch should it build on?', 'Remove the old worktree?'])
+  expect(items.map(routeOf)).toEqual(['engineering', 'founder', 'engineering'])
+})
+
+test('an item stored before the audience field is the founder\'s, so it is asked as it always was', () => {
+  const old = item({ id: 'MI3', kind: 'question', state: 'open', title: 'An old question', options: [{ label: 'a' }, { label: 'b' }] })
+  expect(old.audience).toBeUndefined()
+  expect(routeOf(old)).toBe('founder')
+  expect(nextAsks([old], NOW, SEATS).map(p => p.id)).toEqual(['MI3'])
+  expect(nextForFlight([old], NOW, SEATS)).toEqual([])
+  // A legacy blocked line and an advisory carry no audience either, and are asked of the founder.
+  expect(nextAsks([item({ id: 'MI4', kind: 'gate', state: 'open' })], NOW, SEATS).map(p => p.id)).toEqual(['MI4'])
+})
+
+test('a to-do is the founder\'s unless its line opens with flight: or engineering:, and a word later in the line changes nothing', () => {
+  expect(todoAudience('Close PR #31 https://github.com/o/r/pull/31')).toEqual({ audience: 'founder', text: 'Close PR #31 https://github.com/o/r/pull/31' })
+  expect(todoAudience('flight: rebuild the index')).toEqual({ audience: 'engineering', text: 'rebuild the index' })
+  expect(todoAudience('Engineering: import the sheet')).toEqual({ audience: 'engineering', text: 'import the sheet' })
+  expect(todoAudience('founder: approve the access request')).toEqual({ audience: 'founder', text: 'approve the access request' })
+  expect(todoAudience('Ask Flight to rebuild the index, then approve it')).toEqual({ audience: 'founder', text: 'Ask Flight to rebuild the index, then approve it' })
+  const items = filed('state: ok\nfor you to do:\n- flight: rebuild the index\n- Close PR #31 https://github.com/o/r/pull/31')
+  expect(items.map(p => `${p.title} ${routeOf(p)}`)).toEqual(['rebuild the index engineering', 'Close PR #31 https://github.com/o/r/pull/31 founder'])
+  expect(nextForFlight(items, NOW, SEATS).map(p => p.title)).toEqual(['rebuild the index'])
+  expect(nextAsks(items, NOW, SEATS)).toEqual([])
+})
+
+test('Flight is handed at most DECIDE_BATCH engineering items, urgent first, then oldest, not one put within ASK_AGAIN, none from a stood-down Controller, and never an advisory', () => {
+  const eng = (id: string, at: string, over: Partial<PollItem> = {}): PollItem => ({ ...QUESTION, id, at, audience: 'engineering', ...over })
+  const items = [
+    eng('MI1', '2026-12-09T05:00:00.000Z'),
+    eng('MI2', '2026-12-09T04:00:00.000Z', { kind: 'todo', title: 'rebuild' }),
+    eng('MI3', '2026-12-09T06:00:00.000Z', { urgent: true }),
+    eng('MI4', '2026-12-09T03:00:00.000Z', { askedAt: new Date(NOW - 60_000).toISOString() }),
+    eng('MI5', '2026-12-09T03:30:00.000Z', { askedAt: new Date(NOW - ASK_AGAIN - 1).toISOString() }),
+    eng('MI6', '2026-12-09T02:00:00.000Z', { state: 'answered', choice: 1 }),
+    eng('AC1', '2026-12-09T02:00:00.000Z', { from: 'ACME', agentId: 'k1' }),
+    eng('MI7', '2026-12-09T02:30:00.000Z', { kind: 'advisory' }),
+    asked('MI8', '2026-12-09T01:00:00.000Z'),
+  ]
+  expect(DECIDE_BATCH).toBe(6)
+  expect(nextForFlight(items, NOW, SEATS).map(p => p.id)).toEqual(['MI3', 'MI5', 'MI2', 'MI1'])
+  expect(nextForFlight(Array.from({ length: 9 }, (_, k) => eng(`MI${k + 1}`, `2026-12-09T0${k}:00:00.000Z`)), NOW, SEATS)).toHaveLength(DECIDE_BATCH)
+})
+
+test('Flight\'s prompt for engineering items tells it to decide, answer with /console answer, close a to-do with /console done and not ask the founder', () => {
+  const q: PollItem = { ...QUESTION, audience: 'engineering', urgent: true }
+  const todo: PollItem = item({ id: 'MI9', kind: 'todo', state: 'open', title: 'rebuild the index', audience: 'engineering' })
+  const text = decidePrompt([q, todo])
+  expect(text).toContain('Controllers hand Flight 2 engineering items')
+  expect(text).toContain('yours to decide or run, not the founder\'s')
+  expect(text).toContain('the founder is not asked')
+  expect(text).toContain('answer <id> <option number, or your own words>')
+  expect(text).toContain('done <id>')
+  expect(text).toContain('id MI7 (MISSION-CONTROL, urgent): Which branch should MC-136 build on?')
+  expect(text).toContain('  2) Its own branch off main: a separate PR after MC-124')
+  expect(text).toContain('id MI9 (MISSION-CONTROL, to-do for Flight): rebuild the index')
+  expect(text).not.toContain('AskUserQuestion call')
+  expect(decidePrompt([q])).toContain('A Controller hands Flight an engineering item')
+})
+
+test('an unmarked question that names money, a merge or a third party is listed as may be founder-kind; a marked one, and one that names none, is not', () => {
+  expect(mayBeFounderKind('Spend $40 a month on the paid tier?')).toBe('money')
+  expect(mayBeFounderKind('Which merge order for #12 and #13?')).toBe('a merge')
+  expect(mayBeFounderKind('Email the vendor about the invoice?')).toBe('money, a third party')
+  expect(mayBeFounderKind('Where does the endpoint read its rows from?')).toBeUndefined()
+  const unmarked: PollItem = { ...QUESTION, audience: 'engineering', unmarked: true, title: 'Which merge order for #12 and #13?' }
+  expect(decidePrompt([unmarked])).toContain('Which merge order for #12 and #13? [may be founder-kind: the Controller did not mark it and it names a merge]')
+  expect(decidePrompt([{ ...unmarked, unmarked: undefined }])).not.toContain('may be founder-kind')
+  expect(decidePrompt([{ ...unmarked, title: 'Where does it read from?' }])).not.toContain('may be founder-kind')
+})
+
+test('the Controller is told Flight answered an engineering question, or ran its to-do, and the founder answered any other', () => {
+  const eng: PollItem = { ...QUESTION, audience: 'engineering', state: 'answered', choice: 2 }
+  expect(outcomeText(eng)).toContain('Flight answered MI7: 2) Its own branch off main')
+  expect(decisionText(eng, 0, 'neither')).toContain('Flight answered MI7 in their own words: neither')
+  expect(outcomeText({ ...QUESTION, state: 'answered', choice: 2 })).toContain('The founder answered MI7: 2)')
+  expect(outcomeText(item({ id: 'MI9', kind: 'todo', state: 'done', audience: 'engineering', title: 'rebuild' }))).toBe('Flight ran your to-do MI9: rebuild')
+  expect(outcomeText(item({ id: 'MI9', kind: 'todo', state: 'done', title: 'close the PR' }))).toBe('The founder checked off your to-do MI9: close the PR')
 })

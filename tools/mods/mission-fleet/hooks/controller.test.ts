@@ -14,7 +14,7 @@ test('the controller prompt carries the status format and the hard limits', () =
 test('the controller prompt asks each decision as its own question with options, and keeps notes and to-dos apart', () => {
   for (const line of ['decisions:', 'notes:', 'for you to do:', 'contract:']) expect(CONTROLLER_PROMPT).toContain(line)
   // The exact shape the parser reads (parseDecision in loops.ts).
-  expect(CONTROLLER_PROMPT).toContain('- <question> | 1) <option>: <what it does> | 2) <option>: <what it does>')
+  expect(CONTROLLER_PROMPT).toContain('"- [urgent: ]<audience>: <question> | 1) <option>: <what it does> | 2) <option>: <what it does>"')
   expect(CONTROLLER_PROMPT).toContain('one you leave out is withdrawn')
   // The founder is reached only through these lines, still.
   expect(CONTROLLER_PROMPT).toContain('You cannot ask the founder directly')
@@ -37,6 +37,18 @@ test('the controller prompt says an answered, checked-off or dismissed item is c
   const lines = CONTROLLER_PROMPT.split('\n')
   const at = lines.indexOf('Add these only when they have content:')
   expect(lines.slice(at + 1, at + 5).map(l => l.split(':')[0])).toEqual(['decisions', 'notes', 'for you to do', 'contract'])
+})
+
+test('the controller prompt has each decision marked founder or engineering, names an example of each, and sends a Flight step as flight: (MC-175)', () => {
+  expect(CONTROLLER_PROMPT).toContain('where <audience> is "founder" or "engineering"')
+  expect(CONTROLLER_PROMPT).toContain('"founder:" is the founder\'s: product, strategy, money, risk, and anything irreversible or outward-facing')
+  expect(CONTROLLER_PROMPT).toContain('"engineering:" is how the work is built: merge order, removing a worktree, where an endpoint reads from')
+  expect(CONTROLLER_PROMPT).toContain('the founder is never asked one')
+  expect(CONTROLLER_PROMPT).toContain('An unmarked decision is read as engineering and goes to Flight alone, so mark every founder decision "founder:"')
+  expect(CONTROLLER_PROMPT).toContain('- engineering: Merge #12 before #13? | 1) Yes:')
+  expect(CONTROLLER_PROMPT).toContain('- founder: Spend $40 a month on the paid tier? | 1) Yes:')
+  expect(CONTROLLER_PROMPT).toContain('A step Flight runs (a rebuild, an import, a search) starts "flight:"')
+  expect(CONTROLLER_PROMPT).toContain('A line with no "flight:" is the founder\'s.')
 })
 
 const ORDER = {

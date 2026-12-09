@@ -193,8 +193,59 @@ export const ASK_AGAIN = 10 * 60_000
  * most ASK_BATCH.
  */
 export function nextAsks(items: readonly PollItem[], now: number, seats: readonly Seat[]): PollItem[] {
-  const due = items.filter(p => isAsked(p) && liveSeat(p, seats) && (!p.askedAt || now - Date.parse(p.askedAt) > ASK_AGAIN))
-  return [...due].sort((a, b) => Number(Boolean(b.urgent)) - Number(Boolean(a.urgent)) || a.at.localeCompare(b.at)).slice(0, ASK_BATCH)
+  return dueFor(items, now, seats, p => isAsked(p) && routeOf(p) === 'founder').slice(0, ASK_BATCH)
+}
+
+/** Open items not put to Flight within ASK_AGAIN, raised by a Controller still staffed, urgent first, then oldest. */
+function dueFor(items: readonly PollItem[], now: number, seats: readonly Seat[], wanted: (p: PollItem) => boolean): PollItem[] {
+  const due = items.filter(p => wanted(p) && liveSeat(p, seats) && (!p.askedAt || now - Date.parse(p.askedAt) > ASK_AGAIN))
+  return [...due].sort((a, b) => Number(Boolean(b.urgent)) - Number(Boolean(a.urgent)) || a.at.localeCompare(b.at))
+}
+
+/** How many engineering items one prompt hands Flight to decide or run. */
+export const DECIDE_BATCH = 6
+
+/**
+ * The next items Flight is handed to decide or run itself: open engineering questions and to-dos
+ * addressed to Flight, on the same terms as nextAsks (a Controller still staffed, not put within
+ * ASK_AGAIN, urgent first, then oldest), at most DECIDE_BATCH. None of them is ever asked of the founder.
+ */
+export function nextForFlight(items: readonly PollItem[], now: number, seats: readonly Seat[]): PollItem[] {
+  return dueFor(items, now, seats, p => p.state === 'open' && p.kind !== 'advisory' && routeOf(p) === 'engineering').slice(0, DECIDE_BATCH)
+}
+
+/**
+ * What an unmarked question names, when it names one of the things that are the founder's: money, a merge or
+ * a third party. Not a verdict: Flight's prompt lists such a question as "may be founder-kind" and Flight decides.
+ */
+export function mayBeFounderKind(text: string): string | undefined {
+  const names: string[] = []
+  if (/\$\s?\d|\b(?:money|budget|spend|spending|cost|costs|price|pricing|pay|paid|payment|billing|invoice|purchase|refund|subscription)\b/i.test(text)) names.push('money')
+  if (/\bmerg(?:e|es|ed|ing)\b/i.test(text)) names.push('a merge')
+  if (/\b(?:third[- ]party|customer|vendor|partner|email|slack|publish|announce)\b/i.test(text)) names.push('a third party')
+  return names.length ? names.join(', ') : undefined
+}
+
+/**
+ * What Flight is told about the engineering items: decide each itself and never ask the founder. A question is
+ * answered with `/console answer <id> <n|text>` (an option's number, or words) and a to-do Flight ran is closed with
+ * `/console done <id>`. A question that carried no marker and names money, a merge or a third party is listed as
+ * "may be founder-kind": Flight then decides whether it is the founder's, and asks it as any question (AskUserQuestion,
+ * header its id) when it is.
+ */
+export function decidePrompt(batch: readonly PollItem[]): string {
+  const n = batch.length
+  const lines = [
+    `[mission-fleet] ${n === 1 ? 'A Controller hands Flight an engineering item' : `Controllers hand Flight ${n} engineering items`}: ${n === 1 ? 'it is' : 'they are'} yours to decide or run, not the founder's. Do this before anything else; the founder is not asked.`,
+    'Answer a question with the console tool, args: answer <id> <option number, or your own words>. Run a to-do yourself, then close it with the console tool, args: done <id>. The fleet delivers each to the Controller that raised it.',
+    "Decide from the repository, the spoke and the Controllers' records. If a question needs another Controller's work, call that Controller. An item that is a product, strategy, money, risk or outward-facing question is the founder's: ask it with AskUserQuestion (header exactly its id) instead of deciding it.",
+  ]
+  for (const p of batch) {
+    const flag = p.kind === 'question' && p.unmarked ? mayBeFounderKind(p.title) : undefined
+    lines.push('', `id ${p.id} (${p.from}${p.urgent ? ', urgent' : ''}${p.kind === 'todo' ? ', to-do for Flight' : ''}): ${p.title}${flag ? ` [may be founder-kind: the Controller did not mark it and it names ${flag}]` : ''}`)
+    if (p.kind !== 'todo') optionsOf(p).forEach((o, k) => lines.push(`  ${k + 1}) ${o.label}${o.does ? `: ${o.does}` : ''}`))
+  }
+  return lines.join('\n')
 }
 
 /**
@@ -304,7 +355,52 @@ export function placeSlots(map: Slots, seats: readonly Staffed[]): Slots {
 // ---- Decisions asked in Flight's chat (MC-125) ----
 
 /** A decision as a Controller's report asks it: the question, and the options with what each does. */
-export type Decision = { question: string; options: DecisionOption[]; urgent?: true }
+export type Decision = {
+  question: string
+  options: DecisionOption[]
+  urgent?: true
+  /** The marker the line carried (`founder:` or `engineering:`); absent when it carried none, and decisionAudience reads that as UNMARKED_AUDIENCE. */
+  audience?: Audience
+}
+
+/** Who a poll item is for: the founder, or Flight alone (engineering: Flight decides it or runs it, and it never reaches the founder). */
+export type Audience = NonNullable<PollItem['audience']>
+
+/**
+ * The audience of a question whose line carries no marker. A question the Controller did not mark is
+ * engineering, so a Controller still writing the old format sends Flight its questions, never the founder.
+ */
+export const UNMARKED_AUDIENCE: Audience = 'engineering'
+
+/** The audience of a stored item with no `audience` field, an item written before MC-175: asked as it always was, to the founder. */
+export const STORED_AUDIENCE: Audience = 'founder'
+
+/** A marker word opening a decision or to-do line: `founder:`, `engineering:`, or `flight:` (the same as engineering). */
+const AUDIENCE_MARK = /^(founder|engineering|flight)\s*:\s*/i
+/** Any marker a decision line opens with: the audience words and `urgent`. */
+const LINE_MARK = /^(urgent|founder|engineering|flight)\s*:\s*/i
+const markedAudience = (word: string): Audience => (word.toLowerCase() === 'founder' ? 'founder' : 'engineering')
+
+/** The audience a decision is recorded with: its marker, else UNMARKED_AUDIENCE. */
+export function decisionAudience(d: Pick<Decision, 'audience'>): Audience {
+  return d.audience ?? UNMARKED_AUDIENCE
+}
+
+/**
+ * A to-do line with its marker taken off. A to-do is the founder's unless its line opens with `flight:` or
+ * `engineering:`: a line that only mentions Flight stays the founder's, so a to-do is never taken from the
+ * founder by a word in its middle. (A question with no marker is the Controller's engineering question;
+ * a to-do with none stays the founder's, since a to-do is by its own definition a step only the founder can take.)
+ */
+export function todoAudience(text: string): { audience: Audience; text: string } {
+  const m = AUDIENCE_MARK.exec(text.trim())
+  return m ? { audience: markedAudience(m[1] ?? ''), text: text.trim().slice(m[0].length) } : { audience: 'founder', text }
+}
+
+/** Where a poll item goes: the founder, or Flight alone. The one place the stored audience is read. */
+export function routeOf(item: Pick<PollItem, 'audience'>): Audience {
+  return item.audience ?? STORED_AUDIENCE
+}
 
 /** A Controller's report: the status check, its decisions, its note and its to-dos for the founder. */
 export type Report = StatusCheck & {
@@ -340,7 +436,7 @@ const NOTES = /^\s*notes?\s*:\s*(.*)$/i
 const clip = (text: string, n: number) => (text.length > n ? `${text.slice(0, n - 1)}\u2026` : text)
 
 /**
- * One decision line, `[urgent: ]<question> | 1) <option>: <what it does> | 2) ...`. The numbers are
+ * One decision line, `[urgent: ][founder: or engineering: ]<question> | 1) <option>: <what it does> | 2) ...`. The numbers are
  * optional; an option's label ends at its first ": ". Fewer than two options is no choice, so it keeps
  * none and is asked as Go or No-go; past MAX_OPTIONS the rest are dropped (AskUserQuestion takes four).
  */
@@ -356,9 +452,16 @@ export function parseDecision(text: string): Decision {
     })
     .filter(o => o.label)
     .slice(0, MAX_OPTIONS)
-  const urgent = /^urgent\s*:\s*/i.exec(head.trim())
-  const question = clip(head.trim().slice(urgent?.[0].length ?? 0), QUESTION_MAX)
-  return { question, options: options.length >= 2 ? options : [], ...(urgent ? { urgent: true as const } : {}) }
+  // Markers open the line in either order: `urgent: founder: <question>` or `founder: urgent: <question>`.
+  let question = head.trim()
+  let urgent = false
+  let audience: Audience | undefined
+  for (let m = LINE_MARK.exec(question); m; m = LINE_MARK.exec(question)) {
+    question = question.slice(m[0].length)
+    if (m[1]?.toLowerCase() === 'urgent') urgent = true
+    else audience ??= markedAudience(m[1] ?? '')
+  }
+  return { question: clip(question, QUESTION_MAX), options: options.length >= 2 ? options : [], ...(urgent ? { urgent: true as const } : {}), ...(audience ? { audience } : {}) }
 }
 
 /**
@@ -440,6 +543,9 @@ export function answerWord(item: Pick<PollItem, 'state'> & Partial<PollItem>): s
   return item.state === 'no-go' ? 'NO-GO' : 'GO'
 }
 
+/** Who answered an item as its Controller is told: Flight for an engineering item, the founder for any other. */
+const answerer = (item: Pick<PollItem, 'audience'>): string => (routeOf(item) === 'engineering' ? 'Flight' : 'The founder')
+
 /**
  * What a decision tells the Controller that raised the item. A question: the option chosen and what
  * it does, the founder's note, and the question it answers, never the other options or questions. A
@@ -447,12 +553,12 @@ export function answerWord(item: Pick<PollItem, 'state'> & Partial<PollItem>): s
  */
 export function decisionText(item: PollItem, choice: number, note: string): string {
   if (choice === 0) {
-    return [`The founder answered ${item.id} in their own words: ${note}`, `Your question: ${item.title}`, `It answers your report of ${item.at.slice(0, 16)}.`].join('\n')
+    return [`${answerer(item)} answered ${item.id} in their own words: ${note}`, `Your question: ${item.title}`, `It answers your report of ${item.at.slice(0, 16)}.`].join('\n')
   }
   if (item.kind === 'question') {
     const o = optionsOf(item)[choice - 1]
     return [
-      `The founder answered ${item.id}: ${choice}) ${o?.label ?? '?'}${o?.does ? ` - ${o.does}` : ''}.${note ? ` Note: ${note}` : ''}`,
+      `${answerer(item)} answered ${item.id}: ${choice}) ${o?.label ?? '?'}${o?.does ? ` - ${o.does}` : ''}.${note ? ` Note: ${note}` : ''}`,
       `Your question: ${item.title}`,
       `It answers your report of ${item.at.slice(0, 16)}.`,
     ].join('\n')
@@ -467,7 +573,7 @@ export function decisionText(item: PollItem, choice: number, note: string): stri
 /** What the Controller that raised a closed item is told of how it closed; undefined while open or superseded. */
 export function outcomeText(item: PollItem): string | undefined {
   if (item.state === 'dismissed') return `The founder dismissed ${item.id}: ${item.title}. Drop it; do not raise it again.`
-  if (item.state === 'done') return `The founder checked off your to-do ${item.id}: ${item.title}`
+  if (item.state === 'done') return routeOf(item) === 'engineering' ? `Flight ran your to-do ${item.id}: ${item.title}` : `The founder checked off your to-do ${item.id}: ${item.title}`
   if (item.state === 'answered') return decisionText(item, item.choice ?? 0, item.note ?? '')
   if (item.state === 'go' || item.state === 'no-go') return decisionText(item, item.choice ?? (item.state === 'no-go' ? 2 : 1), item.note ?? '')
   return undefined

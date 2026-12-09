@@ -65,6 +65,13 @@ export type PollItem = {
   askedAt?: string
   /** The Controller wrote it `urgent:`: asked before older questions. */
   urgent?: true
+  /**
+   * Who reads it: `founder` reaches the founder (the app's cards, Flight's AskUserQuestion); `engineering` is Flight's
+   * own to decide or run and never reaches the founder. Absent on an item stored before MC-175, which reads as `founder`.
+   */
+  audience?: 'founder' | 'engineering'
+  /** A question whose line carried no audience marker, so it took the default; Flight's prompt flags one that names money, a merge or a third party. */
+  unmarked?: true
   decidedAt?: string
   note?: string
   /** When the Controller that raised it was sent how it was closed; it is sent at most once. */
