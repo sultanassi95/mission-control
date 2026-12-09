@@ -3696,3 +3696,18 @@ test('at most forty finished sub-agents are listed, and a live one is listed bes
     expect(s.agents).toHaveLength(41)
   })
 })
+
+test('DIAG the shape of a stat rejection (temporary, reverted next)', async ($, on) => {
+  portfolio(on, false, { fail: ['/p/fronts/fieldkit/locked'] })
+  for (const p of ['/p/nothere/x', '/p/fronts/fieldkit/locked/x']) {
+    try {
+      await $.fs.stat(p, { resolve: true })
+      console.log('DIAG resolved', p)
+    } catch (e) {
+      // deno-lint-ignore no-explicit-any
+      const x = e as any
+      console.log('DIAG', p, JSON.stringify({ s: String(e), m: x?.message, c: x?.code, n: x?.name, k: x && typeof x === 'object' ? Object.keys(x) : typeof x }))
+    }
+  }
+  expect('diag').toBe('shown')
+})
