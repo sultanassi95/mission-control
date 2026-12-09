@@ -12,6 +12,28 @@
       "base": "84d91559fa789b9cbd453c0f6778c0bd31a04e73"
     },
     {
+      "id": "mc-188-shell-pin-call",
+      "ticket": "MC-188",
+      "desc": "a bash call's shell directory after it ran is read back with shellAfter",
+      "file": "tools/mods/mission-fleet/hooks/register.ts",
+      "marker": "const after = done.isError ? undefined : shellAfter(sent.command, dir)",
+      "addedOn": "2026-12-09",
+      "artifact": "source",
+      "base": "99574860f86dd47d0c5dcbfbf83caffc0ba40e32"
+    },
+    {
+      "id": "mc-192-closed-once-call",
+      "ticket": "MC-192",
+      "desc": "a reported question or to-do is checked against the closed items with repeatOf before it is opened",
+      "file": "tools/mods/mission-fleet/hooks/register.ts",
+      "marker": "const old = repeatOf(kept, i, now)",
+      "addedOn": "2026-12-09",
+      "artifact": "source",
+      "base": "87a2c81b246ac511ebab3e89274fc427503a6357"
+    }
+  ],
+  "retired": [
+    {
       "id": "mc-188-shell-pin",
       "ticket": "MC-188",
       "desc": "the fleet keeps each agent's shell directory and pins an unpinned call to it",
@@ -19,7 +41,9 @@
       "marker": "export function shellAfter(",
       "addedOn": "2026-12-09",
       "artifact": "source",
-      "base": "99574860f86dd47d0c5dcbfbf83caffc0ba40e32"
+      "base": "99574860f86dd47d0c5dcbfbf83caffc0ba40e32",
+      "retiredOn": "2026-12-09",
+      "reason": "the definition stays present when its call is deleted; replaced by the call-site row mc-188-shell-pin-call"
     },
     {
       "id": "mc-192-closed-once",
@@ -29,8 +53,9 @@
       "marker": "function repeatOf(",
       "addedOn": "2026-12-09",
       "artifact": "source",
-      "base": "87a2c81b246ac511ebab3e89274fc427503a6357"
+      "base": "87a2c81b246ac511ebab3e89274fc427503a6357",
+      "retiredOn": "2026-12-09",
+      "reason": "the definition stays present when its call is deleted; replaced by the call-site row mc-192-closed-once-call"
     }
-  ],
-  "retired": []
+  ]
 }

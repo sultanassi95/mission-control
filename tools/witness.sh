@@ -13,7 +13,7 @@ set -uo pipefail
 # below at another repository.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR \
   GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT
-for v in $(env | sed -n 's/^\(GIT_CONFIG_\(KEY\|VALUE\)_[0-9]*\)=.*/\1/p'); do unset "$v"; done
+for v in $(env | sed -En 's/^(GIT_CONFIG_(KEY|VALUE)_[0-9]+)=.*/\1/p'); do unset "$v"; done
 
 USAGE="tools/witness.sh verify | register --id <id> --ticket <KEY-n> --file <path> --marker <text> [--desc <text>] [--base <rev>] | retire --id <id> --reason <text>   (each takes --root <dir>)"
 die_usage() { echo "usage: $1" >&2; exit 2; }
@@ -69,21 +69,31 @@ write_registry() {
 
 verify() {
   load_registry
-  local n i id ticket file marker count red=0
+  local n i id ticket file marker count shape dups red=0
   n="$(jq '.fixes | length' "$REG")"
   if [ "$n" -eq 0 ]; then echo "WITNESS CANNOT RUN: no fixes registered in $REG, nothing verified"; exit 2; fi
+  field() { jq -r --argjson i "$i" ".fixes[\$i].$1 // \"\" | tostring" "$REG" 2>/dev/null; }
+  dups="$(jq -r '[.fixes[] | (.id? | strings)] | group_by(.) | map(select(length > 1) | .[0]) | .[]' "$REG")"
   for ((i = 0; i < n; i++)); do
-    field() { jq -r --argjson i "$i" ".fixes[\$i].$1 // \"\" | tostring" "$REG"; }
     id="$(field id)"; ticket="$(field ticket)"; file="$(field file)"; marker="$(field marker)"
-    if [ -z "$id" ] || [ -z "$ticket" ] || [ -z "$marker" ] || bad_file "$file" || [[ $marker == *$'\n'* ]]; then
-      echo "RED: ${id:-fix $((i + 1))} (${ticket:-no ticket}) malformed entry: it needs an id, a ticket, a one-line marker and a relative file"
+    shape="$(jq -r --argjson i "$i" '.fixes[$i] | if type == "object" and ([.id, .ticket, .file, .marker] | all(type == "string")) then "ok" else "no" end' "$REG")"
+    if [ "$shape" != ok ] || [ -z "$id" ] || [ -z "$ticket" ] || [ -z "$marker" ] || bad_file "$file" || [[ $marker == *$'\n'* ]]; then
+      echo "RED: ${id:-fix $((i + 1))} (${ticket:-no ticket}) malformed entry: it needs a string id, ticket, one-line marker and relative file"
       red=$((red + 1)); continue
+    fi
+    if [ -n "$dups" ] && printf '%s\n' "$dups" | grep -qxF -- "$id"; then
+      echo "RED: $id ($ticket) $file: repeated id, each fix needs its own"; red=$((red + 1)); continue
+    fi
+    if [ -L "$ROOT/$file" ]; then
+      echo "RED: $id ($ticket) $file: SYMLINK, a registered file is a regular file inside the repository"; red=$((red + 1)); continue
     fi
     if [ ! -f "$ROOT/$file" ]; then
       echo "RED: $id ($ticket) $file: MISSING FILE"; red=$((red + 1)); continue
     fi
-    count="$(occurrences "$marker" < "$ROOT/$file")"
-    if [ "$count" -eq 0 ]; then
+    count="$(occurrences "$marker" 2>/dev/null < "$ROOT/$file")"
+    if ! [[ $count =~ ^[0-9]+$ ]]; then
+      echo "RED: $id ($ticket) $file: UNREADABLE, the marker could not be counted"; red=$((red + 1))
+    elif [ "$count" -eq 0 ]; then
       echo "RED: $id ($ticket) $file: marker absent"; red=$((red + 1))
     else
       echo "GREEN: $id ($ticket) $file"
@@ -94,6 +104,11 @@ verify() {
 }
 
 g() { git -C "$ROOT" "$@"; }
+# fold_case <text>: each letter as a [xX] pair, so an ERE matches either case.
+fold_case() { local s="$1" out="" c i
+  for ((i = 0; i < ${#s}; i++)); do c="${s:i:1}"
+    case "$c" in [A-Za-z]) out="$out[$(printf %s "$c" | tr a-z A-Z)$(printf %s "$c" | tr A-Z a-z)]" ;; *) out="$out$c" ;; esac
+  done; printf %s "$out"; }
 refuse() { echo "WITNESS REFUSED: $1"; exit 1; }
 
 register() {
@@ -103,6 +118,9 @@ register() {
   bad_file "$FILE" && die_usage "--file '$FILE' must be a path inside the repository, relative, with no .. segment"
   [[ $MARKER == *$'\n'* ]] && die_usage "--marker must be one line"
   local count base intro
+  # the ticket key as a word: ZZ-5 names zz-5 and (zz-5), never zz-55
+  # (case is folded in the pattern, because -i would fold the -S marker match too)
+  local KEYRE="(^|[^A-Za-z0-9])$(fold_case "$TICKET")([^0-9]|\$)"
   g rev-parse --verify -q 'HEAD^{commit}' >/dev/null 2>&1; rc=$?
   [ "$rc" -eq 0 ] || { echo "WITNESS CANNOT RUN: $ROOT is not a git repository with a commit"; exit 2; }
   if [ -f "$REG" ]; then
@@ -111,6 +129,7 @@ register() {
     [ "$rc" -eq 0 ] || refuse "id $ID is already registered or retired, so a reworded fix takes a new id"
   fi
 
+  [ ! -L "$ROOT/$FILE" ] || refuse "R1 $FILE is a symlink, and a registered file is a regular file inside the repository"
   # R1 and R2 read the committed file, so the registered marker is the one that shipped.
   g cat-file -e "HEAD:./$FILE" 2>/dev/null; rc=$?
   [ "$rc" -eq 0 ] || refuse "R1 $FILE is not in HEAD, so the marker cannot be present"
@@ -126,7 +145,7 @@ register() {
     g merge-base --is-ancestor "$base" HEAD; rc=$?
     [ "$rc" -eq 0 ] || { echo "WITNESS CANNOT RUN: --base $BASE is not an ancestor of HEAD"; exit 2; }
   else
-    intro="$(g log --topo-order --reverse -i -E --grep="(^|[^A-Za-z0-9])$TICKET([^0-9]|\$)" --format=%H)"
+    intro="$(g log --topo-order --reverse -E --grep="$KEYRE" --format=%H)"
     intro="${intro%%$'\n'*}"
     [ -n "$intro" ] || { echo "WITNESS CANNOT RUN: no commit in this history names $TICKET (a squashed or shallow history?); pass --base <rev>"; exit 2; }
     base="$(g rev-parse --verify -q "$intro^")" || refuse "R3 the first commit that names $TICKET is the root commit, so nothing before it can show the fix added the marker"
@@ -136,6 +155,10 @@ register() {
     count="$(g show "$base:./$FILE" | occurrences "$MARKER")"
     [ "$count" -eq 0 ] || refuse "R3 the marker is already in $FILE at base ${base:0:9}, so the fix did not add it"
   fi
+  # R4: absent at the base is not enough, since any later ticket could have added it.
+  # A commit that names this ticket must be the one that changed the marker's count in the file.
+  intro="$(g log "$base..HEAD" -E --grep="$KEYRE" -S"$MARKER" --format=%H -- "$FILE")"
+  [ -n "$intro" ] || refuse "R4 no commit naming $TICKET added the marker to $FILE after base ${base:0:9}, so the fix is not this ticket's"
 
   [ -f "$REG" ] || printf '{"version": 1, "fixes": [], "retired": []}\n' > "$REG"
   write_registry '.fixes += [{id: $id, ticket: $ticket, desc: $desc, file: $file, marker: $marker, addedOn: $on, artifact: "source", base: $base}]' \
@@ -148,7 +171,8 @@ retire() {
   load_registry
   jq -e --arg id "$ID" '[.fixes[].id] | index($id) != null' "$REG" >/dev/null 2>&1; rc=$?
   [ "$rc" -eq 0 ] || refuse "no registered fix with id $ID"
-  write_registry '(.fixes[] | select(.id == $id)) as $e | .fixes |= map(select(.id != $id)) | .retired = ((.retired // []) + [$e + {retiredOn: $on, reason: $reason}])' \
+  # a repeated id retires its first row only; verify reports the repeat until the other is dealt with
+  write_registry '(.fixes | map(.id) | index($id)) as $k | .fixes[$k] as $e | .fixes |= del(.[$k]) | .retired = ((.retired // []) + [$e + {retiredOn: $on, reason: $reason}])' \
     --arg id "$ID" --arg reason "$REASON" --arg on "$(date +%F)"
   echo "WITNESS RETIRED: $ID ($REASON)"
 }
