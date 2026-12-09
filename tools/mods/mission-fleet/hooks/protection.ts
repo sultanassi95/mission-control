@@ -40,9 +40,10 @@ export const GH_TIMEOUT_MS = 8_000
 /** gh must never prompt, check for updates, or print debug text into the answer. */
 export const GH_ENV: Record<string, string> = { GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', GH_DEBUG: '' }
 
-export const originCall = (): Call => ({ argv: ['git', 'remote', 'get-url', 'origin'], timeoutMs: GIT_TIMEOUT_MS })
-/** The URL a push goes to, which a remote can set apart from the one it fetches from. */
-export const pushCall = (): Call => ({ argv: ['git', 'remote', 'get-url', '--push', 'origin'], timeoutMs: GIT_TIMEOUT_MS })
+/** Every URL origin fetches from: one line each, and the read needs exactly one. */
+export const originCall = (): Call => ({ argv: ['git', 'remote', 'get-url', '--all', 'origin'], timeoutMs: GIT_TIMEOUT_MS })
+/** Every URL a push goes to, which a remote can set apart from the one it fetches from and can list more than one of. */
+export const pushCall = (): Call => ({ argv: ['git', 'remote', 'get-url', '--push', '--all', 'origin'], timeoutMs: GIT_TIMEOUT_MS })
 /** Resolves an ssh host alias to the host it names; only an alias of letters, digits, _ and - (never starting with -) is sent. */
 export const sshCall = (alias: string): Call => ({ argv: ['ssh', '-G', alias], timeoutMs: SSH_TIMEOUT_MS })
 /** The host is named, so an inherited GH_HOST or an enterprise-only login cannot send the read to another server. */
@@ -69,6 +70,8 @@ const NONE_PLAN = 'no classic branch protection (the plan does not offer it; rul
 
 /** The one line staffing carries when the whole check could not run, so a failure of it never reaches the spawn. */
 export const CHECK_FAILED_LINE = 'Known risk: base protection not read: the check failed.'
+/** The line for a spoke whose path cannot be worded safely: its repository was not read, and the line names none of it. */
+export const SKIPPED_LINE = 'Known risk: a spoke base was not checked: its path cannot be named safely.'
 
 const unknown = (repo: string, branch: string, why: string, raw?: string): Finding =>
   ({ repo, branch, status: 'unknown', missing: [`protection unknown: ${why}`], ...(raw ? { raw } : {}) })
@@ -211,8 +214,13 @@ async function repoOf(run: Run, dir: Dir): Promise<{ repo: string } | { why: str
   if (r.exitCode !== 0) return { why: WHY.noOrigin }
   // A remote may push to a URL other than the one it fetches from; a push URL that cannot be read or differs is not checked.
   if ('failed' in pushed || pushed.exitCode !== 0) return { why: WHY.originRead, raw: 'the push URL was not read' }
-  if (pushed.stdout.trim() !== r.stdout.trim()) return { why: WHY.pushUrl }
-  const origin = parseOrigin(r.stdout)
+  // Exactly one fetch URL and one push URL, and the same: a second push URL (`remote set-url --add --push`) sends a push elsewhere too.
+  const urls = (text: string): string[] => text.split('\n').map(l => l.trim()).filter(l => l !== '')
+  const fetchUrls = urls(r.stdout)
+  const pushUrls = urls(pushed.stdout)
+  if (fetchUrls.length === 0) return { why: WHY.noOrigin }
+  if (fetchUrls.length !== 1 || pushUrls.length !== 1 || fetchUrls[0] !== pushUrls[0]) return { why: WHY.pushUrl }
+  const origin = parseOrigin(fetchUrls[0] ?? '')
   if (!origin) return { why: WHY.origin, raw: 'origin could not be parsed' }
   if (origin.host === 'github.com') return { repo: origin.repo }
   if (!isAlias(origin)) return { why: WHY.origin, raw: plain(`host ${origin.host}`) }
@@ -231,8 +239,10 @@ export const usableLabel = (label: string): boolean => label.length <= 80 && /^[
  * The directories whose label can safely name them in a risk line, and the labels that cannot (a spoke path with a newline
  * or a sentence in it), which are skipped, never worded into a finding. The caller logs each skipped one.
  */
-export function usableDirs(dirs: Dir[]): { dirs: Dir[]; skipped: string[] } {
-  return { dirs: dirs.filter(d => usableLabel(d.label)), skipped: dirs.filter(d => !usableLabel(d.label)).map(d => plain(d.label)) }
+export function usableDirs(dirs: Dir[]): { dirs: Dir[]; skipped: string[]; lines: string[] } {
+  const unplain = dirs.filter(d => !usableLabel(d.label) && d.branches.length > 0)
+  // Each skipped repository still warns, in words that name nothing from the spoke: it must never read as protected.
+  return { dirs: dirs.filter(d => usableLabel(d.label)), skipped: unplain.map(d => plain(d.label)), lines: unplain.map(() => SKIPPED_LINE) }
 }
 
 /**

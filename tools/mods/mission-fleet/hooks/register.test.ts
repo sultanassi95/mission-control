@@ -2572,6 +2572,18 @@ test('staffing again reads the protection again, so a protection removed since i
   expect(prompts.map(p => riskIn(p))).toEqual([[], ['Known risk: acme/widget branch main: no classic branch protection (rulesets not read).']])
 })
 
+test('a spoke whose path cannot be named safely is not read, still warns in a fixed phrase naming nothing of it, and the audit log keeps its path', async ($, on) => {
+  portfolio(on, false, {}, { '/p/_command/portfolio/shelf/shelf.md': '---\nrepo: shelf\npath: fronts/shelf/sh$elf\nremote: git@github.com:acme/widget.git\nbase_branch: main\n---' })
+  const asked = protectionOn(on, {})
+  const prompts = promptsOf(on)
+  const seen = writes(on, 'audit')
+  expect((await run($, 'staff shelf')).text).toContain('Could not staff SHELF: stop here')
+  expect(riskIn(prompts[0] ?? '')).toEqual(['Known risk: a spoke base was not checked: its path cannot be named safely.'])
+  expect(asked).toEqual([])
+  const entries = (seen.get('audit') as AuditEntry[][]).flat().filter(a => a.op === 'protection')
+  expect(entries.map(a => a.result)).toEqual(['spoke path not checked, its label is not plain: fronts/shelf/sh$elf'])
+})
+
 test('a spoke that names no base branch makes no call at all, and staffing is reached', async ($, on) => {
   portfolio(on)
   const asked = protectionOn(on, {})

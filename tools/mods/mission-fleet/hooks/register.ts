@@ -1071,10 +1071,10 @@ async function staff($: EngineInterface, front: string | undefined, flags: Recor
   let risks: string[]
   try {
     // A spoke path names its repo in a risk line only when it is plain; one that is not is skipped, and its text goes to the audit log.
-    const { dirs, skipped } = usableDirs(spokes.map(x => ({ cwd: `${root}/${x.path}`, label: x.path, branches: protectedFromSpoke(x.base) })))
+    const { dirs, skipped, lines } = usableDirs(spokes.map(x => ({ cwd: `${root}/${x.path}`, label: x.path, branches: protectedFromSpoke(x.base) })))
     for (const label of skipped) await log($, 'protection', callSign, `spoke path not checked, its label is not plain: ${label}`).catch(() => undefined)
     const found = await checkBases(runsOn($), dirs)
-    risks = riskLines(found)
+    risks = [...lines, ...riskLines(found)]
     // What the remote or the process said goes to the audit log only, one line per finding; the order carries fixed phrases.
     for (const f of found) await log($, 'protection', callSign, `${f.repo} ${f.branch} ${f.status}${f.raw ? `: ${f.raw}` : ''}`).catch(() => undefined)
   } catch {
