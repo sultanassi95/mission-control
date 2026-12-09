@@ -1504,7 +1504,7 @@ test('Flight\'s question answered at the Mac reaches the Controller that asked i
   const r = await ask($, [Q7_ASKED, Q8_ASKED])
   expect(sent).toHaveLength(1)
   expect(sent[0]?.to).toContain('a1')
-  expect(sent[0]?.text).toContain('The founder answered MI7: 2) Its own branch off main - a separate PR after MC-124.')
+  expect(sent[0]?.text).toContain('The founder answered MI7 (passed on by Flight): 2) Its own branch off main - a separate PR after MC-124.')
   expect(sent[0]?.text).not.toContain('Keep the old Poll')
   const after = polls.at(-1) ?? []
   expect(after.find(p => p.id === 'MI7')).toMatchObject({ state: 'answered', choice: 2 })
@@ -1564,7 +1564,7 @@ test('an answer in the founder\'s own words is passed on as written', async ($, 
     return { isDelivered: true }
   })
   await ask($, [Q7_ASKED])
-  expect(sent[0]).toContain('The founder answered MI7 in their own words: neither: wait for MC-124 to merge')
+  expect(sent[0]).toContain('The founder answered MI7 (passed on by Flight) in their own words: neither: wait for MC-124 to merge')
 })
 
 test('an answer that cannot reach its Controller is recorded, and Flight is told to relay it; nothing waits on a card', async ($, on) => {
@@ -1675,7 +1675,7 @@ test('words typed on a Go or No-go question are passed on as words, never as a G
     return { isDelivered: true }
   })
   await ask($, [{ header: 'MI2', question: 'merge the fix', options: [{ label: 'Go' }, { label: 'No-go' }] }])
-  expect(sent[0]).toContain('The founder answered MI2 in their own words: no, not before the release')
+  expect(sent[0]).toContain('The founder answered MI2 (passed on by Flight) in their own words: no, not before the release')
   expect(sent[0]).not.toContain('GO from the founder')
   expect(polls.at(-1)?.find(p => p.id === 'MI2')).toMatchObject({ state: 'answered', choice: 0 })
 })
@@ -2346,7 +2346,10 @@ test('Flight\'s tool answers a question by id with an answer given in chat, and 
   expect(JSON.stringify(await tool('answer 2'))).toContain('founder')
   expect(JSON.stringify(await tool('answer MI7 2'))).toContain('MI7 (MISSION-CONTROL): answered 2) Its own branch off main, told MISSION-CONTROL.')
   expect(sent).toHaveLength(1)
-  expect(audit.join('\n')).toContain('\tanswered\tMI7\tby Flight; told MISSION-CONTROL')
+  // Flight typed it: the Controller is told Flight reported the founder's words, never that the founder answered.
+  expect(sent[0]).toContain('Flight answered MI7, reporting the founder\'s words: 2) Its own branch off main')
+  expect(sent[0]).not.toContain('The founder answered')
+  expect(audit.join('\n')).toContain('\tanswered\tMI7\tby Flight, reporting the founder\'s words; told MISSION-CONTROL')
 })
 
 test('an option typed with odd spacing is the same choice by id at the Mac and through Flight\'s question', async ($, on) => {
@@ -2376,7 +2379,7 @@ test('/console answer <id> for the question on screen at the terminal is left to
   await ask($, [Q7_ASKED])
   expect(inner).toBe('MI7 is being asked at the terminal now; answer it there.')
   expect(sent).toHaveLength(1)
-  expect(sent[0]).toContain('The founder answered MI7: 1) The epic branch')
+  expect(sent[0]).toContain('The founder answered MI7 (passed on by Flight): 1) The epic branch')
 })
 
 test('a call never closes an item, even one it names by id', async ($, on) => {
@@ -2976,16 +2979,17 @@ test('the Controller is told who answered or closed an item, not what its audien
     return { isDelivered: true }
   })
   const tool = (args: string) => $.tool.call({ tool: 'mcp__mission-fleet__console', args } as Parameters<Engine['tool']['call']>[0])
-  // The founder answers an engineering question at the Mac; Flight passes on a chat answer to a founder question through its tool.
+  // The founder answers an engineering question at the Mac; Flight types an answer to a founder question through its tool.
   await person($, 'answer MI7 1')
   await tool('answer MI8 2')
   expect(sent[0]).toContain('The founder answered MI7: 1) The epic branch')
-  expect(sent[1]).toContain('The founder answered MI8 (passed on by Flight): 2) Drop it')
+  expect(sent[1]).toContain('Flight answered MI8, reporting the founder\'s words: 2) Drop it')
+  expect(sent[1]).not.toContain('The founder answered')
   // The founder checks off a to-do addressed to Flight; Flight closes one of its own.
   await person($, 'done MI9')
   expect(sent[2]).toBe('The founder checked off your to-do MI9: Rebuild the index')
   expect(polls.at(-1)?.find(p => p.id === 'MI9')).toMatchObject({ state: 'done', decidedBy: 'founder' })
-  expect(polls.at(-1)?.find(p => p.id === 'MI8')).toMatchObject({ state: 'answered', decidedBy: 'relayed' })
+  expect(polls.at(-1)?.find(p => p.id === 'MI8')).toMatchObject({ state: 'answered', decidedBy: 'Flight' })
 })
 
 test('Flight\'s done on a question says the question is closed with /console answer, not that a to-do is the founder\'s', async ($, on) => {
@@ -3036,12 +3040,77 @@ test('an engineering question Flight asks the founder through a header is the fo
   const polls = pollWrites(on)
   seed(on, { poll: [ENG7], consoles: [MC] })
   dialog(on, { [Q7.title]: 'Its own branch off main' })
-  on('session.send', () => ({ isDelivered: true }))
+  const sent: string[] = []
+  on('session.send', (_$, e) => {
+    sent.push(e.text)
+    return { isDelivered: true }
+  })
   await ask($, [Q7_ASKED])
-  expect(polls.at(-1)?.find(p => p.id === 'MI7')).toMatchObject({ state: 'answered', audience: 'founder', decidedBy: 'founder' })
+  expect(polls.at(-1)?.find(p => p.id === 'MI7')).toMatchObject({ state: 'answered', audience: 'founder', decidedBy: 'relayed' })
+  expect(sent[0]).toContain('The founder answered MI7 (passed on by Flight): 2) Its own branch off main')
   const lines = audit.map(l => l.split('\t').slice(1, 4).join(' '))
   const route = lines.indexOf('route MI7 founder (was engineering)')
   const answered = lines.findIndex(l => l.startsWith('answered MI7'))
   expect(route).toBeGreaterThanOrEqual(0)
   expect(answered).toBeGreaterThan(route)
+})
+
+test('a header that names an engineering item whose question was never asked is not rewritten and not delivered as the founder\'s; Flight is told', async ($, on) => {
+  portfolio(on)
+  const audit = auditLines(on)
+  const polls = pollWrites(on)
+  seed(on, { poll: [ENG7], consoles: [MC] })
+  dialog(on, { 'A different question?': 'Its own branch off main' })
+  const sent: string[] = []
+  on('session.send', (_$, e) => {
+    sent.push(e.text)
+    return { isDelivered: true }
+  })
+  const r = await ask($, [{ header: 'MI7', question: 'A different question?' }])
+  expect(sent).toEqual([])
+  expect(polls.filter(l => l.some(p => p.id === 'MI7' && (p.state !== 'open' || p.audience !== 'engineering')))).toEqual([])
+  expect(JSON.stringify(r)).toContain('The answer under MI7 was not delivered')
+  expect(audit.join('\n')).toContain('\task\tMI7\tanswer not delivered: the header names an engineering item and the question asked is not its text')
+  expect(audit.join('\n')).not.toContain('\troute\tMI7')
+})
+
+test('a flight: to-do that names a merge is the founder\'s: Flight\'s tool done on it is refused and it stays open', async ($, on) => {
+  portfolio(on)
+  turnCore(on)
+  const clock = mock.clock(on, { now: Date.parse(ASKED_AT) })
+  const polls = pollWrites(on)
+  const sent: string[] = []
+  on('session.send', (_$, e) => {
+    sent.push(e.text)
+    return { isDelivered: true }
+  })
+  seed(on, { consoles: [MC] })
+  await reportEnds($, clock, 'a1', 'state: built\nnext: wait\nfor you to do:\n- flight: merge the epic PR')
+  expect((polls.at(-1) ?? []).map(p => `${p.id} ${p.audience} ${p.state}`)).toEqual(['MI1 founder open'])
+  const tool = (args: string) => $.tool.call({ tool: 'mcp__mission-fleet__console', args } as Parameters<Engine['tool']['call']>[0])
+  expect(JSON.stringify(await tool('done MI1'))).toContain('A to-do is the founder\'s to check off unless its Controller addressed it to Flight')
+  expect(sent).toEqual([])
+  expect((polls.at(-1) ?? []).find(p => p.id === 'MI1')?.state).toBe('open')
+})
+
+test('in a batch, each header is judged by its own question: an item whose header carried another item\'s title is not rewritten, though the batch holds its title', async ($, on) => {
+  portfolio(on)
+  const audit = auditLines(on)
+  const polls = pollWrites(on)
+  const A: PollItem = { ...ENG7, id: 'MI1', title: 'Which branch should it build on?' }
+  const B: PollItem = { ...ENG8, id: 'MI2', title: 'Keep the old Poll for a week?' }
+  seed(on, { poll: [A, B], consoles: [MC] })
+  // Question 1's header names A but carries B's title; question 2's header names B and carries A's title.
+  dialog(on, { [B.title]: 'Keep it', [A.title]: 'The epic branch' })
+  const sent: string[] = []
+  on('session.send', (_$, e) => {
+    sent.push(e.text)
+    return { isDelivered: true }
+  })
+  const r = await ask($, [{ header: 'MI1', question: B.title, options: [{ label: 'Keep it' }, { label: 'Drop it' }] }, { header: 'MI2', question: A.title, options: [{ label: 'The epic branch' }, { label: 'Its own branch off main' }] }])
+  expect(sent).toEqual([])
+  expect(polls.filter(l => l.some(p => p.state !== 'open' || p.audience !== 'engineering'))).toEqual([])
+  expect(JSON.stringify(r)).toContain('The answer under MI1 was not delivered')
+  expect(JSON.stringify(r)).toContain('The answer under MI2 was not delivered')
+  expect(audit.join('\n')).not.toContain('\troute\tMI')
 })

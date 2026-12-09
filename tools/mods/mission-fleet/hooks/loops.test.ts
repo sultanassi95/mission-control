@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import type { PollItem } from '../types'
-import { advisoryText, answerWord, ASK_AGAIN, ASK_BATCH, askPrompt, asSlots, choiceOf, DECIDE_BATCH, decidePrompt, decisionAudience, decisionText, dependentsOf, freeSign, GO_NOGO, isAsked, isNothing, liveSeat, matchAnswers, MAX_DECISIONS, MAX_OPTIONS, MAX_TODOS, audienceAfterRelist, founderKind, migratePoll, newTodos, nextAsks, nextForFlight, optionsOf, outcomeText, parseDecision, parseReport, parseStatus, placeSlots, plainReason, POLL_ID, pollId, prSignature, prsIn, routeOf, sameItem, SLOT_COUNT, todoAudience } from './loops'
+import { advisoryText, answerWord, ASK_AGAIN, ASK_BATCH, askPrompt, asSlots, choiceOf, DECIDE_BATCH, decidePrompt, decisionAudience, decisionText, dependentsOf, freeSign, GO_NOGO, isAsked, isNothing, liveSeat, matchAnswers, MAX_DECISIONS, MAX_OPTIONS, MAX_TODOS, askedThroughHeader, audienceAfterRelist, founderKind, migratePoll, newTodos, nextAsks, nextForFlight, optionsOf, outcomeText, parseDecision, parseReport, parseStatus, placeSlots, plainReason, POLL_ID, pollId, prSignature, prsIn, routeOf, sameItem, SLOT_COUNT, todoAudience } from './loops'
 import type { StoredPollItem } from './loops'
 
 // The refusal MI1's GO met on 2026-10-16, in part: written for the model, not for the founder.
@@ -530,10 +530,10 @@ test('the Controller is told who answered or closed an item, whatever its audien
   // An engineering item the founder answered reads as the founder's, and a founder item Flight answered reads as Flight's.
   expect(outcomeText(eng)).toContain('The founder answered MI7: 2) Its own branch off main')
   expect(outcomeText({ ...eng, decidedBy: 'Flight' })).toContain('Flight answered MI7: 2) Its own branch off main')
-  expect(decisionText({ ...eng, decidedBy: 'Flight' }, 0, 'neither')).toContain('Flight answered MI7 in their own words: neither')
+  expect(decisionText({ ...eng, decidedBy: 'Flight' }, 0, 'neither')).toContain('Flight answered MI7: neither')
   expect(decisionText(eng, 0, 'neither')).toContain('The founder answered MI7 in their own words: neither')
   expect(outcomeText({ ...QUESTION, state: 'answered', choice: 2 })).toContain('The founder answered MI7: 2)')
-  expect(outcomeText({ ...QUESTION, state: 'answered', choice: 2, decidedBy: 'Flight' })).toContain('Flight answered MI7: 2)')
+  expect(outcomeText({ ...QUESTION, state: 'answered', choice: 2, decidedBy: 'Flight' })).toContain('Flight answered MI7, reporting the founder\'s words: 2)')
   const todo = item({ id: 'MI9', kind: 'todo', state: 'done', audience: 'engineering', title: 'rebuild' })
   expect(outcomeText(todo)).toBe('The founder checked off your to-do MI9: rebuild')
   expect(outcomeText({ ...todo, decidedBy: 'Flight' })).toBe('Flight ran your to-do MI9: rebuild')
@@ -633,4 +633,47 @@ test('a very long decision line is bounded before it is split, so a 50k-space li
   expect(performance.now() - t).toBeLessThan(500)
   expect(d.question.length).toBeLessThan(500)
   expect(long.question.length).toBeLessThanOrEqual(401)
+})
+
+// ---- Round 5: who spoke, the header gate, the broad words ----
+
+test('an answer Flight types on a founder item reads as Flight reporting the founder\'s words, never as the founder answering', () => {
+  const byFlight: PollItem = { ...QUESTION, audience: 'founder', state: 'answered', choice: 2, decidedBy: 'Flight' }
+  expect(outcomeText(byFlight)).toContain('Flight answered MI7, reporting the founder\'s words: 2) Its own branch off main')
+  expect(outcomeText(byFlight)).not.toContain('The founder answered')
+  expect(outcomeText({ ...byFlight, audience: undefined })).toContain('Flight answered MI7, reporting the founder\'s words: 2)')
+  expect(decisionText({ ...byFlight, choice: 0 }, 0, 'wait for MC-124')).toContain('Flight answered MI7, reporting the founder\'s words: wait for MC-124')
+  expect(decisionText({ ...byFlight, choice: 0 }, 0, 'wait for MC-124')).not.toContain('The founder answered')
+  // Flight deciding an engineering item itself says nothing of the founder.
+  const eng = outcomeText({ ...byFlight, audience: 'engineering' })
+  expect(eng).toContain('Flight answered MI7: 2) Its own branch off main')
+  expect(eng).not.toContain('founder')
+  // The founder's own answer, and one passed on with evidence, still read as the founder's.
+  expect(outcomeText({ ...byFlight, decidedBy: 'founder' })).toContain('The founder answered MI7: 2)')
+  expect(outcomeText({ ...byFlight, decidedBy: 'relayed' })).toContain('The founder answered MI7 (passed on by Flight): 2)')
+})
+
+test('a header names an engineering item only when the question that carried the header is its own text, however the rest of the batch reads', () => {
+  const A: PollItem = { ...QUESTION, id: 'MI1', audience: 'engineering', title: 'Which branch should it build on?' }
+  const B: PollItem = { ...QUESTION, id: 'MI2', audience: 'engineering', title: 'Which port?' }
+  expect(askedThroughHeader(A, 'Which branch should it build on?')).toBe(true)
+  expect(askedThroughHeader(A, '  which branch  should it build on?  ')).toBe(true)
+  expect(askedThroughHeader(A, 'Which port?')).toBe(false)
+  expect(askedThroughHeader(A, undefined)).toBe(false)
+  // Question 1's header names A but carries B's title, and question 2's header names B with B's title: A is not asked.
+  const same = matchAnswers([A, B], [{ header: 'MI1', question: 'Which port?' }, { header: 'MI2', question: 'Which port?' }], { 'Which port?': '1' })
+  expect(same.map(m => `${m.item.id} ${askedThroughHeader(m.item, m.question)}`)).toEqual(['MI1 false', 'MI2 true'])
+  // Each header carries the other item's title: no item is asked, though the batch holds both titles.
+  const crossed = matchAnswers([A, B], [{ header: 'MI1', question: 'Which port?' }, { header: 'MI2', question: 'Which branch should it build on?' }], { 'Which port?': '1', 'Which branch should it build on?': '1' })
+  expect(crossed.map(m => `${m.item.id} ${askedThroughHeader(m.item, m.question)}`)).toEqual(['MI1 false', 'MI2 false'])
+})
+
+test('the broad words route to the founder, and only the benign cases are carved out: a design token, a token file, a primary key, an email field or column, paying attention, a partner API', () => {
+  for (const text of ['rotate the token', 'send the email to the client', 'Where is the token stored?', 'Where do we keep the key?', 'Who gets the email?', 'Does it pay out?', 'Is the token expired?']) expect(founderKind(text)).toBeDefined()
+  for (const text of ['the design token file', 'Add a color token for the badge?', 'Design tokens for the badge?', 'Is the token file in the repo?', 'Which primary key should the table use?', 'The key decision is the schema', 'Add an email column?', 'Add an email field validator?', 'Pay attention to flakiness?', 'Our partner API returns 500s', 'Is the vendor folder ignored?', 'Is the client-side code split?']) expect(founderKind(text)).toBeUndefined()
+})
+
+test('a flight: to-do that names a merge, a push to base, a deploy, a deletion, a credential, production, a release or a third party is the founder\'s, so Flight may not close it', () => {
+  for (const line of ['flight: merge the epic PR', 'flight: push the fix to main', 'flight: deploy the engine', 'flight: delete the old bucket', 'flight: rotate the token', 'flight: run it on production', 'flight: cut the v1.2 release', 'flight: email the vendor']) expect(todoAudience(line).audience).toBe('founder')
+  expect(todoAudience('flight: rebuild the index').audience).toBe('engineering')
 })

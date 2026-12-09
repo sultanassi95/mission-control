@@ -101,9 +101,10 @@ block, a `notes:` line and a `for you to do:` block:
   a push to a base or deploy branch, a deploy, a deletion, a credential,
   production, a release or ship, a live system or an apply, a plan upgrade, or a
   message to a person or a third party, in any inflection, goes to the founder
-  whatever its marker, as does a to-do naming one. The broad words are narrowed
-  to the act (an access token, not a design token; paying for, not paying
-  attention). A head
+  whatever its marker, as does a to-do naming one. The broad words (token,
+  key, email, pay, partner, vendor, client) route to the founder, with only the
+  benign cases carved out (a design token, a token file, a primary key, an email
+  field or column, paying attention, a partner API). A head
   carrying a founder marker among any number of engineering ones is the
   founder's, at most one `urgent:` is read, markers may be wrapped in bold or
   backticks, and the rest is the question. A question or to-do whose first clause
@@ -115,10 +116,15 @@ block, a `notes:` line and a `for you to do:` block:
   report that replaces one files every new question as the founder's; a
   repeated to-do is raised the same way. Each routed item writes
   `route <id> engineering|founder` to the audit log, and a raise writes
-  `route <id> founder (was engineering)`. When Flight's tool passes on the
-  founder's chat answer to a founder question, the Controller reads "The founder
-  answered <id> (passed on by Flight)"; an engineering question answered through
-  a question's header was put to the founder, so it becomes the founder's. An item stored before the marker existed reads as the
+  `route <id> founder (was engineering)`. An answer Flight
+  types itself with `/console answer` is Flight's: on a founder item the
+  Controller reads "Flight answered <id>, reporting the founder's words" and the
+  audit says the same, and it never reads "The founder answered". The founder's
+  answer in Flight's own question, or an app op passed on with its code, reads
+  "The founder answered <id> (passed on by Flight)". An engineering question
+  answered through a header becomes the founder's only when the question asked
+  is the item's own text; otherwise nothing is delivered, the audit says so and
+  Flight is told. An item stored before the marker existed reads as the
   founder's.
 - Each `decisions:` line opens one question with its options (two to four,
   the most AskUserQuestion shows; past four the rest are dropped, and a line

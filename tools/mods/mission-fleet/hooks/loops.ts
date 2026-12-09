@@ -219,21 +219,22 @@ export function nextForFlight(items: readonly PollItem[], now: number, seats: re
  * merge, a push to a base or deploy branch, a deploy, a deletion, a credential, production, a release or a ship, a live
  * system or an apply, a plan upgrade, or a message to a person or a third party. Every inflection counts (merge, merged,
  * merging). A decision or to-do that names one goes to the founder whatever its marker (decisionAudience, todoAudience).
- * The broad words are narrowed to the act: an access or bearer token, not a design token; paying for something, not
- * paying attention; sending an email, not an email field; a partner or vendor, not a partner API or a vendor folder.
+ * The broad words (token, key, email, pay, partner, vendor, client) go to the founder as the fallback, and only the benign
+ * cases are carved out: a design or color token, a token file, a primary key, an email field or column, paying
+ * attention, a partner API, a vendor folder, client-side code.
  */
 const FOUNDER_KINDS: [string, RegExp][] = [
-  ['money', /\$\s?\d|[\u20ac\u00a3\u00a5\u20ba]\s?\d|\d\s?[\u20ac\u00a3\u00a5\u20ba]|\b\d[\d,.]*\s?(?:EUR|GBP|TRY|EGP|USD|AED|SAR)\b|\b(?:money|budget|spend|spending|cost|costs|price|pricing|paid|payment|billing|invoice|purchase|refund|subscription)\b|\bpay(?:s|ing)?\s+(?:for\b|the\b|in\b|\$|\d)/i],
+  ['money', /\$\s?\d|[\u20ac\u00a3\u00a5\u20ba]\s?\d|\d\s?[\u20ac\u00a3\u00a5\u20ba]|\b\d[\d,.]*\s?(?:EUR|GBP|TRY|EGP|USD|AED|SAR)\b|\b(?:money|budget|spend|spending|cost|costs|price|pricing|paid|payment|billing|invoice|purchase|refund|subscription)\b|\bpay(?:s|ing)?\b(?!\s+(?:attention|heed|off\b|per\b|grade|stub|day|roll))/i],
   ['a merge', /\bmerg(?:e|es|ed|ing)\b/i],
   ['a push to a base or deploy branch', /\bforce[- ]push\w*|\bpush(?:es|ed|ing)?\s+(?:with\s+)?(?:-f\b|--force)|\bpush(?:es|ed|ing)?\b[^?|]{0,40}\b(?:main|master|base|deploy|release|prod|production)\b|\b(?:main|master|base|deploy|release|prod|production)\b[^?|]{0,40}\bpush(?:es|ed|ing)?\b/i],
   ['a deploy', /\bdeploy(?:s|ed|ing|ment|ments)?\b/i],
   ['a deletion', /\b(?:delet(?:e|es|ed|ing)|destroy(?:s|ed|ing)?|wip(?:e|es|ed|ing)|purg(?:e|es|ed|ing)|drop(?:s|ped|ping)?\s+(?:the\s+)?(?:old\s+)?(?:\w+\s+)?(?:table|database|db|bucket|branch|index)|(?:table|tables|database|db|bucket|branch|branches|index)\s+(?:be\s+|was\s+|were\s+|is\s+|are\s+)?dropped)\b/i],
-  ['a credential', /\b(?:api[- ]?keys?|access keys?|private keys?|ssh keys?|(?:access|auth|bearer|api|personal access|refresh|oauth|session)[- ]tokens?|secrets?|passwords?|credentials?|rotat(?:e|es|ed|ing))\b/i],
+  ['a credential', /\b(?:api[- ]?keys?|access keys?|private keys?|ssh keys?|(?:access|auth|bearer|api|personal access|refresh|oauth|session)[- ]tokens?|secrets?|passwords?|credentials?|rotat(?:e|es|ed|ing))\b|(?<!\b(?:design|colou?r|css|theme|spacing|style|badge|font|icon)\s)\btokens?\b(?!\s+(?:file|files|list|lists|set|sets|stylesheet|css|scale|palette|name|names|values?|json))|(?<!\b(?:primary|foreign|sort|cache|map|object|unique|partition|composite|dictionary|hash|translation|i18n|react|lookup|join)\s)\bkeys?\b(?!\s+(?:decisions?|metrics?|results?|points?|features?|parts?|differences?|insights?|takeaways?|benefits?|values?|names?|path|props?|frames?|bindings?|constraints?|columns?|order|ordering|type))/i],
   ['production', /\bprod(?:uction)?\b/i],
   ['a release or a ship', /\breleas(?:e|es|ed|ing)\b|\bship(?:s)?\s+(?:it|this|the|to|that|them)\b|\bshipped\s+to\b|\bland(?:s|ed|ing)?\s+(?:the\s+|this\s+)?(?:PR|pull request|#\d+|it\b|on main|to main)/i],
   ['a live system or an apply', /\blive\s+(?:database|db|system|site|data|environment|traffic|server)\b|\bgo(?:ing)?\s+live\b|\bterraform\s+apply\b|\bapply(?:ing)?\b[^?|]{0,30}\b(?:terraform|infra|infrastructure|migrations?)\b/i],
   ['a plan upgrade', /\bupgrad(?:e|es|ed|ing)\b[^?|]{0,30}\b(?:plan|tier|subscription|licen[sc]e)\b|\b(?:plan|tier)\s+upgrad\w*/i],
-  ['a third party', /\b(?:third[- ]party|customers?|slack|publish(?:es|ing)?|announce\w*|tweet\w*|post(?:ing)? to)\b|\bvendors?\b(?![/\s]+(?:dir|directory|folder|code|lib|bundle))|\bpartners?\b(?!\s+(?:api|apis|sdk|integration|endpoint|service|code))|\bclients?\b(?![- ](?:side|code|app|lib|library|sdk|component))|\b(?:send(?:ing)?|sent)\s+(?:an?\s+|the\s+)?e-?mails?\b|\be-?mail(?:ing|ed)\b|\be-?mail\s+(?:the\s+|our\s+)?(?:client|customer|vendor|partner|team|user)s?\b/i],
+  ['a third party', /\b(?:third[- ]party|customers?|slack|publish(?:es|ing)?|announce\w*|tweet\w*|post(?:ing)? to)\b|\bvendors?\b(?![/\s]+(?:dir|directory|folder|code|lib|bundle))|\bpartners?\b(?!\s+(?:api|apis|sdk|integration|endpoint|service|code))|\bclients?\b(?![- ](?:side|code|app|lib|library|sdk|component))|\be-?mails?\b(?!\s+(?:fields?|columns?|inputs?|templates?|validators?|validation|format|regex|parser|headers?|body|type|domains?|schema|index|uniqueness|addresses?\s+(?:field|column)))|\be-?mail(?:ing|ed)\b/i],
   ['a message to a person', /\b(?:[Mm]essag(?:e|es|ing)|[Rr]epl(?:y|ies|ying)|DM)\s+(?:to\s+)?(?:the\s+|our\s+)?(?:@?[A-Z][a-z]+\b|client|customer|team|user|partner|vendor)/],
 ]
 
@@ -288,17 +289,23 @@ export type AskedQuestion = { question?: string; header?: string }
  * question's text. Each answer is an option's label (choice counts from 1), its number, or the
  * founder's own words (choice 0, the words as the note).
  */
-export function matchAnswers(items: readonly PollItem[], questions: readonly AskedQuestion[], answers: Record<string, string>): { item: PollItem; choice: number; note: string }[] {
-  const out: { item: PollItem; choice: number; note: string }[] = []
+export function matchAnswers(items: readonly PollItem[], questions: readonly AskedQuestion[], answers: Record<string, string>): { item: PollItem; choice: number; note: string; question?: string }[] {
+  const out: { item: PollItem; choice: number; note: string; question?: string }[] = []
   for (const q of questions) {
     const answer = (answers[q.question ?? ''] ?? '').trim()
     if (!answer) continue
     const item = items.find(p => isAsked(p) && p.id.toLowerCase() === askKey(q.header ?? '')) ?? items.find(p => isAsked(p) && askKey(p.title) === askKey(q.question ?? ''))
     if (!item || out.some(o => o.item.id === item.id)) continue
     const choice = choiceOf(item, answer)
-    out.push({ item, choice, note: choice ? '' : answer })
+    // The question that matched is kept with the item, so a caller judges each item by its own question, never the batch's.
+    out.push({ item, choice, note: choice ? '' : answer, ...(q.question !== undefined ? { question: q.question } : {}) })
   }
   return out
+}
+
+/** Whether the question that carried an item's header is that item's own question: its text equals the item's title, ignoring case and spacing. */
+export function askedThroughHeader(item: Pick<PollItem, 'title'>, question: string | undefined): boolean {
+  return question !== undefined && askKey(question) === askKey(item.title)
 }
 
 /** The option a typed answer names: its label first, ignoring case and spacing, then its number; 0 for an answer in words. */
@@ -607,6 +614,8 @@ export function answerWord(item: Pick<PollItem, 'state'> & Partial<PollItem>): s
 
 /** Who answered an item as its Controller is told: Flight when Flight decided it, the founder otherwise (also when Flight passed on the founder's answer, see via), whatever the item's audience. */
 const answerer = (item: Pick<PollItem, 'decidedBy'>): string => (item.decidedBy === 'Flight' ? 'Flight' : 'The founder')
+/** Said after the answer when Flight typed it for the founder's item: Flight spoke, and the Controller is not told the founder did. */
+const report = (item: Pick<PollItem, 'decidedBy' | 'audience'>): string => (item.decidedBy === 'Flight' && routeOf(item) === 'founder' ? ", reporting the founder's words" : '')
 /** Said after the item's id when Flight only passed on the founder's own answer. */
 const via = (item: Pick<PollItem, 'decidedBy'>): string => (item.decidedBy === 'relayed' ? ' (passed on by Flight)' : '')
 
@@ -617,12 +626,12 @@ const via = (item: Pick<PollItem, 'decidedBy'>): string => (item.decidedBy === '
  */
 export function decisionText(item: PollItem, choice: number, note: string): string {
   if (choice === 0) {
-    return [`${answerer(item)} answered ${item.id}${via(item)} in their own words: ${note}`, `Your question: ${item.title}`, `It answers your report of ${item.at.slice(0, 16)}.`].join('\n')
+    return [item.decidedBy === 'Flight' ? `Flight answered ${item.id}${report(item)}: ${note}` : `${answerer(item)} answered ${item.id}${via(item)} in their own words: ${note}`, `Your question: ${item.title}`, `It answers your report of ${item.at.slice(0, 16)}.`].join('\n')
   }
   if (item.kind === 'question') {
     const o = optionsOf(item)[choice - 1]
     return [
-      `${answerer(item)} answered ${item.id}${via(item)}: ${choice}) ${o?.label ?? '?'}${o?.does ? ` - ${o.does}` : ''}.${note ? ` Note: ${note}` : ''}`,
+      `${answerer(item)} answered ${item.id}${via(item)}${report(item)}: ${choice}) ${o?.label ?? '?'}${o?.does ? ` - ${o.does}` : ''}.${note ? ` Note: ${note}` : ''}`,
       `Your question: ${item.title}`,
       `It answers your report of ${item.at.slice(0, 16)}.`,
     ].join('\n')

@@ -12,7 +12,7 @@ import type { Run as ProtectionRun } from './protection'
 import { workflowCheck } from './workflow'
 import { fleetSelfApproval, isRelayedVerb, protectedFromSpoke, leadingCd, registersWorktree, RELAY_TTL, shellAfter, splitRelayCode, spendRelayCode, toolRefusal, unpinnedGitGh } from './guards'
 import type { CloneScope, RelayCodes } from './guards'
-import { advisoryText, answerWord, askPrompt, audienceAfterRelist, asSlots, callSignOf, choiceOf, decidePrompt, decisionAudience, decisionText, dependentsOf, freeSign, isAsked, isNothing, liveSeat, matchAnswers, migratePoll, newTodos, nextAsks, nextForFlight, optionsOf, outcomeText, parseReport, parseStatus, placeSlots, plainReason, POLL_ID, pollId, prSignature, prsIn, routeOf, sameItem, todoAudience } from './loops'
+import { advisoryText, answerWord, askedThroughHeader, askPrompt, audienceAfterRelist, asSlots, callSignOf, choiceOf, decidePrompt, decisionAudience, decisionText, dependentsOf, freeSign, isAsked, isNothing, liveSeat, matchAnswers, migratePoll, newTodos, nextAsks, nextForFlight, optionsOf, outcomeText, parseReport, parseStatus, placeSlots, plainReason, POLL_ID, pollId, prSignature, prsIn, routeOf, sameItem, todoAudience } from './loops'
 import { ACTIVE_STATUS, claimsSign, holdsSeat, isLive, isStaffing, listState, seatFlags, signsTaken, stoodDownOf, withoutGone } from './seats'
 import type { StoredPollItem } from './loops'
 import type { Role as GuardRole } from './guards'
@@ -596,17 +596,18 @@ export const register: Register = on => {
     const { args, code } = splitRelayCode(raw)
     const fromApp = spendRelayCode(relayCodes, code, args, Date.now())
     if (code && !fromApp) return { result: 'That app code is unknown, used or expired (a later answer from the app replaces an earlier one); send it again from the app if it still matters.', isError: true }
-    return { result: await runConsole($, args, fromApp) }
+    // A call that carries an app code is the app's op passed on by Flight: the one tool call that is evidence of the founder's word.
+    return { result: await runConsole($, args, fromApp, fromApp) }
   }).catch(() => ({ result: FAILED, isError: true }))
 }
 
-async function runConsole($: EngineInterface, args: string, fromPerson: boolean): Promise<string> {
+async function runConsole($: EngineInterface, args: string, fromPerson: boolean, relayed = false): Promise<string> {
   // An answer is free text, so it is taken whole, before flag parsing could read words of it as flags.
   // An answer by id may also come from Flight's tool, passing on an answer given in chat.
   if (/^\s*answer\b/i.test(args)) {
     const rest = args.replace(/^\s*answer\s*/i, '')
     const [, first = '', text = ''] = /^(\S*)\s*([\s\S]*)$/.exec(rest.trim()) ?? []
-    if (POLL_ID.test(first)) return answerById($, first.toUpperCase(), text, fromPerson)
+    if (POLL_ID.test(first)) return answerById($, first.toUpperCase(), text, fromPerson, relayed)
     if (!fromPerson) return "Flight's questions are the founder's to answer: type /console answer yourself, or use the app."
     return answerAsk($, rest)
   }
@@ -1394,12 +1395,19 @@ async function deliverAnswers($: EngineInterface, questions: AskQuestion[], answ
   const matched = matchAnswers(items, questions, answers)
   const lines: string[] = []
   for (const m of matched) {
-    // An engineering item answered through a question's header was put to the founder by Flight: it is the founder's now.
+    // An engineering item answered through a question's header was put to the founder by Flight: it is the founder's now,
+    // but only when the question asked is the item's own text. A header alone names no item Flight did not ask.
     if (routeOf(m.item) === 'engineering') {
+      if (!askedThroughHeader(m.item, m.question)) {
+        await log($, 'ask', m.item.id, `answer not delivered: the header names an engineering item and the question asked is not its text; answer: ${m.note.slice(0, 120) || m.choice}`)
+        lines.push(`The answer under ${m.item.id} was not delivered: it is an engineering item and the question asked was not its own text. It stays open and is yours to decide: /console answer ${m.item.id} <n|text>.`)
+        continue
+      }
       await update($, poll, list => list.map(p => (p.id === m.item.id && p.at === m.item.at ? { ...p, audience: 'founder' as const } : p)))
       await log($, 'route', m.item.id, 'founder (was engineering)')
     }
-    lines.push(await deliver($, m.item, m.choice, m.note))
+    // The founder answered in the fleet's own question and Flight carried it, so the Controller reads it as passed on.
+    lines.push(await deliver($, m.item, m.choice, m.note, 'relayed'))
   }
   for (const q of questions) {
     const header = (q.header ?? '').trim()
@@ -1609,7 +1617,7 @@ async function deliver($: EngineInterface, item: PollItem, choice: number, note:
       if (!reached) await hold($, front, text)
     }
   }
-  await log($, state, item.id, `${by ? `by ${by === 'relayed' ? 'Flight' : by}; ` : ''}${failed ? `NOT delivered to ${item.from}: ${failed}` : told.length ? `told ${told.join(', ')}` : 'recorded; held for unstaffed fronts'}`)
+  await log($, state, item.id, `${by && by !== 'relayed' ? `by ${by === 'Flight' && routeOf(item) === 'founder' ? "Flight, reporting the founder's words" : by}; ` : ''}${failed ? `NOT delivered to ${item.from}: ${failed}` : told.length ? `told ${told.join(', ')}` : 'recorded; held for unstaffed fronts'}`)
   const said = state === 'answered' ? `answered ${word}` : `${word} recorded`
   const quiet = item.kind === 'advisory' && words ? '; no dependent front was told, since the answer gave no Tell them' : ''
   if (failed) return `${item.id} (${item.from}): ${said}, but ${failed}${quiet}`
@@ -1684,7 +1692,7 @@ async function answerAsk($: EngineInterface, raw: string): Promise<string> {
  * that question's answer; otherwise it is delivered here, an option number or label, else words.
  * Typed at the Mac, sent from the app, or run by Flight's tool to pass on an answer given in chat.
  */
-async function answerById($: EngineInterface, id: string, text: string, fromPerson: boolean): Promise<string> {
+async function answerById($: EngineInterface, id: string, text: string, fromPerson: boolean, relayed = false): Promise<string> {
   const word = text.trim()
   if (!word) return `Give an answer after ${id}: /console answer ${id} <n|text>.`
   const item = await itemById($, id)
@@ -1699,8 +1707,8 @@ async function answerById($: EngineInterface, id: string, text: string, fromPers
     return postAnswers($, app, ask.id, { [q.question]: typedAnswer(q, word) })
   }
   const choice = choiceOf(item, word)
-  // Flight's tool on a founder question passes on the founder's answer given in chat; on an engineering one Flight decides it.
-  return deliver($, item, choice, choice ? '' : word, fromPerson ? 'founder' : routeOf(item) === 'founder' ? 'relayed' : 'Flight')
+  // Only the app's own op (a minted code) is evidence of the founder's word passed on by Flight. An answer Flight types itself is Flight's, on a founder item too: the Controller is told Flight reported it.
+  return deliver($, item, choice, choice ? '' : word, relayed ? 'relayed' : fromPerson ? 'founder' : 'Flight')
 }
 
 async function startApp($: EngineInterface, name?: string, sid?: string): Promise<string> {
