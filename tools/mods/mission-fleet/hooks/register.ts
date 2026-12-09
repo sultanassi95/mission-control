@@ -1071,7 +1071,7 @@ async function staff($: EngineInterface, front: string | undefined, flags: Recor
   let risks: string[]
   try {
     const found = await checkBases(runsOn($), spokes.map(x => ({ cwd: `${root}/${x.path}`, label: x.path, branches: protectedFromSpoke(x.base) })))
-    risks = []
+    risks = riskLines(found)
     // What the remote or the process said goes to the audit log only, one line per finding; the order carries fixed phrases.
     for (const f of found) await log($, 'protection', callSign, `${f.repo} ${f.branch} ${f.status}${f.raw ? `: ${f.raw}` : ''}`).catch(() => undefined)
   } catch {
