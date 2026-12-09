@@ -38,6 +38,14 @@ function noteSpawn(agentId: string, model: string | undefined, at: number) {
   spawned.set(agentId, { at, ...(model ? { model } : {}) })
   while (spawned.size > 200) spawned.delete(spawned.keys().next().value as string)
 }
+/**
+ * A spawn that went through, noted for the Agents tab, and returned exactly as the chain answered it. A refused spawn has no
+ * agent id and is not noted; a Controller's own agent is the Consoles tab's. The clock read cannot fail the spawn.
+ */
+async function notedSpawn<R extends { agentId?: string | undefined; model?: string | undefined }>($: EngineInterface, e: { subagentType: string }, started: R): Promise<R> {
+  if (started.agentId && e.subagentType !== `mission-fleet:${CONTROLLER_TYPE}`) noteSpawn(started.agentId, started.model, await $.clock.now().catch(() => Date.now()))
+  return started
+}
 // What this process's last /clear left: the cleared id and the marker's nonce. Held by the host for this process
 // alone, so it reaches a reload of this plugin (index.d.ts:3347-3352) and never another session.
 const appCleared = atom({ plugin: 'mission-fleet', key: 'appCleared' } as const, null as ClearedSession | null)
@@ -409,14 +417,9 @@ export const register: Register = on => {
     }
   }).catch(($, e, next) => (next.called ? next(e) : { deny: 'the fleet guard could not judge this call; run it again' }))
 
-  // Notes an agent's start and model for the Agents tab, and changes nothing about the spawn.
-  on('agent.spawn', async ($, e, next) => {
-    const started = await next(e)
-    if (started.agentId && !e.workflow) noteSpawn(started.agentId, started.model, await $.clock.now().catch(() => Date.now()))
-    return started
-  })
-
-  // The back-room budget, and Controllers staffed only through the console.
+  // The back-room budget, and Controllers staffed only through the console. A spawn that passes with no budget to keep (the
+  // session's own, or one under an agent no Controller owns) is noted for the Agents tab once it went through; the note
+  // reads the result and returns it as it came.
   on('agent.spawn', async ($, e, next) => {
     if (e.subagentType === `mission-fleet:${CONTROLLER_TYPE}` && next.origin.plugin !== 'mission-fleet') {
       return { deny: 'Controllers are staffed only through /console staff.' }
@@ -461,7 +464,7 @@ export const register: Register = on => {
       if (started.agentId) keepUnguarded(started.agentId)
       return started
     }
-    if (!e.parentAgentId) return next(e)
+    if (!e.parentAgentId) return notedSpawn($, e, await next(e))
     const role = await roleOf($, e.parentAgentId)
     if (!role) {
       // An agent the fleet cannot place and the engine does not list (a retried workflow agent, say) starts nothing while a Controller's workflow runs.
@@ -469,7 +472,7 @@ export const register: Register = on => {
         await log($, 'guard', 'unplaced', `spawn denied under agent ${e.parentAgentId} while a Controller workflow runs`)
         return { deny: 'An agent the fleet cannot place starts no agent while a Controller\'s workflow runs.' }
       }
-      return next(e)
+      return notedSpawn($, e, await next(e))
     }
     const c = role.console
     const live = liveBackRoom(await $.agent.list(), c) + workflowHeld(c)
