@@ -4,7 +4,8 @@
 # Usage: bash tools/suites.sh [--mods] [--root <dir>]
 #   (no flag)  check-refs-tree (check-refs.sh on the tree), check-counts-tree
 #              (check-counts.sh on the tree), every
-#              tools/tests/*.tests.sh, every tools/tests/app-*.tests.mjs and
+#              tools/tests/*.tests.sh, every tools/tests/app-*.tests.mjs, every
+#              tools/tests/*.test.mjs (a tool's own node test) and
 #              skill-coverage, then the unclaimed-suite guard
 #   --mods     every tools/mods/*/ under `claude plugin test` (needs claude on
 #              PATH; CI runs it on its own node, apart from the rest)
@@ -92,8 +93,10 @@ if [ "$MODE" = mods ]; then
 else
   shell=(tools/tests/*.tests.sh)
   app=(tools/tests/app-*.tests.mjs)
+  node=(tools/tests/*.test.mjs)
   if [ ${#shell[@]} -eq 0 ]; then echo "shell-glob=no suites matched tools/tests/*.tests.sh"; FAIL=1; fi
   if [ ${#app[@]} -eq 0 ]; then echo "app-glob=no suites matched tools/tests/app-*.tests.mjs"; FAIL=1; fi
+  if [ ${#node[@]} -eq 0 ]; then echo "node-glob=no suites matched tools/tests/*.test.mjs"; FAIL=1; fi
 
   run check-refs-tree bash tools/check-refs.sh
   settle check-refs-tree
@@ -113,6 +116,12 @@ else
     settle "$name"
   done
 
+  for f in ${node[@]+"${node[@]}"}; do
+    name="$(basename "$f" .test.mjs)"
+    run "$name" node --test "$f"
+    settle "$name"
+  done
+
   run skill-coverage bun test ./tools/tests/skill-coverage.test.ts
   settle skill-coverage
 
@@ -125,7 +134,7 @@ else
     b="$(basename "$f")"
     case "$b" in *.ps1) continue ;; esac
     case "$b" in *.test.* | *.tests.*) ;; *) continue ;; esac
-    case "$b" in *.tests.sh | app-*.tests.mjs | skill-coverage.test.ts) continue ;; esac
+    case "$b" in *.tests.sh | app-*.tests.mjs | *.test.mjs | skill-coverage.test.ts) continue ;; esac
     echo "unclaimed=$f"
     FAIL=1
   done

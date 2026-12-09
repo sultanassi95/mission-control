@@ -2,8 +2,8 @@
 #
 # The runner is tools/suites.sh, the same script a laptop runs: it finds suites
 # by glob, never listed here (a new tools/tests/*.tests.sh,
-# tools/tests/app-*.tests.mjs or tools/mods/* directory runs with no edit to
-# this file), prints `<suite>=<status>` on its own line, ends red after
+# tools/tests/app-*.tests.mjs, tools/tests/*.test.mjs or tools/mods/* directory
+# runs with no edit to this file), prints `<suite>=<status>` on its own line, ends red after
 # printing every line if any suite is red, and fails on a test file no runner
 # claims. This file only sets up the toolchains. Details: tools/README.md#suites.
 #
