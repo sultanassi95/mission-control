@@ -74,8 +74,9 @@ changes should never reach you silently.
   reading either as leading nowhere, while a path the engine answered as not
   there is still judged from the folder that holds it; the temp folder under its
   other macOS names, `/System/Volumes/Data/...`, `/.nofollow/...` and
-  `/.resolve/<n>/...` (read as the path after them, in any case), and any path
-  under `/.vol/` (a file id, which no text can place); a link made on the same
+  `/.resolve/<n>/...` (read as the path after them, in any case; a glob in that
+  prefix is caught because the temp shape is looked for after any expansion),
+  and any path under `/.vol/` (a file id, which no text can place); a link made on the same
   line that then reads it, when the source of `ln`, `gln`, `cp`, `mv` or
   `install` names the root, `/private`, `/tmp`, `/private/tmp`, a `claude-<uid>`,
   project or session folder as written, or lands there on disk from a folder the

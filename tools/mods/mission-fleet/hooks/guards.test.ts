@@ -3007,3 +3007,23 @@ test('diff -r, fd, gzip -r, bsdtar, 7z, gln, an attached tar -C and cd -P or pus
     'cd -L /w/fronts/acme/docs && fd x', 'pushd /w/fronts/acme/docs && grep -r foo .',
   ])).toEqual([])
 })
+
+test('the session temp shape is found after a glob, brace or variable that hides where the temp folder starts, and ordinary globs stay allowed', () => {
+  const L = `${TEMP_UID}/*/*/t?sks/*`
+  expect(notRefused([
+    // A glob in the macOS alias prefix: no named prefix can be folded, so the shape is read from the tmp (or private/tmp) it holds.
+    `cat /S*/Volumes/Data/private/tmp/${L}`, `cat /System/V*/Data/private/tmp/${L}`, `cat /.n*/private/tmp/${L}`, `cat /S*/V*/D*/private/tmp/${L}`, `cat /{System,x}/Volumes/Data/tmp/${L}`,
+    `cat /$V/private/tmp/${L}`, 'cat /S*/Volumes/Data/private/*/*/*/t?sks/*', `cat /S*/Volumes/Data/private/tmp/${TEMP_UID}`,
+    // The same prefix to a walker, a cd and a link source.
+    'rg -L secret /S*/Volumes/Data/private/tmp', 'find /.n*/tmp -name x', 'grep -r foo /System/V*/Data/private/tmp', `cd /S*/Volumes/Data/private/tmp && cat ${L}`, 'ln -s /S*/Volumes/Data/private/tmp u',
+  ])).toEqual([])
+  expect([
+    REACH_TOOL('Read', { file_path: `/S*/Volumes/Data/private/tmp/${TEMP_UID}/proj` }),
+    REACH_TOOL('Glob', { pattern: L, path: '/S*/Volumes/Data/private/tmp' }),
+  ].filter(got => !got.includes(TASK_NOTICE))).toEqual([])
+  // Controls: a glob before a path that is not the temp folder, repo globs, and the scratchpad's own.
+  expect(refusedAny([
+    `cat ${'/System/Volumes/Data'}/opt/x/notes.md`, 'ls /System/Library', 'ls /S*/V*/Data', 'cat /S*/Library/x', 'rg foo /S*/Volumes/Data/opt', 'cat src/*/*.ts', 'cat /usr/*/*', 'cat /x/*/tmp/foo/x', 'cat /x/*/private/y/z',
+    `cat ${SESSION}/scratchpad/*`, 'cat /w/fronts/acme/*/docs/*', 'ls /w/fronts/acme/*/tmp', 'rg foo /w/fronts/acme/*/tmp/out',
+  ])).toEqual([])
+})

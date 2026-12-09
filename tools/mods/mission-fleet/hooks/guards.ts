@@ -1781,25 +1781,57 @@ const TEMP_SLOTS: readonly (readonly string[])[] = [['private', 'tmp', 'uid', '*
 /** True when the first `upTo` segments of a path (all of them when it is shorter) can each be the slot at that place. */
 const slotsFit = (segs: readonly string[], slots: readonly string[], upTo: number) => segs.every((seg, i) => i >= upTo || segFits(seg, slots[i] as string))
 
+/** True when a segment holds a character that is neither a glob, a brace, a variable nor a comma, so it names something of its own (`t?p` does, `*` and `$T` do not). */
+const hasLiteral = (seg: string) => /[^*?[\]{}$,]/.test(seg)
+
+/**
+ * The places a path may start the session temp shape, other than the root. A glob, brace or variable before the shape
+ * (`/S*\/Volumes/Data/private/tmp/...`, a macOS name of the temp folder the text rules do not fold) hides where the
+ * temp folder starts, so the shape is looked for from each segment on, when a segment before it expands. It must open with
+ * a segment that names something of its own and fits the slot (`private` or `tmp`), so a bare glob after another glob
+ * (`src/*\/*`) is not taken for it.
+ */
+function shapeStarts(segs: readonly string[], slots: readonly string[]): number[] {
+  const first = slots[0] as string
+  const out: number[] = []
+  for (let i = 1; i < segs.length; i++) {
+    if (segs.slice(0, i).some(seg => EXPANDS.test(seg)) && hasLiteral(segs[i] as string) && segFits(segs[i] as string, first)) out.push(i)
+  }
+  return out
+}
+
 /**
  * True when the segments of an absolute path name, or can name once the shell expands them, the folder holding the task
  * output links or one inside it that holds them: `claude-<uid>`, a project folder, a session folder, or a glob, brace
  * or `$` segment in the folders from the temp folder down to the name directly under the session folder. A segment
- * that is a name no slot can hold (`/usr/*` or `/tmp/*.log`) leaves the path as another folder's.
+ * that is a name no slot can hold (`/usr/*` or `/tmp/*.log`) leaves the path as another folder's. The shape is read from
+ * the root, and from a later segment when an expansion before it hides where the temp folder starts (shapeStarts).
  */
 function namesLinkFolder(segs: readonly string[], guessed = false): boolean {
   return TEMP_SLOTS.some(slots => {
     const uid = slots.indexOf('uid')
-    if (segs.length <= uid || !slotsFit(segs, slots, uid + 3)) return false
-    if (segs.length > uid + 3 && !segs.slice(0, uid + 4).some(seg => EXPANDS.test(seg))) return false
-    // A guessed path is the temp folder plus a relative word, so a bare glob or variable there is not the uid folder: it must go on to the links' own folder.
-    return !guessed || !EXPANDS.test(segs[uid] as string) || (segs.length > uid + 3 && segFits(segs[uid + 3] as string, 'tasks'))
+    const from = (rest: readonly string[]) => {
+      if (rest.length <= uid || !slotsFit(rest, slots, uid + 3)) return false
+      if (rest.length > uid + 3 && !rest.slice(0, uid + 4).some(seg => EXPANDS.test(seg))) return false
+      // A guessed path is the temp folder plus a relative word, so a bare glob or variable there is not the uid folder: it must go on to the links' own folder.
+      return !guessed || !EXPANDS.test(rest[uid] as string) || (rest.length > uid + 3 && segFits(rest[uid + 3] as string, 'tasks'))
+    }
+    return from(segs) || shapeStarts(segs, slots).some(i => from(segs.slice(i)))
   })
 }
 
 /** True when the segments of an absolute path name, or can name once expanded, the root, `/private`, `/tmp` or `/private/tmp`: the folders a recursive reader walks down into the links. */
 function namesLinkRoot(segs: readonly string[]): boolean {
-  return TEMP_SLOTS.some(slots => segs.length <= slots.indexOf('uid') && slotsFit(segs, slots, segs.length))
+  return TEMP_SLOTS.some(slots => {
+    const uid = slots.indexOf('uid')
+    const folder = (rest: readonly string[]) => rest.length <= uid && slotsFit(rest, slots, rest.length)
+    // After an expansion that hides where the temp folder starts, only a path that ends in a `tmp` of its own names it.
+    const hidden = shapeStarts(segs, slots).some(i => {
+      const rest = segs.slice(i)
+      return folder(rest) && hasLiteral(rest[rest.length - 1] as string) && segFits(rest[rest.length - 1] as string, 'tmp')
+    })
+    return folder(segs) || hidden
+  })
 }
 
 /**
