@@ -2444,7 +2444,7 @@ test('a relative word on a Bash line is read from the folder the fleet follows t
 })
 
 test('an engine error that is not "not there" is refused as unanswered, and ENOENT, ENOTDIR and a link to nowhere keep the parent fallback (MC-218)', async ($, on) => {
-  portfolio(on, false, { fail: ['/p/fronts/fieldkit/locked'], notdir: ['/p/fronts/fieldkit/file.txt'], withheld: ['/p/fronts/fieldkit/withheld'] })
+  portfolio(on, false, { fail: ['/p/fronts/fieldkit/locked', '/p/fronts/fieldkit/ENOENT'], notdir: ['/p/fronts/fieldkit/file.txt'], withheld: ['/p/fronts/fieldkit/withheld'] })
   seed(on, { consoles: [FK] })
   on('agent.list', () => ({ value: [] }))
   on('tool.check', () => ({ decision: 'allow' as const }))
@@ -2453,7 +2453,8 @@ test('an engine error that is not "not there" is refused as unanswered, and ENOE
   expect((await bashBy($, 'cat /p/fronts/fieldkit/ghost/x.md')).decision).toBe('allow')
   expect((await bashBy($, 'cat /p/fronts/fieldkit/file.txt/x.md')).decision).toBe('allow')
   // Not answered: an OS refusal (EACCES), and an answer that places nothing for a path that is there.
-  for (const command of ['cat /p/fronts/fieldkit/locked/x.md', 'cat /p/fronts/fieldkit/withheld/x.md']) {
+  // A folder named ENOENT whose stat is refused: the message names the path, but it opens with EACCES, so it is not "not there".
+  for (const command of ['cat /p/fronts/fieldkit/locked/x.md', 'cat /p/fronts/fieldkit/withheld/x.md', 'cat /p/fronts/fieldkit/ENOENT/x.md']) {
     const refused = await bashBy($, command)
     expect(`${command} ${refused.decision}`).toBe(`${command} deny`)
     expect(refused.reason).toContain(NOTICE)

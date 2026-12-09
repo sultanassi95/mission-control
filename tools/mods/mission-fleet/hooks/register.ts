@@ -912,8 +912,10 @@ async function guardScope($: EngineInterface, c: Console, text: string, start: s
 /** True for the engine's answer that a path is not there: its `ENOENT`, or `ENOTDIR` when a folder on the way is a file. */
 function isNotThere(error: unknown): boolean {
   const code = (error as { code?: unknown } | undefined)?.code
-  const said = typeof code === 'string' ? code : String((error as { message?: unknown } | undefined)?.message ?? error)
-  return /\b(ENOENT|ENOTDIR)\b/.test(said)
+  if (typeof code === 'string') return code === 'ENOENT' || code === 'ENOTDIR'
+  // Without a code the message is the answer only when it opens with it, as Node's `ENOENT: ...` does: a message that
+  // names a path holding the word (a folder called ENOENT) is not one.
+  return /^(ENOENT|ENOTDIR)\b/.test(String((error as { message?: unknown } | undefined)?.message ?? error))
 }
 
 /**

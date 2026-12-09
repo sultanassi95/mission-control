@@ -1387,12 +1387,12 @@ function pinWalk(commands: Simple[], scope: string | undefined, start?: string):
     const { head, rest } = headOf(s)
     if (!head || head.dynamic || head.glob) continue
     const name = baseName(head.text)
-    if (name === 'cd' || name === 'pushd') {
+    if (name === 'cd') {
+      // Only a plain `cd <dir>` is followed. pushd, popd, cd -P and cd -L leave the folder unknown: pushd +1 rotates a stack
+      // the walk does not keep, and -P takes a `..` after a link from the link's target, which the walk folds as text.
       const joined = j === 0 || THEN.has((commands[j - 1] as Simple).sep)
-      // cd -P and cd -L take the folder as cd does (the disk is asked about the folder the walk reaches, where it lands).
-      const operands = rest.filter(w => w.text !== '--' && !/^-[PLe@]+$/.test(w.text))
-      const to = operands[0]
-      cwd = cwd !== undefined && to !== undefined && operands.length === 1 && joined && !['|', '|&', '&'].includes(s.sep) ? cdTo(cwd, to) : undefined
+      const to = rest[0]
+      cwd = cwd !== undefined && to !== undefined && rest.length === 1 && joined && !['|', '|&', '&'].includes(s.sep) ? cdTo(cwd, to) : undefined
       continue
     }
     const acts = name === 'find' ? rest.some(w => FIND_ACTIONS.has(w.text)) : CHANGES_FOLDERS.has(name)
@@ -1820,8 +1820,18 @@ function namesLinkFolder(segs: readonly string[], guessed = false): boolean {
   })
 }
 
+/** The first folders under which the temp folder sits by one of its names, so an expansion right after one of them may reach it. */
+const ROOT_FOLDERS = new Set(['system', 'volumes', 'private', 'tmp', '.vol', '.nofollow', '.resolve'])
+
 /** True when the segments of an absolute path name, or can name once expanded, the root, `/private`, `/tmp` or `/private/tmp`: the folders a recursive reader walks down into the links. */
 function namesLinkRoot(segs: readonly string[]): boolean {
+  // A folder above the temp folder under one of its names (the data volume's own mount, a link to `/` in /Volumes), a folder
+  // that is one of those names' first two segments with an expansion in it, or an expansion as the first folder.
+  const [a, b] = segs
+  if (a !== undefined && EXPANDS.test(a)) return true
+  if (a !== undefined && b !== undefined && ROOT_FOLDERS.has(a) && EXPANDS.test(b)) return true
+  if (a === 'system' && segs.length <= 2 && (b === undefined || b === 'volumes')) return true
+  if (a === 'volumes' && segs.length <= 2) return true
   return TEMP_SLOTS.some(slots => {
     const uid = slots.indexOf('uid')
     const folder = (rest: readonly string[]) => rest.length <= uid && slotsFit(rest, slots, rest.length)
@@ -1859,6 +1869,16 @@ function pathCandidates(text: string): string[] {
 }
 
 /**
+ * True when the first folder of an absolute path is, or can expand to, `.vol` (`/.vol`, `/{.vol,x}`, `/.v?l`, `/.vo[l]`,
+ * `/$V`): a name that starts with a literal dot and holds an expansion could be it, and so could a bare variable. The
+ * shell expands these where the text shows no `.vol`. A bare `*` does not match a dot name, so `/*` is not one.
+ */
+function firstSegmentCanBeVol(first: string): boolean {
+  const names = braceAlternatives(first) ?? [first]
+  return names.some(name => foldSegment(name) === '.vol' || name.startsWith('$') || (name.startsWith('.') && name.length > 1 && EXPANDS.test(name.slice(1))))
+}
+
+/**
  * True when a word names a session temp folder and leaves the task output links to the shell: the folder itself
  * (`/tmp/claude-<uid>`, a project folder or a session folder under it, which a recursive reader, a copy or an archive
  * walks into the links), or a glob, brace or `$` segment in a folder name from the temp folder down to the name directly
@@ -1872,7 +1892,7 @@ function namesSessionTemp(text: string, guessed = false): boolean {
     const n = normalisePath(c)
     const segs = n.split('/').filter(x => x !== '')
     // A path by file id (`/.vol/<device>/<inode>`) is no place the text can name, so a fleet agent may not name one.
-    if (segs[0] === '.vol' && n.startsWith('/')) return true
+    if (n.startsWith('/') && segs[0] !== undefined && firstSegmentCanBeVol(segs[0])) return true
     return n.startsWith('/') ? namesLinkFolder(segs, guessed) : expandedHeadReachesLinks(segs)
   })
 }

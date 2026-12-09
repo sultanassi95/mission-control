@@ -2989,7 +2989,7 @@ test('a path by file id under /.vol is refused to a fleet agent in any spelling,
   ].filter(got => !got.includes(TASK_NOTICE))).toEqual([])
 })
 
-test('diff -r, fd, gzip -r, bsdtar, 7z, gln, an attached tar -C and cd -P or pushd into the temp folder are read as their plainer forms are', () => {
+test('diff -r, fd, gzip -r, bsdtar, 7z, gln and an attached tar -C are read as their plainer forms are, and pushd or cd -P into the temp folder reads a relative word from it', () => {
   const L = `${TEMP_UID}/*/*/tasks/*`
   expect(notRefused([
     'diff -rN /private/tmp /w/fronts/acme/docs', 'diff -r /tmp docs', 'diff --recursive /private/tmp docs', 'diff -Naur docs /tmp',
@@ -2997,8 +2997,8 @@ test('diff -r, fd, gzip -r, bsdtar, 7z, gln, an attached tar -C and cd -P or pus
     'bsdtar -chf o.tar /private/tmp', 'bsdtar -cf o.tar /tmp', '7z a o.7z /private/tmp', '7za a o.7z /tmp',
     'gln -s /private/tmp u', `gln -s /tmp u && cat u/${L}`, 'gln -s $T u',
     `tar -C/private/tmp -chf o.tar ${TEMP_UID}`, 'bsdtar -C/tmp -cf o.tar x', 'tar -xC/tmp -f a.tar', 'tar -cf o.tar -C /private/tmp x',
-    `cd -P /private/tmp && cat ${L}`, 'cd -P /private/tmp && rg -L secret', 'cd -L /tmp && find .', 'cd -- /tmp && rg foo', 'cd -P /private/tmp && fd secret',
-    'pushd /private/tmp && rg -L secret', 'pushd /tmp && grep -r foo .', `pushd /private/tmp && cat ${L}`, `pushd /private/tmp > /dev/null && cat ${L}`,
+    // pushd and cd -P leave the folder unknown, so a relative word is read from the temp folder too.
+    `cd -P /private/tmp && cat ${L}`, `cd -L /tmp && cat ${L}`, `pushd /private/tmp && cat ${L}`, `pushd /private/tmp > /dev/null && cat ${L}`,
   ])).toEqual([])
   // Controls: the same programs over ordinary folders, and the plain forms that are not walks.
   expect(refusedAny([
@@ -3023,7 +3023,59 @@ test('the session temp shape is found after a glob, brace or variable that hides
   ].filter(got => !got.includes(TASK_NOTICE))).toEqual([])
   // Controls: a glob before a path that is not the temp folder, repo globs, and the scratchpad's own.
   expect(refusedAny([
-    `cat ${'/System/Volumes/Data'}/opt/x/notes.md`, 'ls /System/Library', 'ls /S*/V*/Data', 'cat /S*/Library/x', 'rg foo /S*/Volumes/Data/opt', 'cat src/*/*.ts', 'cat /usr/*/*', 'cat /x/*/tmp/foo/x', 'cat /x/*/private/y/z',
+    `cat ${'/System/Volumes/Data'}/opt/x/notes.md`, 'ls /System/Library', 'ls /S*/V*/Data', 'cat /S*/Library/x', 'cat src/*/*.ts', 'cat /usr/*/*', 'cat /x/*/tmp/foo/x', 'cat /x/*/private/y/z',
     `cat ${SESSION}/scratchpad/*`, 'cat /w/fronts/acme/*/docs/*', 'ls /w/fronts/acme/*/tmp', 'rg foo /w/fronts/acme/*/tmp/out',
   ])).toEqual([])
+})
+
+// ---- pushd and cd -P leave the folder unknown; walkers above the temp folder; /.vol by expansion (MC-218) ----
+
+// api is the pin; /w/fronts/globex/l is a link to a folder of acme, so `..` after it goes to a different parent on disk than as text.
+const PUSH_DISK = fakeDisk([...ACME_DISK, '/w/fronts/acme/api', '/w/evil', '/tmp/evil'], { ...ACME_LINKS, '/w/fronts/globex/l': '/w/fronts/acme/sub' })
+const PUSH = (cmd: string) => LANDS(cmd, PUSH_DISK)
+const SWAP = 'rm -rf api && ln -s /w/evil api && git -C /w/fronts/acme/api push origin feat/mc-1'
+
+test('pushd, cd -P and cd -L are not followed as a textual cd, so a folder change after one cannot be placed and the pin check refuses it', () => {
+  const UNREAD = 'a relative path from a folder the guard cannot read'
+  const lines = [
+    `pushd /w/fronts/acme && pushd /tmp/evil && pushd +1 && ${SWAP}`,
+    `cd -P /w/fronts/globex/l/.. && ${SWAP}`,
+    `cd -P /w/fronts/globex/l && cd .. && ${SWAP}`,
+    `cd -L /w/fronts/globex/l && cd .. && ${SWAP}`,
+    `pushd /w/fronts/acme && popd && ${SWAP}`,
+  ]
+  expect(lines.filter(cmd => PUSH(cmd) === undefined).map(cmd => `${cmd} -> allowed`)).toEqual([])
+  // After cd -P the folder is unknown, so the rm that follows is refused as unplaceable; after pushd it is refused for its own operand.
+  expect(lines.filter(cmd => cmd.startsWith('cd -') && !(PUSH(cmd) ?? '').includes(UNREAD)).map(cmd => `${cmd} -> ${PUSH(cmd) ?? 'allowed'}`)).toEqual([])
+  // The instrument: the push alone is not refused, and the same swap after a plain cd is refused for the folder it changes, not for being unplaceable.
+  expect(PUSH('git -C /w/fronts/acme/api push origin feat/mc-1')).toBeUndefined()
+  expect(PUSH(`cd /w/fronts/acme && ${SWAP}`)).toContain(CHANGES)
+  // The read rule loses the folder the same way: a relative word is read from the temp folder too.
+  const L = `${TEMP_UID}/*/*/t?sks/*`
+  expect(notRefused([`pushd /private/tmp && pushd /w/fronts/acme && pushd +1 && cat ${L}`, `cd -P /private/tmp && cd -P /w/fronts/acme && cat ${L}`])).toEqual([])
+})
+
+test('a walker rooted at a folder above the temp folder under any of its names is refused, and ordinary roots stay allowed', () => {
+  expect(notRefused([
+    'rg -L secret /System', 'rg -L secret /System/Volumes', 'rg -L secret /System/Volumes/Data', 'rg -L secret /System/Volumes/Data/private', 'rg -L secret /Volumes', 'rg -L secret /Volumes/Mac',
+    'find -L /Volumes -path x -exec cat {} +', 'tar -chf o.tar /System/Volumes', 'grep -r secret /System', 'cp -R /Volumes d',
+    // An expansion in the first two segments of a root: the folder it names is not in the text.
+    'rg -L secret /S*/Volumes/Data', 'rg -L secret /.n*', 'rg -L secret /{.vol,x}/16777232/2/private', 'rg -L secret /S*/Volumes/Data/private', 'grep -r secret /System/V*/Data',
+    'rg -L secret /{System,x}/Volumes/Data', 'rg -L x /Volumes/*/private', 'find /.v?l/16777232/2/private -type l -exec cat {} +', 'rg -L x /$V/private', 'rg -L x /private/*',
+  ])).toEqual([])
+  // Controls: other roots, repository and scratchpad walkers, and an ordinary reader naming the same folders.
+  expect(refusedAny([
+    'rg foo /usr/local/include', 'rg foo /System/Library', 'rg foo /Volumes/Mac/opt/x/proj', 'rg foo /w/fronts/acme/docs', 'find /usr/*/include -name x', 'rg foo /w/*/docs', `rg foo ${SESSION}/scratchpad`,
+    'ls /System', 'ls /Volumes', 'cat /System/Library/x', 'ls /System/Volumes', 'grep -r foo docs', 'find . -name x',
+  ])).toEqual([])
+})
+
+test('a first folder that can expand to .vol is refused in any spelling, and a bare star, which matches no dot name, is not', () => {
+  const L = `${TEMP_UID}/*/*/t?sks/*`
+  expect(notRefused([
+    `cat /{.vol,x}/16777232/84210840/${L}`, `cat /.v?l/16777232/84210840/${L}`, `cat /.vo[l]/16777232/84210840/${L}`, `cat /$V/16777232/84210840/${L}`, `V=.vol; cat /$V/16777232/84210840/${L}`,
+    'rg -L secret /{.vol,x}/16777232/84210840', 'grep -r secret /.v?l/16777232/2', 'ls /.v*/1/2', 'cat /{x,.vol}/1/2', 'cat /{.v,x}ol/1/2', 'cd /.vo*/1/2',
+  ])).toEqual([])
+  expect(REACH_TOOL('Read', { file_path: '/.v?l/1/2/x' })).toContain(TASK_NOTICE)
+  expect(refusedAny(['ls /*', 'cat /*/docs', 'ls /.nofollow/private', 'cat /.vol-notes/x', 'cat /.gitignore', 'cat /{a,b}/x'])).toEqual([])
 })
