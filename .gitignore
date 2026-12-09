@@ -11,6 +11,8 @@
 !/LICENSE
 # this repository's own review standard, the first one /standards-adopt derives
 !/REVIEW.md
+# the registry of shipped fixes that tools/witness.sh re-proves on every run
+!/witness.json
 # the README's banner, icons and app screenshots
 !/docs/
 !/.gitignore

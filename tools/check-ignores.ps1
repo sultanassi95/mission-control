@@ -80,6 +80,8 @@ $mustTrack = @(
   "LIFTOFF.md",
   "CHANGELOG.md",
   "LICENSE",
+  # the registry tools/witness.sh verifies, a tracked root file
+  "witness.json",
   ".gitignore"
 )
 

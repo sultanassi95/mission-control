@@ -6,7 +6,25 @@ changes should never reach you silently.
 
 ## Unreleased (pre-publish)
 
-- 2026-12-07 (latest): the schema, the templates and the three fence parsers
+- 2026-12-09 (latest): a witness registry re-proves shipped fixes on every
+  gauntlet run (MC-051). `witness.json` at the repository root lists each fix
+  as a marker, a file and a text that must stay present, with its ticket;
+  `tools/witness.sh verify` names each fix whose marker is gone in a `RED:` line
+  and exits 1, and `REVIEW.md` runs it, so the gauntlet goes red when a later
+  change deletes an earlier fix. A file the run cannot read, a symlink, a
+  repeated id and a row whose fields are not strings are red, never green.
+  `register` refuses a marker absent from the file at HEAD, a marker that
+  matches more than once, a marker already in the file at the base commit, which
+  is the parent of the oldest commit that names the ticket unless `--base` gives
+  one, so it works on a history the fix was squashed into, and a marker that no
+  commit naming the ticket added after that base. `retire` moves a fix out of
+  verification and keeps it, with a date and a reason, under `retired`. Three
+  shipped fixes are registered (MC-193's indented-row rule, and the call sites
+  of MC-188's shell pin and MC-192's closed-once match, which replaced their
+  definition rows because a definition stays present when its call is deleted).
+  The suite `tools/tests/witness.tests.sh` is picked up by `tools/suites.sh`, so
+  CI runs it. `.gitignore` and `check-ignores.ps1` track `witness.json`.
+- 2026-12-07: the schema, the templates and the three fence parsers
   agree with the checks MC-193 added (MC-193, close of the epic). The record
   schema gains The principles record (Findings, Verdict, Notes for
   orchestrator, taken by the principles pass, a specialty lens and a security
