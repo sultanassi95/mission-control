@@ -42,10 +42,11 @@ test('the controller prompt says an answered, checked-off or dismissed item is c
 test('the controller prompt has each decision marked founder or engineering, names an example of each, and sends a Flight step as flight: (MC-175)', () => {
   expect(CONTROLLER_PROMPT).toContain('where <audience> is "founder" or "engineering"')
   expect(CONTROLLER_PROMPT).toContain('"founder:" is the founder\'s: product, strategy, money, risk, and anything irreversible or outward-facing')
-  expect(CONTROLLER_PROMPT).toContain('"engineering:" is how the work is built: merge order, removing a worktree, where an endpoint reads from')
+  expect(CONTROLLER_PROMPT).toContain('"engineering:" is how the work is built: removing a worktree, where an endpoint reads from')
   expect(CONTROLLER_PROMPT).toContain('the founder is never asked one')
+  expect(CONTROLLER_PROMPT).toContain('name money, a merge, a push to a base or deploy branch, a deploy, a deletion, a credential, production or a message to a third party goes to the founder whatever its marker')
   expect(CONTROLLER_PROMPT).toContain('An unmarked decision is read as engineering and goes to Flight alone, so mark every founder decision "founder:"')
-  expect(CONTROLLER_PROMPT).toContain('- engineering: Merge #12 before #13? | 1) Yes:')
+  expect(CONTROLLER_PROMPT).toContain('- engineering: Where does the endpoint read its rows from? | 1) The replica:')
   expect(CONTROLLER_PROMPT).toContain('- founder: Spend $40 a month on the paid tier? | 1) Yes:')
   expect(CONTROLLER_PROMPT).toContain('A step Flight runs (a rebuild, an import, a search) starts "flight:"')
   expect(CONTROLLER_PROMPT).toContain('A line with no "flight:" is the founder\'s.')

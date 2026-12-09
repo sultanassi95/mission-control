@@ -215,23 +215,29 @@ export function nextForFlight(items: readonly PollItem[], now: number, seats: re
 }
 
 /**
- * What an unmarked question names, when it names one of the things that are the founder's: money, a merge or
- * a third party. Not a verdict: Flight's prompt lists such a question as "may be founder-kind" and Flight decides.
+ * What a text names, when it names one of the irreversible or outward-facing things that are the founder's: money, a
+ * merge, a push to a base or deploy branch, a deploy, a deletion, a credential, production, or a message to a third
+ * party. A decision or to-do that names one goes to the founder whatever its marker (decisionAudience, todoAudience).
  */
-export function mayBeFounderKind(text: string): string | undefined {
+export function founderKind(text: string): string | undefined {
   const names: string[] = []
   if (/\$\s?\d|\b(?:money|budget|spend|spending|cost|costs|price|pricing|pay|paid|payment|billing|invoice|purchase|refund|subscription)\b/i.test(text)) names.push('money')
-  if (/\bmerg(?:e|es|ed|ing)\b/i.test(text)) names.push('a merge')
-  if (/\b(?:third[- ]party|customer|vendor|partner|email|slack|publish|announce)\b/i.test(text)) names.push('a third party')
+  if (/\bmerg(?:e|es|ing)\b/i.test(text)) names.push('a merge')
+  if (/\bforce[- ]push\w*|\bpush(?:es|ing)?\b[^?.|]{0,40}\b(?:main|master|base|deploy|release|prod|production)\b/i.test(text)) names.push('a push to a base or deploy branch')
+  if (/\bdeploy(?:s|ed|ing|ment|ments)?\b/i.test(text)) names.push('a deploy')
+  if (/\b(?:delet(?:e|es|ing)|destroy(?:s|ing)?|wipe|purge|drop(?:ping)?\s+(?:the\s+)?(?:table|database|db|bucket|branch|index))\b/i.test(text)) names.push('a deletion')
+  if (/\b(?:api[- ]?keys?|access keys?|private keys?|ssh keys?|tokens?|secrets?|passwords?|credentials?)\b/i.test(text)) names.push('a credential')
+  if (/\bprod(?:uction)?\b/i.test(text)) names.push('production')
+  if (/\b(?:third[- ]party|customers?|vendors?|partners?|emails?|slack|publish(?:es|ing)?|announce\w*|tweet\w*|post(?:ing)? to)\b/i.test(text)) names.push('a third party')
   return names.length ? names.join(', ') : undefined
 }
 
 /**
  * What Flight is told about the engineering items: decide each itself and never ask the founder. A question is
  * answered with `/console answer <id> <n|text>` (an option's number, or words) and a to-do Flight ran is closed with
- * `/console done <id>`. A question that carried no marker and names money, a merge or a third party is listed as
- * "may be founder-kind": Flight then decides whether it is the founder's, and asks it as any question (AskUserQuestion,
- * header its id) when it is.
+ * `/console done <id>`. An item that names an irreversible or outward-facing action never arrives here: it is routed to the
+ * founder when it is filed (founderKind). One that is still the founder's by Flight's own judgment is asked with
+ * AskUserQuestion, header its id.
  */
 export function decidePrompt(batch: readonly PollItem[]): string {
   const n = batch.length
@@ -241,8 +247,7 @@ export function decidePrompt(batch: readonly PollItem[]): string {
     "Decide from the repository, the spoke and the Controllers' records. If a question needs another Controller's work, call that Controller. An item that is a product, strategy, money, risk or outward-facing question is the founder's: ask it with AskUserQuestion (header exactly its id) instead of deciding it.",
   ]
   for (const p of batch) {
-    const flag = p.kind === 'question' && p.unmarked ? mayBeFounderKind(p.title) : undefined
-    lines.push('', `id ${p.id} (${p.from}${p.urgent ? ', urgent' : ''}${p.kind === 'todo' ? ', to-do for Flight' : ''}): ${p.title}${flag ? ` [may be founder-kind: the Controller did not mark it and it names ${flag}]` : ''}`)
+    lines.push('', `id ${p.id} (${p.from}${p.urgent ? ', urgent' : ''}${p.kind === 'todo' ? ', to-do for Flight' : ''}): ${p.title}`)
     if (p.kind !== 'todo') optionsOf(p).forEach((o, k) => lines.push(`  ${k + 1}) ${o.label}${o.does ? `: ${o.does}` : ''}`))
   }
   return lines.join('\n')
@@ -359,7 +364,7 @@ export type Decision = {
   question: string
   options: DecisionOption[]
   urgent?: true
-  /** The marker the line carried (`founder:` or `engineering:`); absent when it carried none, and decisionAudience reads that as UNMARKED_AUDIENCE. */
+  /** The audience the line's markers name (a founder marker wins over an engineering one); absent when it carried none, and decisionAudience reads that as UNMARKED_AUDIENCE. */
   audience?: Audience
 }
 
@@ -379,22 +384,56 @@ export const STORED_AUDIENCE: Audience = 'founder'
 const AUDIENCE_MARK = /^(founder|engineering|flight)\s*:\s*/i
 /** Any marker a decision line opens with: the audience words and `urgent`. */
 const LINE_MARK = /^(urgent|founder|engineering|flight)\s*:\s*/i
-const markedAudience = (word: string): Audience => (word.toLowerCase() === 'founder' ? 'founder' : 'engineering')
 
-/** The audience a decision is recorded with: its marker, else UNMARKED_AUDIENCE. */
-export function decisionAudience(d: Pick<Decision, 'audience'>): Audience {
+/**
+ * The markers opening a line, read from its head: at most one `urgent:` and two audience words, in any order. What
+ * follows is the text, so a marker word later in a question is part of the question. A founder word among the audience
+ * words makes the audience the founder's: a line cannot say both and be taken as Flight's.
+ */
+function readMarks(line: string, marks: RegExp): { rest: string; urgent: boolean; audience?: Audience } {
+  let rest = line.trim()
+  let urgent = false
+  const words: string[] = []
+  for (let m = marks.exec(rest); m; m = marks.exec(rest)) {
+    const word = (m[1] ?? '').toLowerCase()
+    if (word === 'urgent') {
+      if (urgent) break
+      urgent = true
+    } else {
+      if (words.length >= 2) break
+      words.push(word)
+    }
+    rest = rest.slice(m[0].length)
+  }
+  return { rest, urgent, ...(words.length ? { audience: words.includes('founder') ? ('founder' as const) : ('engineering' as const) } : {}) }
+}
+
+/**
+ * The audience a decision is recorded with. The founder's when its marker says so, or when its question or an option's
+ * label names an irreversible or outward-facing action (founderKind), whatever the marker; otherwise its marker,
+ * else UNMARKED_AUDIENCE.
+ */
+export function decisionAudience(d: Pick<Decision, 'question' | 'options' | 'audience'>): Audience {
+  if (d.audience === 'founder' || founderKind([d.question, ...d.options.map(o => o.label)].join(' '))) return 'founder'
   return d.audience ?? UNMARKED_AUDIENCE
 }
 
 /**
- * A to-do line with its marker taken off. A to-do is the founder's unless its line opens with `flight:` or
- * `engineering:`: a line that only mentions Flight stays the founder's, so a to-do is never taken from the
- * founder by a word in its middle. (A question with no marker is the Controller's engineering question;
- * a to-do with none stays the founder's, since a to-do is by its own definition a step only the founder can take.)
+ * A to-do line with its markers taken off. A to-do is the founder's unless its line opens with `flight:` or
+ * `engineering:` and names no irreversible or outward-facing action (founderKind): a line that only mentions Flight
+ * stays the founder's, so a to-do is never taken from the founder by a word in its middle. (A question with no marker
+ * is the Controller's engineering question; a to-do with none stays the founder's, since a to-do is by its own
+ * definition a step only the founder can take.)
  */
 export function todoAudience(text: string): { audience: Audience; text: string } {
-  const m = AUDIENCE_MARK.exec(text.trim())
-  return m ? { audience: markedAudience(m[1] ?? ''), text: text.trim().slice(m[0].length) } : { audience: 'founder', text }
+  const { rest, audience } = readMarks(text, AUDIENCE_MARK)
+  if (audience === undefined) return { audience: 'founder', text }
+  return { audience: audience === 'engineering' && !founderKind(rest) ? 'engineering' : 'founder', text: rest }
+}
+
+/** The audience of a stored item once a report lists its line again: the founder's stays the founder's, and a founder line raises an engineering item. */
+export function audienceAfterRelist(stored: Pick<PollItem, 'audience'>, listed: Audience): Audience {
+  return routeOf(stored) === 'founder' || listed === 'founder' ? 'founder' : 'engineering'
 }
 
 /** Where a poll item goes: the founder, or Flight alone. The one place the stored audience is read. */
@@ -452,15 +491,9 @@ export function parseDecision(text: string): Decision {
     })
     .filter(o => o.label)
     .slice(0, MAX_OPTIONS)
-  // Markers open the line in either order: `urgent: founder: <question>` or `founder: urgent: <question>`.
-  let question = head.trim()
-  let urgent = false
-  let audience: Audience | undefined
-  for (let m = LINE_MARK.exec(question); m; m = LINE_MARK.exec(question)) {
-    question = question.slice(m[0].length)
-    if (m[1]?.toLowerCase() === 'urgent') urgent = true
-    else audience ??= markedAudience(m[1] ?? '')
-  }
+  const marks = readMarks(head, LINE_MARK)
+  const question = marks.rest
+  const { urgent, audience } = marks
   return { question: clip(question, QUESTION_MAX), options: options.length >= 2 ? options : [], ...(urgent ? { urgent: true as const } : {}), ...(audience ? { audience } : {}) }
 }
 

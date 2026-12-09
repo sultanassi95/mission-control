@@ -12,7 +12,7 @@ import type { Run as ProtectionRun } from './protection'
 import { workflowCheck } from './workflow'
 import { fleetSelfApproval, isRelayedVerb, protectedFromSpoke, leadingCd, registersWorktree, RELAY_TTL, shellAfter, splitRelayCode, spendRelayCode, toolRefusal, unpinnedGitGh } from './guards'
 import type { CloneScope, RelayCodes } from './guards'
-import { advisoryText, answerWord, askPrompt, asSlots, callSignOf, choiceOf, decidePrompt, decisionAudience, decisionText, dependentsOf, freeSign, isAsked, isNothing, liveSeat, matchAnswers, migratePoll, newTodos, nextAsks, nextForFlight, optionsOf, outcomeText, parseReport, parseStatus, placeSlots, plainReason, POLL_ID, pollId, prSignature, prsIn, routeOf, sameItem, todoAudience } from './loops'
+import { advisoryText, answerWord, askPrompt, audienceAfterRelist, asSlots, callSignOf, choiceOf, decidePrompt, decisionAudience, decisionText, dependentsOf, freeSign, isAsked, isNothing, liveSeat, matchAnswers, migratePoll, newTodos, nextAsks, nextForFlight, optionsOf, outcomeText, parseReport, parseStatus, placeSlots, plainReason, POLL_ID, pollId, prSignature, prsIn, routeOf, sameItem, todoAudience } from './loops'
 import { ACTIVE_STATUS, claimsSign, holdsSeat, isLive, isStaffing, listState, seatFlags, signsTaken, stoodDownOf, withoutGone } from './seats'
 import type { StoredPollItem } from './loops'
 import type { Role as GuardRole } from './guards'
@@ -1189,7 +1189,7 @@ async function recordReport($: EngineInterface, agentId: string, answer: string)
   const at = new Date().toISOString()
   const base = { at, from: c.callSign, agentId, detail: answer.trim(), state: 'open' as const }
   // Each question and to-do carries who reads it. A legacy blocked line and an advisory carry none, and read as the founder's.
-  if (report.decisions) for (const d of report.decisions) items.push({ ...base, kind: 'question', title: d.question, ...(d.options.length ? { options: d.options } : {}), ...(d.urgent ? { urgent: true as const } : {}), audience: decisionAudience(d), ...(d.audience ? {} : { unmarked: true as const }) })
+  if (report.decisions) for (const d of report.decisions) items.push({ ...base, kind: 'question', title: d.question, ...(d.options.length ? { options: d.options } : {}), ...(d.urgent ? { urgent: true as const } : {}), audience: decisionAudience(d) })
   else if (report.todos === undefined && report.notes === undefined && !isNothing(report.blocked)) items.push({ ...base, kind: 'gate', title: report.blocked ?? '' })
   for (const t of report.todos ?? []) {
     const to = todoAudience(t)
@@ -1232,13 +1232,9 @@ async function recordReport($: EngineInterface, agentId: string, answer: string)
       if (again) {
         const options = again.options && JSON.stringify(again.options) !== JSON.stringify(p.options ?? []) ? { options: again.options } : {}
         const urgent = again.urgent && !p.urgent ? { urgent: true as const } : {}
-        // A line that now carries a marker sets who reads the item; a line that carries none leaves it as it was.
-        const marked = !again.unmarked && again.audience !== undefined
-        const audience = marked && again.audience !== p.audience ? { audience: again.audience } : {}
-        const nowMarked = marked && p.unmarked === true
-        if (!Object.keys(options).length && !Object.keys(urgent).length && !Object.keys(audience).length && !nowMarked) return p
-        const { unmarked, ...marks } = p
-        return { ...(nowMarked ? marks : p), ...options, ...urgent, ...audience }
+        // An item the founder reads stays the founder's however the new line is marked; a founder line raises an engineering one.
+        const audience = again.audience !== undefined && audienceAfterRelist(p, again.audience) !== routeOf(p) ? { audience: audienceAfterRelist(p, again.audience) } : {}
+        return Object.keys(options).length || Object.keys(urgent).length || Object.keys(audience).length ? { ...p, ...options, ...urgent, ...audience } : p
       }
       return replacing && replaces(p) ? { ...p, state: 'superseded' as const } : p
     })

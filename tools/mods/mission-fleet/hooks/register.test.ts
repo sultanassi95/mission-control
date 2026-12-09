@@ -194,14 +194,30 @@ test('a controller-type spawn that does not come from the console is refused', a
   expect(reached).toBe(false)
 })
 
-test('checking off a to-do is the founder\'s: refused through Flight\'s tool, answered for a typed command', async ($, on) => {
+test('checking off a founder to-do is the founder\'s: refused through Flight\'s tool and an sdk call, done for a typed command; an unknown id is named as unknown', async ($, on) => {
   portfolio(on)
-  const viaTool = await $.tool.call({ tool: 'mcp__mission-fleet__console', args: 'done FI1' } as Parameters<Engine['tool']['call']>[0])
+  turnCore(on)
+  const clock = mock.clock(on, { now: Date.parse(ASKED_AT) })
+  const polls = pollWrites(on)
+  const sent: string[] = []
+  on('session.send', (_$, e) => {
+    sent.push(e.text)
+    return { isDelivered: true }
+  })
+  seed(on, { consoles: [MC] })
+  // A real founder to-do: a report's unmarked for-you-to-do line.
+  await reportEnds($, clock, 'a1', 'state: built\nnext: wait\nfor you to do:\n- Close PR #31 https://github.com/o/r/pull/31')
+  expect((polls.at(-1) ?? []).map(p => `${p.id} ${p.kind} ${p.audience} ${p.state}`)).toEqual(['MI1 todo founder open'])
+  const viaTool = await $.tool.call({ tool: 'mcp__mission-fleet__console', args: 'done MI1' } as Parameters<Engine['tool']['call']>[0])
   expect(JSON.stringify(viaTool)).toContain('founder')
-  const typed = await $.command.run({ command: 'console', args: 'done FI1', origin: { kind: 'composer' } } as Parameters<Engine['command']['run']>[0])
-  expect(typed.text).toContain('No poll item FI1')
-  const unknown = await $.command.run({ command: 'console', args: 'done FI1', origin: { kind: 'sdk' } } as Parameters<Engine['command']['run']>[0])
-  expect(unknown.text).toContain('founder')
+  const viaSdk = await $.command.run({ command: 'console', args: 'done MI1', origin: { kind: 'sdk' } } as Parameters<Engine['command']['run']>[0])
+  expect(viaSdk.text).toContain('founder')
+  expect(sent).toEqual([])
+  expect((polls.at(-1) ?? []).find(p => p.id === 'MI1')?.state).toBe('open')
+  expect(JSON.stringify(await $.tool.call({ tool: 'mcp__mission-fleet__console', args: 'done ZZ9' } as Parameters<Engine['tool']['call']>[0]))).toContain('No poll item ZZ9')
+  const typed = await $.command.run({ command: 'console', args: 'done MI1', origin: { kind: 'composer' } } as Parameters<Engine['command']['run']>[0])
+  expect(typed.text).toBe('MI1 done; MISSION-CONTROL was told.')
+  expect(sent).toEqual(['The founder checked off your to-do MI1: Close PR #31 https://github.com/o/r/pull/31'])
   expect((await run($, 'poll')).text).toContain('Nothing is waiting on the founder')
   // The verbs that answered on the Poll are gone: Flight asks each question itself.
   for (const verb of ['go FI1', 'nogo FI1', 'decide FI1 1', 'retry FI1']) expect((await person($, verb)).text).toContain('Usage:')
@@ -2727,8 +2743,6 @@ test('an unmarked question goes to Flight alone, a founder question to the found
     'MI4 todo engineering: Rebuild the index',
     'MI5 todo founder: Close PR #31 https://github.com/o/r/pull/31',
   ])
-  // Only the question that carried no marker is flagged as unmarked.
-  expect(items.filter(p => p.unmarked).map(p => p.id)).toEqual(['MI1'])
   const routes = audit.filter(l => l.includes('\troute\t')).map(l => l.split('\t').slice(2).join(' '))
   expect(routes).toEqual(['MI1 engineering', 'MI2 founder', 'MI3 engineering', 'MI4 engineering', 'MI5 founder'])
   // The founder is alerted to the one question and the one to-do that are theirs, and to nothing else.
@@ -2780,17 +2794,36 @@ test('only engineering questions: Flight is handed them to decide, the founder i
   expect(listed).toContain('MI1  MISSION-CONTROL  question: Where does the endpoint read its rows from?')
 })
 
-test('an unmarked question that names a merge is flagged may be founder-kind in Flight\'s prompt; the same words marked engineering are not', async ($, on) => {
+test('a question marked engineering that names a merge, and a flight: to-do naming a deploy, go to the founder: absent from Flight\'s engineering prompt, present in the founder\'s', async ($, on) => {
   portfolio(on)
   turnCore(on)
   const clock = mock.clock(on, { now: Date.parse(ASKED_AT) })
+  const audit = auditLines(on)
+  const polls = pollWrites(on)
   const prompts = submitted(on)
   seed(on, { consoles: [MC] })
-  await reportEnds($, clock, 'a1', 'state: planned\ndecisions:\n- Merge #12 before #13? | 1) Yes: it holds the schema | 2) No: order is free\n- engineering: Merge #14 before #15? | 1) Yes: y | 2) No: n\nnext: wait')
+  await reportEnds($, clock, 'a1', 'state: planned\ndecisions:\n- engineering: Merge the epic PR? | 1) Yes: now | 2) No: later\n- engineering: Where does the endpoint read its rows from? | 1) The replica: cheap | 2) The primary: fresh\nfor you to do:\n- flight: Deploy the engine to production\nnext: wait')
+  expect((polls.at(-1) ?? []).map(p => `${p.id} ${p.audience}`)).toEqual(['MI1 founder', 'MI2 engineering', 'MI3 founder'])
+  expect(audit.filter(l => l.includes('\troute\t')).map(l => l.split('\t').slice(2).join(' '))).toEqual(['MI1 founder', 'MI2 engineering', 'MI3 founder'])
+  expect(prompts).toHaveLength(1)
   const text = prompts[0] ?? ''
-  expect(text).toContain('Merge #12 before #13? [may be founder-kind: the Controller did not mark it and it names a merge]')
-  expect(text).toContain('Merge #14 before #15?')
-  expect(text).not.toContain('Merge #14 before #15? [may be founder-kind')
+  const at = text.indexOf('A Controller asks the founder a question')
+  expect(at).toBeGreaterThan(0)
+  // What Flight decides holds only the endpoint question; the merge question is asked of the founder.
+  expect(text.slice(0, at)).toContain('id MI2 (MISSION-CONTROL)')
+  expect(text.slice(0, at)).not.toContain('Merge the epic PR?')
+  expect(text.slice(0, at)).not.toContain('Deploy the engine')
+  expect(text.slice(at)).toContain('id MI1 (MISSION-CONTROL): Merge the epic PR?')
+  expect(text.slice(at)).toContain('one AskUserQuestion call')
+  // The deploy to-do is the founder's: alerted and listed above Flight's section.
+  const alerts = audit.filter(l => l.includes('\talert\t'))
+  expect(alerts).toHaveLength(2)
+  expect(alerts[0]).toContain('MISSION-CONTROL asks you a question')
+  expect(alerts[1]).toContain('MISSION-CONTROL left you a to-do')
+  const listed = (await person($, 'poll')).text ?? ''
+  const forFlight = listed.indexOf('For Flight (engineering')
+  expect(listed.slice(0, forFlight)).toContain('MI3  MISSION-CONTROL  todo: Deploy the engine to production')
+  expect(listed.slice(forFlight)).not.toContain('Deploy the engine')
 })
 
 test('an item stored before the audience field is still asked of the founder as one AskUserQuestion call', async ($, on) => {
@@ -2809,20 +2842,22 @@ test('an item stored before the audience field is still asked of the founder as 
   expect(prompts[0]).not.toContain('engineering')
 })
 
-test('a re-listed question takes the marker it now carries, and keeps its audience when the new line carries none', async ($, on) => {
+test('a re-listed question is raised to the founder by a founder line, and is never lowered to Flight by a later engineering or unmarked line', async ($, on) => {
   portfolio(on)
   turnCore(on)
   const clock = mock.clock(on, { now: Date.parse(ASKED_AT) })
   const polls = pollWrites(on)
   submitted(on)
-  seed(on, { poll: [{ ...Q7, audience: 'engineering', unmarked: true }], consoles: [MC] })
+  seed(on, { poll: [{ ...Q7, audience: 'engineering' }], consoles: [MC] })
   const line = (mark: string) => `state: waiting\nnext: wait\ndecisions:\n- ${mark}Which branch should MC-136 build on? | 1) The epic branch: lands with MC-124's PR | 2) Its own branch off main: a separate PR after MC-124`
   await reportEnds($, clock, 'a1', line(''))
-  expect((polls.at(-1) ?? []).find(p => p.id === 'MI7')).toMatchObject({ audience: 'engineering', unmarked: true })
+  expect((polls.at(-1) ?? []).find(p => p.id === 'MI7')?.audience).toBe('engineering')
+  await reportEnds($, clock, 'a1', line('engineering: '))
+  expect((polls.at(-1) ?? []).find(p => p.id === 'MI7')?.audience).toBe('engineering')
   await reportEnds($, clock, 'a1', line('founder: '))
-  const after = (polls.at(-1) ?? []).find(p => p.id === 'MI7')
-  expect(after?.audience).toBe('founder')
-  expect(after?.unmarked).toBeUndefined()
+  expect((polls.at(-1) ?? []).find(p => p.id === 'MI7')?.audience).toBe('founder')
+  await reportEnds($, clock, 'a1', line('engineering: '))
+  expect((polls.at(-1) ?? []).find(p => p.id === 'MI7')?.audience).toBe('founder')
   await reportEnds($, clock, 'a1', line(''))
   expect((polls.at(-1) ?? []).find(p => p.id === 'MI7')?.audience).toBe('founder')
 })
