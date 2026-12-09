@@ -12,21 +12,21 @@ export const DEFAULT_BUDGET = 4
  * being `5` or `5-5`; the alias and the generation are read from the id, so a row carries one literal.
  */
 export const KNOWN_MODELS: readonly string[] = [
-  // The default haiku. fleet/audit.log, `staff` lines of 2026-12-04 (MISSION-CONTROL) name this id.
+  // The default haiku: the current Haiku id on the published model ids page.
   'claude-haiku-5-5', // MC-LEAK-EXEMPT: an API model id
-  // The default sonnet. fleet/audit.log, `staff` line of 2026-12-09 (STUDIOSA-REPO-PREP) name this id.
+  // The default sonnet: the current Sonnet id on the published model ids page.
   'claude-sonnet-5-5', // MC-LEAK-EXEMPT: an API model id
-  // sonnet at generation 5. Task MC-176's ticket: after the hand edit, `/console list` showed a request that ran on it.
+  // sonnet at generation 5, a listed id the engine accepts.
   'claude-sonnet-5', // MC-LEAK-EXEMPT: an API model id
-  // The default opus. fleet/audit.log, `staff` line of 2026-12-08 (MISSION-CONTROL-MISSION-CONTROL-SWEEP) name this id.
+  // The default opus: the current Opus id on the published model ids page.
   'claude-opus-5-5', // MC-LEAK-EXEMPT: an API model id
-  // opus at generation 5. portfolio/swing-desk/progress.md, 2026-10-27 02:55 EEST entry: "verified in this portfolio's own transcripts (5732 requests)".
+  // opus at generation 5, a listed id the engine accepts.
   'claude-opus-5', // MC-LEAK-EXEMPT: an API model id
-  // The default fable, as MODEL_IDS held it before this table, and the Fable 5.1 rung of _command/CONSTITUTION.local.md section 2.
+  // The default fable, as MODEL_IDS held it before this table.
   'claude-fable-5-1', // MC-LEAK-EXEMPT: an API model id
-  // fable as the engine answers a bare `fable` today. fleet/audit.log, `staff` lines of 2026-12-08 and 2026-12-09.
+  // fable as the engine answers a bare `fable` today.
   'claude-fable-5-2', // MC-LEAK-EXEMPT: an API model id
-  // Not here: haiku at generation 5. portfolio/swing-desk/progress.md marks it [UNVERIFIED] and no record shows a request on it.
+  // Not here: haiku at generation 5, which no request has been seen to run on.
 ]
 
 /**
