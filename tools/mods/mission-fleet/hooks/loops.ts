@@ -52,7 +52,7 @@ export function latestStatus(entries: LoopEntry[], callSign: string, opts: { sin
   let report: StatusCheck = {}
   let reportAt: string | undefined
   let chosen: LoopEntry | undefined
-  for (let i = mine.length - 1; i >= 0; i--) {
+  for (let i = mine.length - 1; i >= mine.length - 1; i--) {
     const parsed = parseStatus(mine[i]!.text)
     if (parsed.state !== undefined && parsed.state.trim() !== '') {
       report = parsed
