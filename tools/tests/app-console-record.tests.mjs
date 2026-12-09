@@ -208,3 +208,42 @@ test('dismiss-all sends a dismissal to each console the flags call live, and to 
   await page.press('stopyes')
   assert.deepEqual(page.posts.map(p => p.text), ['dismiss LIVEONE'])
 })
+
+// A card's text is the console's state line and, beside it, how long ago that report came in (`reportAt`); with no report the first line of
+// its newest plain reply (`said`, sent by the mod); the empty text only when the snapshot carries neither. The sheet adds the reply line.
+const taskOf = html => /<span class="task">(.*?)<\/span>(?:<\/span>)?\s*<span class="meta">/s.exec(html)?.[1]
+const textOf = html => taskOf(html)?.replace(/<[^>]*>/g, '')
+const HOURS3 = new Date(Date.now() - 3 * 3600_000).toISOString()
+
+test('a card shows the console\'s plain reply when it has no report, and its state with the report\'s age when it has one', async () => {
+  const replied = fleet([record('staffed', undefined, { live: 'running', report: {}, said: 'The merge order is settled and the suite is running.' })])
+  assert.equal(textOf(await boot('consoles').show(replied)), 'The merge order is settled and the suite is running.')
+  const both = fleet([record('staffed', 'lane 3 under way', { live: 'running', reportAt: HOURS3, said: 'a newer reply the card leaves to the sheet' })])
+  const html = await boot('consoles').show(both)
+  assert.equal(textOf(html), 'lane 3 under way · 3 h')
+  assert.doesNotMatch(html, /a newer reply the card leaves to the sheet/)
+})
+
+test('a card with a report but no time for it shows the state alone', async () => {
+  const html = await boot('consoles').show(fleet([record('staffed', 'lane 3 under way', { live: 'running' }), record('staffed', 'other lane', { live: 'running', callSign: 'KILN', reportAt: 'not a time' })]))
+  assert.match(html, /<span class="task">lane 3 under way<\/span>/)
+  assert.match(html, /<span class="task">other lane<\/span>/)
+})
+
+test('a card says no status check yet only when the snapshot carries neither a report nor a reply', async () => {
+  const none = fleet([record('staffed', undefined, { live: 'running', report: {} })])
+  assert.equal(textOf(await boot('consoles').show(none)), 'No status check yet.')
+  const older = fleet([{ ...record('staffed', undefined, { live: 'running' }), report: undefined }])
+  assert.equal(textOf(await boot('consoles').show(older)), 'No status check yet.')
+})
+
+test('the console sheet still reads its four fields from the report and shows the newer reply line when there is one', async () => {
+  const page = boot()
+  await page.show(fleet([record('staffed', 'lane 3 under way', { live: 'running', report: { state: 'lane 3 under way', shipped: 'PR #4', blocked: 'nothing', next: 'wait' }, said: 'Merged into the epic.' })]))
+  const sheet = await page.press('open', 'FIELDKIT')
+  assert.match(sheet, /<dt>State<\/dt><dd>lane 3 under way<\/dd><dt>Shipped<\/dt><dd>PR #4<\/dd><dt>Blocked<\/dt><dd>nothing<\/dd><dt>Next<\/dt><dd>wait<\/dd>/)
+  assert.match(sheet, /Latest reply: Merged into the epic\./)
+  const quiet = boot()
+  await quiet.show(fleet([record('staffed', 'lane 3 under way', { live: 'running' })]))
+  assert.doesNotMatch(await quiet.press('open', 'FIELDKIT'), /Latest reply/)
+})

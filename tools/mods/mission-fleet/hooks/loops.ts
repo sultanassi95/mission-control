@@ -1,4 +1,4 @@
-import type { DecisionOption, PendingAdvisory, PollItem, Slots } from '../types'
+import type { DecisionOption, LoopEntry, PendingAdvisory, PollItem, Slots } from '../types'
 
 import { holdsSeat, isLive } from './seats'
 
@@ -24,6 +24,59 @@ export function parseStatus(answer: string): StatusCheck {
   const out: StatusCheck = {}
   for (const [k, v] of [['state', state], ['shipped', shipped], ['blocked', blocked], ['next', next], ['contract', contract]] as const) if (v !== undefined) out[k] = v
   return out
+}
+
+/** The most characters (code points) of a console's latest plain reply the card shows. */
+export const SAID_MAX = 160
+
+/** What a console's card and sheet read from its status entries. */
+export type LatestStatus = {
+  /** The newest report: the status check of the newest entry that states a `state`; {} when no entry does. */
+  report: StatusCheck
+  /** When that entry was recorded. */
+  reportAt?: string
+  /** The first line of the newest entry, when that entry is not the report (a plain reply, or a note with some other field line). */
+  said?: string
+}
+
+/**
+ * A console's latest status check. A Controller ends every turn with a status entry, report or not, so the newest entry
+ * alone often is not one. The report is the newest entry of the call sign that states a `state` (a reply carrying only a
+ * `next:` or `blocked on you:` line is not a report, so it never replaces one); one search from the newest entry
+ * backwards. Only entries at or after `since` count, so a restaffed call sign never shows its predecessor's state.
+ * `redact` runs on the reply line before it is bounded, so a secret cut by the bound cannot survive in part.
+ */
+export function latestStatus(entries: LoopEntry[], callSign: string, opts: { since?: string; redact?: (text: string) => string } = {}): LatestStatus {
+  const from = opts.since === undefined ? NaN : Date.parse(opts.since)
+  const mine = entries.filter(e => e.from === callSign && e.kind === 'status' && (Number.isNaN(from) || !(Date.parse(e.at) < from)))
+  let report: StatusCheck = {}
+  let reportAt: string | undefined
+  let chosen: LoopEntry | undefined
+  for (let i = mine.length - 1; i >= 0; i--) {
+    const parsed = parseStatus(mine[i]!.text)
+    if (parsed.state !== undefined && parsed.state.trim() !== '') {
+      report = parsed
+      reportAt = mine[i]!.at
+      chosen = mine[i]
+      break
+    }
+  }
+  const newest = mine[mine.length - 1]
+  const out: LatestStatus = { report }
+  if (reportAt !== undefined) out.reportAt = reportAt
+  if (newest !== undefined && newest !== chosen) {
+    const said = oneLine(newest.text, opts.redact)
+    if (said !== undefined) out.said = said
+  }
+  return out
+}
+
+/** The first non-blank line of a text, redacted, then bounded to SAID_MAX code points (never splitting a surrogate pair). */
+function oneLine(text: string, redact: (text: string) => string = t => t): string | undefined {
+  const line = text.split('\n').map(l => l.replace(/\s+/g, ' ').trim()).find(l => l !== '')
+  if (line === undefined) return undefined
+  const chars = [...redact(line)]
+  return chars.length > SAID_MAX ? `${chars.slice(0, SAID_MAX - 1).join('')}…` : chars.join('')
 }
 
 /** True for a status value that says there is nothing ("", none, nothing, n/a, -). */

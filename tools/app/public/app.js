@@ -157,6 +157,9 @@
     return held.find(c => !stoodDown(c)) ?? held[0]
   }
   const reportOf = sign => recordOf(sign)?.report ?? {}
+  // The first line of the console's newest message when that message is not its report: the card shows it only while there is no report.
+  const saidOf = sign => recordOf(sign)?.said
+  const reportAtOf = sign => recordOf(sign)?.reportAt
 
 
   // ---------- views ----------
@@ -214,7 +217,7 @@
       const r = reportOf(c.callSign)
       h += `<button class="card stripe-${st[0]}" type="button" data-a="open" data-v="${esc(c.callSign)}">
         <span class="head">${call(c.callSign)}${pill(st)}</span>
-        <span class="task">${esc(r.state ?? 'No status check yet.')}</span>
+        <span class="task">${esc(r.state || saidOf(c.callSign) || 'No status check yet.')}${r.state && time(reportAtOf(c.callSign)) ? `<span class="hint"> · ${esc(age(reportAtOf(c.callSign)))}</span>` : ''}</span>
         <span class="meta"><span class="tag">${esc(c.applied ?? c.model)}</span><span>${esc(c.project ? `${c.front}/${c.project}` : c.front)}</span><span>budget ${esc(c.budget ?? '-')}</span></span>
       </button>`
     }
@@ -268,6 +271,7 @@
       const r = reportOf(c.callSign)
       head = `${call(c.callSign)} ${pill(statusOf(c))}`
       body = `<dl class="report"><dt>State</dt><dd>${esc(r.state ?? '—')}</dd><dt>Shipped</dt><dd>${esc(r.shipped ?? '—')}</dd><dt>Blocked</dt><dd>${esc(r.blocked ?? '—')}</dd><dt>Next</dt><dd>${esc(r.next ?? '—')}</dd></dl>
+        ${saidOf(c.callSign) ? `<p class="hint">Latest reply: ${esc(saidOf(c.callSign))}</p>` : ''}
         <p class="hint">${esc(c.front)}${c.project ? `/${esc(c.project)}` : ''} · ${esc(c.applied ?? c.model)} · budget ${esc(c.budget)} · ${esc(c.cwd)}</p>
         ${stoodDown(c) ? '<p class="hint">This console is stood down. Staff it again from Flight.</p>' : `<div class="btnrow"><button class="ghost" type="button" data-a="callc">Call</button><button class="ghost" type="button" data-a="retune">Retune</button><button class="danger" type="button" data-a="standdown">Stand down</button></div>`}`
     } else if (S.sheet === 'retune') {
