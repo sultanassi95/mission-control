@@ -118,7 +118,7 @@ service, no database, no lock-in.
   <img src="docs/assets/app-desktop-flight.png" alt="The Mission Control App on desktop" width="88%">
 </p>
 
-## Start in 60 seconds
+## Get started
 
 You need [Claude Code](https://docs.anthropic.com/en/docs/claude-code) (installed and signed in) and git.
 Node.js (for the app and the docs viewer) and the optional tools are listed under [Requirements](#requirements).
@@ -129,12 +129,20 @@ cd my-portfolio && claude
 > hi
 ```
 
-That is the whole install. Your first message starts **LIFTOFF**, a guided session (about
-4 to 6 minutes per project, three approval gates) that interviews you, scans your real repos
-instead of quizzing you about them, and stands up your portfolio. It ends with a proof: a fresh
-session reads your setup cold, states your board and your rules, and **refuses an
-unauthorized push**. That refusal is the product working. Big portfolio? Lift off with the
-fronts you touch this week and add the rest later with `/new-front`.
+That is the whole install, and the clone takes seconds. Your first message starts **LIFTOFF**,
+a guided session (three approval gates) that interviews you, scans your real repos instead of
+quizzing you about them, and stands up your portfolio. On a clean clone with one small project
+it took about six minutes of Claude's time, plus the time you spend reading and answering. It
+ends with a proof: a fresh session reads your setup cold, states your board and your rules, and
+**refuses an unauthorized push**. That refusal is the product working. Big portfolio? Lift off
+with the fronts you touch this week and add the rest later with `/new-front`.
+
+LIFTOFF scans the repos you name. A repo outside the cloned folder needs `/add-dir <path>`
+before the scan can read it, and LIFTOFF then offers to move it under `fronts/`. Claude Code
+asks you to approve a few commands on the way, such as the leak check that runs before the end.
+
+Tested on macOS (Apple Silicon) with zsh and Claude Code 2.1.296 in December 2026. Not yet
+tested on Linux or Windows.
 
 Then, for the phone: load the mission-fleet plugin (see [tools/README.md](tools/README.md)),
 type `/console app`, and follow [the remote access guide](framework/remote-access.md).
@@ -184,7 +192,8 @@ own if you want its history.
   (`tools/mods/mission-fleet`).
 - **Node.js** for the Mission Control App and the docs viewer.
 - **Tailscale** (optional) to reach the app from your phone.
-- **macOS or Linux** is the primary platform: every gate has a bash form. On Windows the leak gates and the reference check also ship as
+- **macOS or Linux** is the primary platform: every gate has a bash form. A clean install is
+  tested on macOS only so far. On Windows the leak gates and the reference check also ship as
   PowerShell; a few newer tools are bash only.
 - **The superpowers plugin** (recommended): the doctrine uses its brainstorming, test-driven
   development and systematic debugging disciplines, and falls back to the written versions in
