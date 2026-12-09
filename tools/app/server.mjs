@@ -192,10 +192,11 @@ function unregister() {
 // name to both pass. The claim is the registry file itself, written whole to a temp file and linked into
 // place (as the token is), so only one server's link succeeds; listen() later replaces it with the real
 // entry by rename, so the name is never free in between. A claim has port 0 and is never listed.
-// A claim is stale, and cleared, when its pid is dead, when its entry has no readable time or its server
-// has not come up within CLAIM_MAX_MS (a few times its wait, so it is stuck or its pid was reused), or
-// when it is this same session's own earlier start (a restart during the claim phase; that server finds
-// its claim gone before it comes up and refuses itself, see ownsClaim). Any other holder is refused.
+// A claim whose pid is dead is stale, and so is one with a finite age over CLAIM_MAX_MS (a few times its
+// wait, so its server is stuck or its pid was reused) or this same session's own earlier start under the
+// same profile (a restart during the claim phase; that server finds its claim gone before it comes up and
+// refuses itself, see ownsClaim). An entry whose time cannot be read is never taken over while its pid
+// lives. Any other holder is refused.
 const TAILSCALE_MS = 5000
 const CLAIM_MAX_MS = 6 * TAILSCALE_MS
 const readEntry = () => {
@@ -205,7 +206,10 @@ const readEntry = () => {
     return undefined
   }
 }
-const claimStale = held => held.port === 0 && (!(Date.now() - Date.parse(held.at) <= CLAIM_MAX_MS) || (SESSION_ID !== '' && held.session === SESSION_ID))
+const claimStale = held => {
+  const age = Date.now() - Date.parse(held.at)
+  return held.port === 0 && ((Number.isFinite(age) && age > CLAIM_MAX_MS) || (SESSION_ID !== '' && held.session === SESSION_ID && held.profile === PROFILE))
+}
 // Returns undefined once the name is claimed, else the live server that holds it.
 function claimName() {
   const tmp = `${REGISTRY_FILE}.${process.pid}`

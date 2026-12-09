@@ -273,10 +273,29 @@ test('a restart of the same session during its own claim phase takes the name ov
   assert.equal(JSON.parse(readFileSync(join(HOME, 'flights', 'lambda.json'), 'utf8')).pid, outcomes[1].value.pid)
 })
 
-test('a claim whose time is unreadable counts as aged and is cleared', async () => {
+test('a claim whose time is unreadable is not taken over while its pid lives: the second server is refused', async () => {
   const claimant = bystander()
-  writeFileSync(join(HOME, 'flights', 'mu.json'), JSON.stringify({ name: 'mu', profile: 'work', session: 'sid-19', port: 0, pid: claimant.pid, at: 'not a time' }))
-  const mu = await start('work', 'mu', 'sid-20', ['ready'])
-  assert.equal(JSON.parse(readFileSync(join(HOME, 'flights', 'mu.json'), 'utf8')).pid, mu.pid)
-  assert.ok(isAlive(claimant.pid))
+  const file = join(HOME, 'flights', 'mu.json')
+  writeFileSync(file, JSON.stringify({ name: 'mu', profile: 'work', session: 'sid-19', port: 0, pid: claimant.pid, at: 'garbage' }))
+  const mu = await start('personal', 'mu', 'sid-20', ['refused'])
+  assert.equal(mu.reason, `session mu already has an app server (pid ${claimant.pid}, profile work); /console app stop in that session first`)
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).pid, claimant.pid)
+})
+
+test('a claim whose time is unreadable and whose pid is dead is cleared', async () => {
+  const dead = bystander()
+  dead.kill('SIGKILL')
+  await within(6000, 'the claimant to exit', waitExit(dead))
+  writeFileSync(join(HOME, 'flights', 'xi.json'), JSON.stringify({ name: 'xi', profile: 'work', session: 'sid-21', port: 0, pid: dead.pid, at: 'garbage' }))
+  const xi = await start('work', 'xi', 'sid-22', ['ready'])
+  assert.equal(JSON.parse(readFileSync(join(HOME, 'flights', 'xi.json'), 'utf8')).pid, xi.pid)
+})
+
+test('the same session id under another profile is not a restart: it is refused', async () => {
+  const claimant = bystander()
+  const file = join(HOME, 'flights', 'nu.json')
+  writeFileSync(file, JSON.stringify({ name: 'nu', profile: 'work', session: 'sid-23', port: 0, pid: claimant.pid, at: new Date().toISOString() }))
+  const nu = await start('personal', 'nu', 'sid-23', ['refused'])
+  assert.equal(nu.reason, `session nu already has an app server (pid ${claimant.pid}, profile work); /console app stop in that session first`)
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).pid, claimant.pid)
 })
