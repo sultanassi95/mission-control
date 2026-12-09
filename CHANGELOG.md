@@ -6,7 +6,119 @@ changes should never reach you silently.
 
 ## Unreleased (pre-publish)
 
-- 2026-12-09 (latest): a witness registry re-proves shipped fixes on every
+- 2026-12-09 (latest): **an unmarked Controller question now goes to Flight,
+  not to your poll** (MC-175). A status check marks each decision `founder:` or
+  `engineering:` (`flight:` also reads as engineering) and each to-do `flight:`
+  when Flight runs it. An engineering question, and a decision with no marker,
+  reaches Flight's own prompt alone; it never reaches the app's cards, the alerts
+  or the person's question block, and Flight decides it and closes it with
+  `/console answer <id> <n|text>`. Routing fails closed toward the person: a
+  decision or to-do that names money, a merge, a push to a base or deploy
+  branch, a deploy, a deletion, a credential, production, a release, a live
+  system or a message to a third party is theirs whatever its marker (the words
+  token, key, email, pay, partner, vendor and client route to them too, with the
+  benign uses carved out), a re-listed or reworded item is never lowered, and an
+  item stored before the field existed stays theirs. `/console poll` lists the
+  engineering items in a separate `For Flight` block. `/console done` from
+  Flight's tool closes only a `flight:` or `engineering:` to-do; any other is
+  refused. An answer Flight types is recorded as Flight's (the Controller reads
+  "Flight answered <id>, reporting the founder's words" on a founder item), and
+  an answer binds to an item only when its header is the item's id and its
+  question is the item's own text, together; a text-only or mismatched match
+  delivers nothing, leaves the item open and tells Flight. Each routing writes
+  `route <id> engineering|founder` to the audit log. **What to do on pull:** a
+  Controller staffed before this change was never told to mark its decisions, so
+  its questions now go to Flight; either restaff it (`/console staff`) so
+  its staffing order carries the marker rules, or tell it once with
+  `/console call` to mark each decision `founder:` or `engineering:`, and answer
+  whatever Flight now holds through `/console answer <id>`. The fleet skill and
+  the staffing order carry the new report format.
+- 2026-12-09: the shell guard refuses more forms, and judges a pin by the folder
+  on disk (MC-152, MC-159, MC-148, MC-149, MC-156, MC-157, MC-228, MC-191). A
+  Controller's shell line is now refused for: `eval`; `setopt`, `unsetopt`,
+  `emulate`, `set -o`/`+o` outside pipefail, errexit, nounset, xtrace, verbose,
+  noclobber and allexport, a `set` option cluster outside `a e u x v n f C`, and
+  an assignment to the zsh options array (`set -euo pipefail` and `set -a` stay
+  allowed); the runners `arch`, `script`, `xcrun`, `chroot`, `sandbox-exec`,
+  `watch`, `flock`, `setsid`, `unbuffer`, `ionice`, `taskset` and `doas`, and the
+  zsh modifiers `noglob`, `nocorrect`, `-` and `exec`, each read through its own
+  option grammar so the program behind it is judged, and refused when that
+  program is a variable, glob or brace (MC-152); a read or write through the
+  session's task output links, in a shell line, a parsed word, an interpreter
+  heredoc or any tool input that spells one, in every spelling of case, `..`,
+  repeated slashes and quote splits (the agent's own scratchpad stays readable;
+  MC-159); every spelling of loopback for the app's ports 4777 to 4797 and for
+  the clone-source rule: `localhost` and `*.localhost` in any case, decimal, hex
+  and octal numbers, the IPv6 loopback, mapped and compatible forms, a curl
+  `--resolve` address (MC-148); and a version-control call whose pin (a global
+  `-C`, a cd chain, the shell's start, the branch script's `--repo`) resolves on
+  disk outside the console's directory or cannot be resolved, which now also
+  refuses an earlier command on the same line that can remove, rename or replace
+  the pin or a folder above it (MC-149). In the other direction, a file tool is
+  judged by the path it acts on, so an Edit or Write whose new text names an
+  owner-only file is allowed, and so is another file in the daily or trackers
+  folder; an input redirect no longer disqualifies a pure reader of those files
+  (MC-157, MC-156). The guard's cost is linear in command length (MC-228). A
+  Controller whose command a pull newly refuses reads the refusal text and
+  rewrites the line; nothing needs restaffing.
+- 2026-12-09: staffing reads branch protection and warns; a console's model has
+  more forms; a stood-down Controller keeps its guard (MC-153, MC-176, MC-191).
+  `/console staff` reads the protection of each spoke repository's protected base
+  branch through `gh` and never refuses on it: each gap (no classic branch
+  protection, force pushes or deletions allowed, administrators not enforced,
+  direct pushes allowed, or protection unknown because the read failed, the
+  account cannot see the repository or the origin is not on github.com) becomes
+  one line in the staffing order and in the staff reply, and a failed read is
+  never reported as protected; the checks need `gh` signed in, and its absence
+  shows as "protection unknown". `--model` and `/console retune` accept an alias
+  (`opus`, as before), `alias@generation` (the id whose generation is exactly
+  that, else the newest in it) or a full id, each checked against a table of
+  known ids with a refusal that names the allowed forms; a bare alias still
+  reaches the engine as the alias, so no Controller's model changes on pull. A
+  Controller stood down while its agent still runs keeps its console record and
+  its guard until the engine stops listing the agent; its call sign is free once
+  the agent has ended, `/console list` marks a still running one "(running)",
+  and retune and stand-down change only the seat they selected.
+- 2026-12-09: the app gains an Agents tab and fixes a console card, landmarks and
+  the session-name claim (MC-217, MC-232, MC-158, MC-190, MC-136). A fourth tab,
+  Agents, lists the sub-agents the session dispatched apart from the Controllers
+  (id, name, model, status, start and end; ended agents stay for sixty minutes,
+  at most forty), and says so when the engine list cannot be read instead of
+  showing every Controller idle. A console's card keeps its latest report when
+  its newest message is a plain reply, and shows the reply beside it. The tab
+  bar sits in a navigation landmark named "Views" and the composer in a section
+  named "Composer", and the accessibility check now runs axe's best-practice tag
+  (`axeTags` in `verify.config.json`, the four WCAG tags by default). An app
+  session name is claimed with an exclusive link before the tailscale wait, so
+  two servers started together for one name no longer both come up, and a
+  cleared session keeps its app across a plugin reload. One module owns "this
+  console holds a seat", and the app reads the snapshot's `stoodDown` and
+  `staffing` flags. `DESIGN.md` gains the Agent row, the Agents matrix row and
+  its six-state comp.
+- 2026-12-09: CI runs every suite, and the checks around the docs tighten
+  (MC-215, MC-141, MC-202, MC-214, MC-216, MC-142, MC-143, MC-050). A `suites`
+  workflow runs check-refs, every shell suite, every app suite, the skill test
+  and both mod suites on each push and pull request through `tools/suites.sh`,
+  one status line per suite; suites are found by glob and a test file no runner
+  claims is red. `tools/check-counts` keeps every skill count in the README and
+  the skills README, and each table row, equal to the skills folder (the README
+  now states 29). `check-refs` resolves a kit path only where the kit ships and
+  reads a template named bare; `record-check` and `dod-check` read markdown
+  through one helper, `tools/mdlines.py`. The four design skills each carry an
+  Optional tools section with the exact `DEGRADED:` line, and the engineering
+  standard says they do not yet satisfy rule 4 of Optional augmentation. The
+  README's start section opens with its prerequisites (Claude Code installed and
+  signed in, git) and reports a timed clean run: about six minutes of model time
+  with the defaults taken, about 2.40 USD of tokens on the default model, tested
+  on macOS on Apple Silicon, with `/add-dir` needed for a repository outside the
+  clone; LIFTOFF states the same figure. A token ledger, `tools/token-ledger.mjs`
+  (node builtins only), prices a session's recorded tokens, with its subagents',
+  from the dated table `tools/token-ledger.prices.json`: input, output, cache
+  write and cache read per model, a response counted once by message id, and a
+  fixed-prefix line (`UNPRICED`, `INCOMPLETE`, `SKIPPED`) with exit 1 whenever a
+  figure would be partial; `/spend` names it as its first evidence source and
+  says the USD can understate.
+- 2026-12-09: a witness registry re-proves shipped fixes on every
   gauntlet run (MC-051). `witness.json` at the repository root lists each fix
   as a marker, a file and a text that must stay present, with its ticket;
   `tools/witness.sh verify` names each fix whose marker is gone in a `RED:` line
