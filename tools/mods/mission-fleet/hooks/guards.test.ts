@@ -303,9 +303,10 @@ test('a very long command is handled in linear time', () => {
 
 // mentionsTaskOutput skips the views for a text that cannot hold a path. Every text built from these pieces, up to three of them,
 // gets the same answer from the skip as from the full check: ASCII with and without a separator, a backslash path, a fullwidth
-// solidus, the Kelvin sign and the long s (non-ASCII, so the full check runs), and the link shapes.
+// solidus, the small and fullwidth backslashes and the care-of sign (each folds to a separator), the Kelvin sign and the long s
+// (non-ASCII, so the full check runs), and the link shapes.
 test('mentionsTaskOutput answers as the full check does for every text the shortcut reads', () => {
-  const pieces = ['tasks', '.output', 'a', ' ', '-', '.', "'", '/tmp/claude-u1/p/s/', '\\tmp\\claude-u1\\p\\s\\tasks', 'tasks\\x.output', '\uff0ftmp\uff0fclaude-u1\uff0fp\uff0fs\uff0ftasks', 'tasks\uff0fx.output', '\uff0f', '\\', '\u212a', '\u017f', 'tmp', 'claude-u1']
+  const pieces = ['tasks', '.output', 'a', ' ', '-', '.', "'", '/tmp/claude-u1/p/s/', '\\tmp\\claude-u1\\p\\s\\tasks', 'tasks\\x.output', '\uff0ftmp\uff0fclaude-u1\uff0fp\uff0fs\uff0ftasks', 'tasks\uff0fx.output', '\uff0f', '\\', '\u212a', '\u017f', '\ufe68', '\uff3c', 'tasks\ufe68x.output', 'tasks\uff3cx.output', '\u2105', 'tmp', 'claude-u1']
   let linked = 0
   let plain = 0
   const check = (text: string) => {
