@@ -160,7 +160,7 @@ test('front names and models are validated before anything spawns', async ($, on
   let spawns = 0
   on('agent.spawn', () => { spawns++; return { deny: 'unexpected' } })
   expect((await run($, 'staff ../../etc')).text).toContain('is not a front or project name')
-  expect((await run($, 'staff fieldkit --model gpt')).text).toContain('--model must be one of')
+  expect((await run($, 'staff fieldkit --model gpt')).text).toContain('--model: "gpt" is not a console model. Allowed: an alias (haiku, sonnet, opus, fable)')
   expect(spawns).toBe(0)
 })
 
@@ -761,6 +761,79 @@ test('a call, a retune and a dismiss to a call sign two records share reach the 
   expect(last.find(c => c.agentId === 'f9')?.status).toBe('stood-down')
   expect(sent).toHaveLength(2)
   for (const to of sent) expect(to).toContain('f9')
+})
+
+// ---- A console's model names an alias, a generation or a full id (MC-176) ----
+
+test('staff spawns the resolved id for an alias, an alias at a generation and a full id', async ($, on) => {
+  portfolio(on)
+  const asked: (string | undefined)[] = []
+  on('agent.spawn', (_$, e) => { asked.push(e.model); return { deny: 'stop here' } })
+  await run($, 'staff fieldkit --model opus')
+  await run($, 'staff fieldkit --model opus@5')
+  await run($, 'staff fieldkit --model opus@5-5')
+  await run($, 'staff fieldkit --model claude-sonnet-5') // MC-LEAK-EXEMPT: an API model id
+  await run($, 'staff fieldkit')
+  expect(asked).toEqual([
+    'claude-opus-5-5', // MC-LEAK-EXEMPT: an API model id
+    'claude-opus-5', // MC-LEAK-EXEMPT: an API model id
+    'claude-opus-5-5', // MC-LEAK-EXEMPT: an API model id
+    'claude-sonnet-5', // MC-LEAK-EXEMPT: an API model id
+    undefined,
+  ])
+})
+
+test('staff refuses an unknown model or generation with the allowed forms, before anything spawns', async ($, on) => {
+  portfolio(on)
+  let spawns = 0
+  on('agent.spawn', () => { spawns++; return { deny: 'unexpected' } })
+  const gen = (await run($, 'staff fieldkit --model opus@9')).text
+  expect(gen).toContain('--model: "opus@9": opus has no known generation 9 (known: 5, 5-5)')
+  expect(gen).toContain('Allowed: an alias (haiku, sonnet, opus, fable), alias@generation (')
+  expect(gen).toContain('opus@5-5')
+  expect(gen).not.toContain('Usage:')
+  const id = (await run($, 'staff fieldkit --model claude-opus-9')).text // MC-LEAK-EXEMPT: an API model id
+  expect(id).toContain('is not a model id this fleet knows')
+  expect(id).toContain('or a full id (')
+  expect(spawns).toBe(0)
+})
+
+test('retune resolves an alias, a generation and a full id to the id its next request runs on', async ($, on) => {
+  portfolio(on)
+  seed(on, { consoles: [FK] })
+  const seen = writes(on, 'consoles')
+  const tuned = () => ((seen.get('consoles') as Console[][]).at(-1) ?? []).find(c => c.agentId === 'f1')?.tune
+  expect((await run($, 'retune FIELDKIT opus@5 high')).text).toBe('FIELDKIT retuned to claude-opus-5 high, from its next model request. /console list shows what its last request ran on.') // MC-LEAK-EXEMPT: an API model id
+  expect(tuned()).toEqual({ model: 'claude-opus-5', effort: 'high' }) // MC-LEAK-EXEMPT: an API model id
+  expect((await run($, 'retune FIELDKIT opus')).text).toContain('retuned to claude-opus-5-5 high') // MC-LEAK-EXEMPT: an API model id
+  expect((await run($, 'retune FIELDKIT claude-sonnet-5 low')).text).toContain('retuned to claude-sonnet-5 low') // MC-LEAK-EXEMPT: an API model id
+  expect(tuned()).toEqual({ model: 'claude-sonnet-5', effort: 'low' }) // MC-LEAK-EXEMPT: an API model id
+  expect((await run($, 'retune FIELDKIT - max')).text).toContain('retuned to claude-sonnet-5 max') // MC-LEAK-EXEMPT: an API model id
+})
+
+test('retune refuses an unknown generation by name, with the allowed forms and no usage block, and writes nothing', async ($, on) => {
+  portfolio(on)
+  seed(on, { consoles: [FK] })
+  const seen = writes(on, 'consoles')
+  const writesBefore = seen.get('consoles')?.length
+  const unknown = (await run($, 'retune FIELDKIT opus@9 high')).text
+  expect(unknown).toContain('"opus@9": opus has no known generation 9 (known: 5, 5-5)')
+  expect(unknown).toContain('Allowed: an alias (haiku, sonnet, opus, fable)')
+  expect(unknown).not.toContain('Usage:')
+  expect((await run($, 'retune FIELDKIT gpt')).text).toContain('"gpt" is not a console model')
+  expect((await run($, 'retune FIELDKIT claude-opus-9')).text).toContain('is not a model id this fleet knows') // MC-LEAK-EXEMPT: an API model id
+  expect(seen.get('consoles')?.length).toBe(writesBefore)
+  // No model at all still shows the usage, with the forms.
+  const bare = (await run($, 'retune FIELDKIT')).text
+  expect(bare).toContain('retune needs a model (an alias (haiku, sonnet, opus, fable)')
+  expect(bare).toContain('Usage:')
+})
+
+test('list prints the id a console\'s last request ran on', async ($, on) => {
+  portfolio(on)
+  on('agent.list', () => ({ value: [] }))
+  seed(on, { consoles: [{ ...FK, applied: 'claude-opus-5 high' }] }) // MC-LEAK-EXEMPT: an API model id
+  expect((await run($, 'list')).text).toContain('ran claude-opus-5 high  ') // MC-LEAK-EXEMPT: an API model id
 })
 
 test('a project console takes a --name the same way', async ($, on) => {
