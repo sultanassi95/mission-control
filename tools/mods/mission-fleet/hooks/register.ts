@@ -1092,7 +1092,7 @@ async function staff($: EngineInterface, front: string | undefined, flags: Recor
       name,
       cwd,
       // A bare alias goes to the engine as the alias, which picks its own id; every other form goes as the resolved id.
-      ...(picked ? { model: picked.id } : {}),
+      ...(picked ? { model: picked.bare ? flags.model : picked.id } : {}),
     })
   } catch (err) {
     await release()
