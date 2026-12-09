@@ -1774,6 +1774,8 @@ export function shellRefusal(role: Role, command: string, protectedBranches: str
   if (parsed.opaque) return 'Commands run plainly here: no $(...), backticks, <(...), heredocs that expand, or a heredoc delimiter other than one plain word, bare or wholly quoted (a commit message may use $(cat <<\'EOF\' ... EOF)).'
   const rawMentionsGit = /\b(git|gh)\b/i.test(command)
   const rawMentionsBranchSh = RAW_BRANCH_SH.test(command) || parsed.commands.some(c => c.words.some(w => BRANCH_SH.test(w.text)))
+  // Read once: the text is the same for every command, and a scan of it inside the loop below costs its whole length per command.
+  const readsEnviron = /\/proc\/[^/\s]+\/environ/.test(command)
   const scanned: string[] = []
   for (const s of parsed.commands) {
     const { head, rest } = headOf(s)
@@ -1880,7 +1882,7 @@ export function shellRefusal(role: Role, command: string, protectedBranches: str
     if (SETTERS.has(name) && rest.some(w => /^(GH_|GIT_|GITHUB_)/.test(w.text))) return 'Setting GH_*, GIT_* or GITHUB_* variables is not allowed here: they can redirect git and gh in later commands.'
     if (rawMentionsGit && SETTERS.has(name) && rest.some(w => GIT_LEVER.test(w.text) || w.dynamic)) return LEVER_REFUSAL
     if (namesApp) return 'The Mission Control App is the founder\'s: fleet agents never reach it.'
-    if ((name === 'ps' && rest.some(w => /^[a-zA-Z]*e[a-zA-Z]*$/.test(w.text) || /^-[A-Za-z]*E/.test(w.text))) || /\/proc\/[^/\s]+\/environ/.test(command)) return 'Reading other processes\' environments is not allowed here.'
+    if ((name === 'ps' && rest.some(w => /^[a-zA-Z]*e[a-zA-Z]*$/.test(w.text) || /^-[A-Za-z]*E/.test(w.text))) || readsEnviron) return 'Reading other processes\' environments is not allowed here.'
     if (name === 'claude') return 'A fleet agent never starts another Claude session: it would run without the fleet guards or budget. Use your back room (the Agent tool) instead.'
     if (rawMentionsGit && (READS_STDIN.test(name) || stringRun !== undefined)) return `git and gh run only as plain commands; ${lineRunner} on the same line is not allowed. Run it as a separate command.`
     if ((name === 'git' || name === 'gh') && s.words.slice(0, s.words.indexOf(head)).some(w => /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(w.text) || w.text === 'env')) {

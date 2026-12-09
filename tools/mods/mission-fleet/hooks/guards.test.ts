@@ -275,11 +275,25 @@ test('paths and push destinations are normalised before comparison', () => {
   expect(pushDestination('HEAD:refs/heads/Main')).toBe('main')
 })
 
+// Time grows with length, not with its square: doubling the command must not much more than double the time.
+// A wall-clock bar passes or fails by runner speed; the ratio of two runs on one runner does not, and a quadratic doubles to 4x.
 test('a very long command is handled in linear time', () => {
-  const long = 'git status && '.repeat(20000) + 'git push origin main'
-  const t0 = Date.now()
-  expect(C(long)).toContain('base or deploy branch')
-  expect(Date.now() - t0).toBeLessThan(2000)
+  const lineOf = (n: number) => 'git status && '.repeat(n) + 'git push origin main'
+  const best = (n: number) => {
+    const command = lineOf(n)
+    let fastest = Infinity
+    for (let i = 0; i < 3; i++) {
+      const t0 = performance.now()
+      shellRefusal('controller', command, [])
+      fastest = Math.min(fastest, performance.now() - t0)
+    }
+    return fastest
+  }
+  const n = 20000
+  expect(C(lineOf(n))).toContain('base or deploy branch')
+  expect(C(lineOf(2 * n))).toContain('base or deploy branch')
+  const ratio = best(2 * n) / best(n)
+  expect(ratio).toBeLessThan(2.6)
 })
 
 test('re-pass findings F1-F8: each former push to main is refused', () => {
