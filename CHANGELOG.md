@@ -45,9 +45,19 @@ changes should never reach you silently.
   option grammar so the program behind it is judged, and refused when that
   program is a variable, glob or brace (MC-152); a read or write through the
   session's task output links, in a shell line, a parsed word, an interpreter
-  heredoc or any tool input that spells one, in every spelling of case, `..`,
-  repeated slashes and quote splits (the agent's own scratchpad stays readable;
-  MC-159); every spelling of loopback for the app's ports 4777 to 4797 and for
+  heredoc, and in a tool call, in every spelling of case, `..`, repeated slashes
+  and quote splits (the agent's own scratchpad stays readable; MC-159). An Edit,
+  Write, MultiEdit or NotebookEdit is judged by the path it writes alone, so new
+  text that names a link is allowed; any other tool, a Read, a Grep, a Glob or a
+  brief included, is refused wherever its input spells a link. A relative path is read
+  from the folder the fleet follows the agent's shell to, and a path through a
+  link is followed on disk, for Read, Grep, Glob and Bash alike (MC-218);
+  `awk`, `sed` and `xargs` that can run a program (awk's `system`, a pipe or a
+  program file; sed's `e` command and flag; the command xargs runs) no longer
+  count as harmless before a pinned call (MC-218); `tools/token-ledger.mjs`,
+  which reads Claude session logs across every profile, is refused to fleet
+  agents, by its name or by a glob, bracket or brace that spells it (MC-218);
+  every spelling of loopback for the app's ports 4777 to 4797 and for
   the clone-source rule: `localhost` and `*.localhost` in any case, decimal, hex
   and octal numbers, the IPv6 loopback, mapped and compatible forms, a curl
   `--resolve` address (MC-148); and a version-control call whose pin (a global
@@ -58,9 +68,32 @@ changes should never reach you silently.
   judged by the path it acts on, so an Edit or Write whose new text names an
   owner-only file is allowed, and so is another file in the daily or trackers
   folder; an input redirect no longer disqualifies a pure reader of those files
-  (MC-157, MC-156). The guard's cost is linear in command length (MC-228). A
-  Controller whose command a pull newly refuses reads the refusal text and
-  rewrites the line; nothing needs restaffing.
+  (MC-157, MC-156). The task output rule also refuses, since the polish round
+  (MC-218): a path the disk was never asked about (a line that goes down and back
+  up more than six links, answered one at a time) rather than reading it as
+  leading nowhere, while a path the disk answered as not there is still judged
+  from the folder that holds it; a link made on the same line that then reads it,
+  by the source of `ln`, `cp`, `mv` or `install` naming the root, `/private`,
+  `/tmp`, `/private/tmp`, a `claude-<uid>`, project or session folder, by text or
+  by where it lands, and an `ln` with a variable operand; an expansion above the
+  session folder (`$T/claude-<uid>/...`, `/private/tm?/...`,
+  `/private/{tmp,x}/...`, `/private/tmp/*/*/*/tasks/*`), a word that starts with
+  an expansion and ends in the links' shape, `env -C <dir>` and `env --chdir` as
+  a folder change the line's reads follow, and a `cd` to a glob that can be the
+  session temp folder (`cd claude-*`); the root,
+  `/private`, `/tmp` and `/private/tmp` named to a recursive reader, copier or
+  archiver (`find`, `rg`, `grep -r`, `ls -R`, `tree`, `cp`, `rsync`, `tar`, `zip`,
+  `ditto`, `pax`, `scp`), by text or by where it lands, or walked as the shell's
+  own folder by one that names no other; and a `sed` script written as a file
+  (`-f`, `--file`), attached to `-e` or `--expression`, or inside an option
+  cluster. A glob elsewhere (`/usr/*/bin`, `src/**/*.ts`, `/tmp/*.log`), the
+  scratchpad's own and a plain read of a file in the temp folder stay allowed. A
+  relative word on a shell line is read from the folder the fleet follows the
+  agent's shell to, not from the console's folder. The guard's cost is linear in
+  command length, including the comparison of each pinned call with the folder
+  changes before it (MC-228, MC-218). A Controller whose command a pull newly
+  refuses reads the refusal text and rewrites the line; nothing needs
+  restaffing.
 - 2026-12-09: staffing reads branch protection and warns; a console's model has
   more forms; a stood-down Controller keeps its guard (MC-153, MC-176, MC-191).
   `/console staff` reads the protection of each spoke repository's protected base
@@ -84,8 +117,10 @@ changes should never reach you silently.
   Agents, lists the sub-agents the session dispatched apart from the Controllers
   (id, name, model, status, start and end; ended agents stay for sixty minutes,
   at most forty), and says so when the engine list cannot be read instead of
-  showing every Controller idle. A console's card keeps its latest report when
-  its newest message is a plain reply, and shows the reply beside it. The tab
+  showing every Controller idle. A console's card keeps showing its latest
+  status check when the newest message in its loop is a plain reply, and shows
+  that reply beside it, marked as a reply with its age (the snapshot row carries
+  the reply's `saidAt` beside `said`). The tab
   bar sits in a navigation landmark named "Views" and the composer in a section
   named "Composer", and the accessibility check now runs axe's best-practice tag
   (`axeTags` in `verify.config.json`, the four WCAG tags by default). An app
@@ -93,8 +128,14 @@ changes should never reach you silently.
   two servers started together for one name no longer both come up, and a
   cleared session keeps its app across a plugin reload. One module owns "this
   console holds a seat", and the app reads the snapshot's `stoodDown` and
-  `staffing` flags. `DESIGN.md` gains the Agent row, the Agents matrix row and
-  its six-state comp.
+  `staffing` flags. The main region, which scrolls the Agents list, is a named stop
+  for the Tab key while rows show, so rows past the first screen are reachable
+  by keyboard, and the Agents list uses the Consoles tab's words: failed and killed
+  read Stopped, Waiting on Agents says it waits on its own work, the group of
+  every row not ended is headed Active, and the empty state and the no-list note
+  are plain text (the note says what brings the list back). `DESIGN.md` gains the
+  Agent row, the Agents matrix row and its six-state comp, and a table of words
+  for a state.
 - 2026-12-09: CI runs every suite, and the checks around the docs tighten
   (MC-215, MC-141, MC-202, MC-214, MC-216, MC-142, MC-143, MC-050). A `suites`
   workflow runs check-refs, every shell suite, every app suite, the skill test
