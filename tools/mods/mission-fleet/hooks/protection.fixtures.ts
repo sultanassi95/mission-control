@@ -29,6 +29,14 @@ export const deletionsAllowed = (): string => protectedBody({ allow_deletions: {
 export const directPushesAllowed = (): string => protectedBody({ required_pull_request_reviews: undefined })
 /** The same, closed by a push restriction (an organization repository's `restrictions`), or by a locked branch. */
 export const pushesRestricted = (): string => protectedBody({ required_pull_request_reviews: undefined, restrictions: { users: [], teams: [], apps: [] } })
+/** A push restriction that lists people, teams and apps: those actors still push directly (an organization repository's usual list). */
+export const restrictionsNamingActors = (): string => protectedBody({ required_pull_request_reviews: undefined, restrictions: { users: [{ login: 'alice' }], teams: [], apps: [] } })
+/** A required pull request that people, teams or apps may bypass. */
+export const bypassNamingActors = (): string => protectedBody({
+  required_pull_request_reviews: { dismiss_stale_reviews: false, require_code_owner_reviews: false, required_approving_review_count: 1, bypass_pull_request_allowances: { users: [], teams: [{ slug: 'maintainers' }], apps: [] } },
+})
+/** The shape of a personal repository's main read live: reviews present with no bypass key, restrictions null. */
+export const liveShaped = (): string => protectedBody({ restrictions: null })
 export const branchLocked = (): string => protectedBody({ required_pull_request_reviews: undefined, lock_branch: { enabled: true } })
 
 export const ok = (stdout: string): Reply => ({ exitCode: 0, stdout, stderr: '' })

@@ -4,7 +4,7 @@ import type { Engine, TestBody } from 'claude-code/testing'
 import type { AuditEntry, Console, Lineage, PendingAdvisory, PollItem } from '../types'
 import { toolRefusal } from './guards'
 import { parseArgs } from './register'
-import { adminsNotEnforced, deletionsAllowed, directPushesAllowed, forcePushesAllowed, httpError, ok, protectedBody } from './protection.fixtures'
+import { adminsNotEnforced, deletionsAllowed, directPushesAllowed, forcePushesAllowed, httpError, ok, protectedBody, restrictionsNamingActors } from './protection.fixtures'
 import type { Reply } from './protection'
 
 // The kit stamps origin and presentation on a command run, as a session does.
@@ -2443,7 +2443,7 @@ const protectionOn = (on: any, answers: Record<string, () => Reply>, origin = 'g
     const stream = { isStdoutTruncated: false, isStderrTruncated: false }
     if (e.argv[0] === 'git') return { value: { exitCode: 0, stdout: `${origin}\n`, stderr: '', ...stream } }
     if (e.argv[0] === 'ssh') return { value: { exitCode: 0, stdout: sshG, stderr: '', ...stream } }
-    const branch = /\/branches\/(.+)\/protection$/.exec(e.argv[2] ?? '')?.[1] ?? ''
+    const branch = /\/branches\/(.+)\/protection$/.exec(e.argv.at(-1) ?? '')?.[1] ?? ''
     const reply = (answers[branch] ?? (() => ok(protectedBody())))()
     if ('failed' in reply) return { deny: reply.failed }
     return { value: { ...reply, ...stream } }
@@ -2470,7 +2470,7 @@ test('a protected base staffs with no risk line, and the base is read in its rep
   expect(prompts).toHaveLength(1)
   expect(riskIn(prompts[0] ?? '')).toEqual([])
   const gh = ghOf(asked)
-  expect(gh.map(a => a.argv.join(' '))).toEqual(['gh api repos/acme/widget/branches/main/protection'])
+  expect(gh.map(a => a.argv.join(' '))).toEqual(['gh api --hostname github.com repos/acme/widget/branches/main/protection'])
   expect(gh[0]?.cwd).toBe('/p/fronts/shelf/shelf')
   expect(gh[0]?.timeoutMs).toBeLessThanOrEqual(8_000)
   expect(gh[0]?.env).toEqual({ GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', GH_DEBUG: '' })
@@ -2483,7 +2483,8 @@ const WARNED: [string, () => Reply, string][] = [
   ['deletions allowed', () => ok(deletionsAllowed()), 'deletions allowed'],
   ['administrators not enforced', () => ok(adminsNotEnforced()), 'administrators not enforced'],
   ['open to a direct push (no pull request required)', () => ok(directPushesAllowed()), 'direct pushes allowed (no pull request required)'],
-  ['unreadable by the gh account (404 Not Found)', () => httpError(404, 'Not Found'), 'protection unreadable: the gh account cannot administer acme/widget'],
+  ['open to a direct push by named actors', () => ok(restrictionsNamingActors()), 'direct pushes allowed for named actors'],
+  ['unreadable by the gh account (404 Not Found)', () => httpError(404, 'Not Found'), 'protection unreadable: the gh account cannot see or administer acme/widget'],
   ['a failed or timed-out call', () => ({ failed: 'timed out' }), 'protection unknown: the protection read failed'],
 ]
 for (const [name, reply, missing] of WARNED) {
@@ -2537,7 +2538,7 @@ test('an ssh alias that ssh -G resolves to github.com is checked as that repo', 
   const prompts = promptsOf(on)
   expect((await run($, 'staff shelf')).text).toContain('Could not staff SHELF: stop here')
   expect(asked.find(a => a.argv[0] === 'ssh')?.argv).toEqual(['ssh', '-G', 'github-personal'])
-  expect(ghOf(asked).map(a => a.argv[2])).toEqual(['repos/acme/widget/branches/main/protection'])
+  expect(ghOf(asked).map(a => a.argv.at(-1))).toEqual(['repos/acme/widget/branches/main/protection'])
   expect(riskIn(prompts[0] ?? '')).toEqual([])
 })
 
@@ -2555,7 +2556,7 @@ test('only the unprotected base of two gets a line', async ($, on) => {
   const asked = protectionOn(on, { 'release/prod': () => ok(forcePushesAllowed()) })
   const prompts = promptsOf(on)
   await run($, 'staff shelf')
-  expect(ghOf(asked).map(a => a.argv[2])).toEqual(['repos/acme/widget/branches/main/protection', 'repos/acme/widget/branches/release/prod/protection'])
+  expect(ghOf(asked).map(a => a.argv.at(-1))).toEqual(['repos/acme/widget/branches/main/protection', 'repos/acme/widget/branches/release/prod/protection'])
   expect(riskIn(prompts[0] ?? '')).toEqual(['Known risk: acme/widget branch release/prod: force pushes allowed.'])
 })
 

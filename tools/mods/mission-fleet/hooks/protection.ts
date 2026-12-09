@@ -41,10 +41,13 @@ export const GH_TIMEOUT_MS = 8_000
 export const GH_ENV: Record<string, string> = { GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', GH_DEBUG: '' }
 
 export const originCall = (): Call => ({ argv: ['git', 'remote', 'get-url', 'origin'], timeoutMs: GIT_TIMEOUT_MS })
+/** The URL a push goes to, which a remote can set apart from the one it fetches from. */
+export const pushCall = (): Call => ({ argv: ['git', 'remote', 'get-url', '--push', 'origin'], timeoutMs: GIT_TIMEOUT_MS })
 /** Resolves an ssh host alias to the host it names; only an alias of letters, digits, _ and - (never starting with -) is sent. */
 export const sshCall = (alias: string): Call => ({ argv: ['ssh', '-G', alias], timeoutMs: SSH_TIMEOUT_MS })
+/** The host is named, so an inherited GH_HOST or an enterprise-only login cannot send the read to another server. */
 export const protectionCall = (repo: string, branch: string): Call =>
-  ({ argv: ['gh', 'api', `repos/${repo}/branches/${branch}/protection`], timeoutMs: GH_TIMEOUT_MS, env: GH_ENV })
+  ({ argv: ['gh', 'api', '--hostname', 'github.com', `repos/${repo}/branches/${branch}/protection`], timeoutMs: GH_TIMEOUT_MS, env: GH_ENV })
 
 // The only reasons an unknown finding states. A reason a remote service or a process wrote is never worded into a finding.
 const WHY = {
@@ -54,11 +57,13 @@ const WHY = {
   noOrigin: 'no origin remote',
   originRead: 'origin not read',
   unreadable: 'the response was not readable',
+  pushUrl: 'the push URL differs from the fetch URL',
 }
 const FORCE = 'force pushes allowed'
 const DELETE = 'deletions allowed'
 const ADMINS = 'administrators not enforced'
 const DIRECT = 'direct pushes allowed (no pull request required)'
+const NAMED = 'direct pushes allowed for named actors'
 const NONE = 'no classic branch protection (rulesets not read)'
 const NONE_PLAN = 'no classic branch protection (the plan does not offer it; rulesets not read)'
 
@@ -68,10 +73,10 @@ export const CHECK_FAILED_LINE = 'Known risk: base protection not read: the chec
 const unknown = (repo: string, branch: string, why: string, raw?: string): Finding =>
   ({ repo, branch, status: 'unknown', missing: [`protection unknown: ${why}`], ...(raw ? { raw } : {}) })
 
-/** One line of text for the audit log: no control characters, a bounded length. */
+/** One line of text for the audit log: no control characters (C0 and C1) and no bidirectional override, a bounded length. */
 export function plain(text: string): string {
   // eslint-disable-next-line no-control-regex
-  const one = text.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim()
+  const one = text.replace(/[\u0000-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]+/g, ' ').replace(/\s+/g, ' ').trim()
   return one.length > 160 ? `${one.slice(0, 160)}...` : one
 }
 
@@ -111,7 +116,7 @@ function httpStatus(stdout: string, stderr: string): string | undefined {
 
 /** GitHub's answer when the plan does not offer protection on this repository (a private repository on Free). */
 const NO_PLAN = /upgrade to github (pro|team)|make this repository public/i
-/** What a gh account without admin rights on the repository is answered. */
+/** What a gh account without admin rights on the repository, or one that cannot see it at all, is answered. */
 const NOT_ADMIN = /^not found$|must have admin rights/i
 
 /**
@@ -128,7 +133,7 @@ export function judgeProtection(repo: string, branch: string, reply: Reply): Fin
     const raw = plain(`exit ${reply.exitCode}: ${message}`)
     if (/\bbranch not protected\b/i.test(message)) return { repo, branch, status: 'unprotected', missing: [NONE], raw }
     if (NO_PLAN.test(message)) return { repo, branch, status: 'unprotected', missing: [NONE_PLAN], raw }
-    if (NOT_ADMIN.test(message)) return { repo, branch, status: 'unknown', missing: [`protection unreadable: the gh account cannot administer ${repo}`], raw }
+    if (NOT_ADMIN.test(message)) return { repo, branch, status: 'unknown', missing: [`protection unreadable: the gh account cannot see or administer ${repo}`], raw }
     const status = httpStatus(reply.stdout, reply.stderr)
     return unknown(repo, branch, status ? `HTTP ${status}` : WHY.read, raw)
   }
@@ -151,8 +156,17 @@ export function judgeProtection(repo: string, branch: string, reply: Reply): Fin
   const admins = enabled('enforce_admins')
   const absent = [['allow_force_pushes', force], ['allow_deletions', deletions], ['enforce_admins', admins]].filter(([, v]) => v === undefined).map(([n]) => n)
   if (absent.length > 0) return unknown(repo, branch, WHY.unreadable, `the response lacks ${absent.join(', ')}`)
-  const pushClosed = top('required_pull_request_reviews') !== undefined || top('restrictions') !== undefined || enabled('lock_branch') === true
-  const missing = [...(force ? [FORCE] : []), ...(deletions ? [DELETE] : []), ...(admins ? [] : [ADMINS]), ...(pushClosed ? [] : [DIRECT])]
+  // A direct push is closed by a lock, by a push restriction that lists nobody, or by a required pull request that lets nobody bypass it.
+  // A restriction or a bypass naming users, teams or apps leaves a direct push open to those actors (the founder is usually one).
+  const named = (o: Record<string, unknown> | undefined): boolean => ['users', 'teams', 'apps'].some(k => Array.isArray(o?.[k]) && (o?.[k] as unknown[]).length > 0)
+  const reviews = top('required_pull_request_reviews')
+  const restrictions = top('restrictions')
+  const bypass = reviews?.bypass_pull_request_allowances
+  const reviewsClosed = reviews !== undefined && !named(bypass && typeof bypass === 'object' ? (bypass as Record<string, unknown>) : undefined)
+  const restrictionsClosed = restrictions !== undefined && !named(restrictions)
+  const pushClosed = reviewsClosed || restrictionsClosed || enabled('lock_branch') === true
+  const pushGap = pushClosed ? [] : reviews === undefined && restrictions === undefined ? [DIRECT] : [NAMED]
+  const missing = [...(force ? [FORCE] : []), ...(deletions ? [DELETE] : []), ...(admins ? [] : [ADMINS]), ...pushGap]
   return missing.length === 0 ? { repo, branch, status: 'protected', missing } : { repo, branch, status: 'weak', missing }
 }
 
@@ -162,8 +176,10 @@ export type Origin = { host: string; repo: string; viaSsh: boolean }
 /** The host and owner/repo of an origin URL: https://, ssh://, git:// or scp-style `[user@]host:owner/repo`. Anything else is undefined. */
 export function parseOrigin(url: string): Origin | undefined {
   const u = url.trim()
-  const web = /^(https?|ssh|git):\/\/(?:[^@/\s]+@)?([A-Za-z0-9.-]+)(?::\d+)?\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+?)(?:\.git)?\/?$/i.exec(u)
-  const scp = /^(?:[A-Za-z0-9._-]+@)?([A-Za-z0-9.-]+):([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+?)(?:\.git)?\/?$/.exec(u)
+  // The userinfo stops at the first ? # or \ , where a URL's authority ends: `https://evil.example?@github.com/...` is evil.example's.
+  // An owner is 1 to 39 letters, digits and hyphens; a repository name is 1 to 100 letters, digits, . _ and -.
+  const web = /^(https?|ssh|git):\/\/(?:[^@/\s?#\\]+@)?([A-Za-z0-9.-]+)(?::\d+)?\/([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?\/?$/i.exec(u)
+  const scp = /^(?:[A-Za-z0-9._-]+@)?([A-Za-z0-9.-]+):([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?\/?$/.exec(u)
   const host = web ? web[2] : scp?.[1]
   const owner = web ? web[3] : scp?.[2]
   const name = web ? web[4] : scp?.[3]
@@ -186,20 +202,37 @@ export const isAlias = (o: Origin): boolean => o.viaSsh && /^[A-Za-z0-9_][A-Za-z
  */
 export const checkable = (branch: string): boolean => /^[A-Za-z0-9._/-]+$/.test(branch) && branch.split('/').every(s => s !== '' && s !== '.' && s !== '..')
 
-type Dir = { /** The repo's directory, where its origin remote is read. */ cwd: string; /** How a finding names it when its origin cannot be read. */ label: string; branches: string[] }
+export type Dir = { /** The repo's directory, where its origin remote is read. */ cwd: string; /** How a finding names it when its origin cannot be read. */ label: string; branches: string[] }
 
 /** The owner/repo of a directory's origin, only when that origin is github.com; otherwise why not, in a fixed phrase. */
 async function repoOf(run: Run, dir: Dir): Promise<{ repo: string } | { why: string; raw?: string }> {
-  const r = await run(originCall(), dir.cwd)
+  const [r, pushed] = await Promise.all([run(originCall(), dir.cwd), run(pushCall(), dir.cwd)])
   if ('failed' in r) return { why: WHY.originRead, raw: plain(r.failed) }
   if (r.exitCode !== 0) return { why: WHY.noOrigin }
+  // A remote may push to a URL other than the one it fetches from; a push URL that cannot be read or differs is not checked.
+  if ('failed' in pushed || pushed.exitCode !== 0) return { why: WHY.originRead, raw: 'the push URL was not read' }
+  if (pushed.stdout.trim() !== r.stdout.trim()) return { why: WHY.pushUrl }
   const origin = parseOrigin(r.stdout)
   if (!origin) return { why: WHY.origin, raw: 'origin could not be parsed' }
   if (origin.host === 'github.com') return { repo: origin.repo }
-  if (!isAlias(origin)) return { why: WHY.origin, raw: `host ${origin.host}` }
+  if (!isAlias(origin)) return { why: WHY.origin, raw: plain(`host ${origin.host}`) }
   const s = await run(sshCall(origin.host), dir.cwd)
   const reached = 'failed' in s || s.exitCode !== 0 ? undefined : hostnameOf(s.stdout)
-  return reached === 'github.com' ? { repo: origin.repo } : { why: WHY.origin, raw: `alias ${origin.host} reaches ${reached ?? 'nothing read'}` }
+  // ssh.github.com is GitHub's ssh-over-443 host, the one an alias may be set to reach.
+  return reached === 'github.com' || reached === 'ssh.github.com'
+    ? { repo: origin.repo }
+    : { why: WHY.origin, raw: plain(`alias ${origin.host} reaches ${reached ?? 'nothing read'}`) }
+}
+
+/** A label that may stand for a repository in a risk line: letters, digits and . _ / -, at most 80 characters. */
+export const usableLabel = (label: string): boolean => label.length <= 80 && /^[A-Za-z0-9._/-]+$/.test(label)
+
+/**
+ * The directories whose label can safely name them in a risk line, and the labels that cannot (a spoke path with a newline
+ * or a sentence in it), which are skipped, never worded into a finding. The caller logs each skipped one.
+ */
+export function usableDirs(dirs: Dir[]): { dirs: Dir[]; skipped: string[] } {
+  return { dirs: dirs.filter(d => usableLabel(d.label)), skipped: dirs.filter(d => !usableLabel(d.label)).map(d => plain(d.label)) }
 }
 
 /**

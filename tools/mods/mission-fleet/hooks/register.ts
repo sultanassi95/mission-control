@@ -8,7 +8,7 @@ import { commonDir, CONTROLLER_PROMPT, CONTROLLER_TYPE, DEFAULT_BUDGET, EFFORTS,
 const APP_PORT = 4777
 const MODEL_LIST = Object.keys(MODEL_IDS).join(', ')
 import { judgedOnDisk } from './landing'
-import { CHECK_FAILED_LINE, checkBases, replyOf, riskLines, riskReply } from './protection'
+import { CHECK_FAILED_LINE, checkBases, replyOf, riskLines, riskReply, usableDirs } from './protection'
 import type { Run as ProtectionRun } from './protection'
 import { workflowCheck } from './workflow'
 import { fleetSelfApproval, isRelayedVerb, protectedFromSpoke, leadingCd, registersWorktree, RELAY_TTL, shellAfter, splitRelayCode, spendRelayCode, toolRefusal, unpinnedGitGh } from './guards'
@@ -1070,11 +1070,15 @@ async function staff($: EngineInterface, front: string | undefined, flags: Recor
   // Read before the spawn's try, and caught here, so a failure of the check can never reach release-and-throw.
   let risks: string[]
   try {
-    const found = await checkBases(runsOn($), spokes.map(x => ({ cwd: `${root}/${x.path}`, label: x.path, branches: protectedFromSpoke(x.base) })))
+    // A spoke path names its repo in a risk line only when it is plain; one that is not is skipped, and its text goes to the audit log.
+    const { dirs, skipped } = usableDirs(spokes.map(x => ({ cwd: `${root}/${x.path}`, label: x.path, branches: protectedFromSpoke(x.base) })))
+    for (const label of skipped) await log($, 'protection', callSign, `spoke path not checked, its label is not plain: ${label}`).catch(() => undefined)
+    const found = await checkBases(runsOn($), dirs)
     risks = riskLines(found)
     // What the remote or the process said goes to the audit log only, one line per finding; the order carries fixed phrases.
     for (const f of found) await log($, 'protection', callSign, `${f.repo} ${f.branch} ${f.status}${f.raw ? `: ${f.raw}` : ''}`).catch(() => undefined)
   } catch {
+    // A backstop only: checkBases and runsOn catch each call themselves, so nothing is expected to reach here.
     risks = [CHECK_FAILED_LINE]
   }
   let spawned: Awaited<ReturnType<EngineInterface['agent']['spawn']>>
