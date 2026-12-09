@@ -359,7 +359,9 @@ export const register: Register = on => {
     const { clone, worktrees } = await guardScope($, c, JSON.stringify(e.input ?? {}), start)
     const room = e.tool === 'Workflow' && role.kind === 'controller' && (await $.store.get(WORKFLOWS).catch(() => false)) === true ? workflowRoom(c, await $.agent.list()) : undefined
     // A workflow whose call has no id could not be told apart from another's, so its agents could not be guarded.
-    const why = (await judgedOnDisk(landsAt($), resolve => toolRefusal(role.kind, e.tool, e.input, c.protectedBranches, c.cwd, clone, start, worktrees, room, resolve))) ??
+    // A tool other than Bash reads a relative path from the folder the fleet follows the agent's shell to.
+    const base = start ?? (e.tool === 'Bash' ? undefined : trackedDir(e.agentId))
+    const why = (await judgedOnDisk(landsAt($), resolve => toolRefusal(role.kind, e.tool, e.input, c.protectedBranches, c.cwd, clone, base, worktrees, room, resolve))) ??
       (room !== undefined && !e.tool_use_id ? 'This Workflow call has no id the guard can follow its agents by, so it is refused.' : undefined)
     // An admitted workflow is remembered by its tool call, so each agent it starts is known as this Controller's.
     if (!why && room !== undefined) {

@@ -2390,6 +2390,29 @@ test('the tool.check hook judges a pin by where it lands on disk, asked of fs.st
   expect(ghost.reason).toContain('/p/fronts/fieldkit/ghost cannot be resolved on disk')
 })
 
+test('the tool.check hook asks fs.stat where a path lands, and refuses a task output link reached through a link in the Controller\'s folder (MC-218)', async ($, on) => {
+  // `t` is a link in the Controller's folder to the system temp folder, which the disk holds with everything beneath it.
+  portfolio(on, false, { links: { '/p/fronts/fieldkit/t': '/private/tmp' }, present: ['/private/tmp'] })
+  seed(on, { consoles: [FK] })
+  on('agent.list', () => ({ value: [] }))
+  on('tool.check', () => ({ decision: 'allow' as const }))
+  const uid = ['claude', '501'].join('-')
+  const NOTICE = 'arrive by notification'
+  const read = (file_path: string) => $.tool.check({ tool: 'Read', input: { file_path }, agentId: 'f1' } as Parameters<Engine['tool']['check']>[0])
+  // The instrument: a file in the temp folder that is not a task output link, by the link and by its own name, is allowed.
+  expect((await bashBy($, 'cat /p/fronts/fieldkit/t/notes.txt')).decision).toBe('allow')
+  expect((await read('/p/fronts/fieldkit/t/notes.txt')).decision).toBe('allow')
+  // The link's folder, a glob under it and a Read of a name under it are refused: only where the path lands shows it.
+  for (const command of [`cat /p/fronts/fieldkit/t/${uid}/*/*/tasks/*`, `cd /p/fronts/fieldkit/t && cat ${uid}/*/*/tasks/*`, `cd /private/tmp && cat ${uid}/*/*/tasks/*`]) {
+    const refused = await bashBy($, command)
+    expect(`${command} ${refused.decision}`).toBe(`${command} deny`)
+    expect(refused.reason).toContain(NOTICE)
+  }
+  const viaRead = await read(`/p/fronts/fieldkit/t/${uid}/proj/sess/tasks/a.txt`)
+  expect(viaRead.decision).toBe('deny')
+  expect(viaRead.reason).toContain(NOTICE)
+})
+
 test('a Controller on a front with no folder of its own under fronts/ is not refused an in-scope pin (MC-149)', async ($, on) => {
   // research has no code: its console is the portfolio folder and its clone home, /p/fronts/research, is not on the disk.
   const RS: Console = { ...FK, callSign: 'RESEARCH', front: 'research', name: 'console-research', agentId: 'r1', cwd: '/p', cloneHome: '/p/fronts/research', cloneFronts: ['research'] }

@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { FLIGHT_ONLY_FILES, fleetSelfApproval, isFlightOnly, isRelayedVerb, RELAY_TTL, splitRelayCode, spendRelayCode, taskOutputInViews, isShellLikeTool, mentionsFlightFile, mentionsTaskOutput, pinnedDir, protectedFromSpoke, pushDestination, registersWorktree, shellAfter, shellRefusal, tokenize, toolRefusal, unpinnedGitGh } from './guards'
+import { FLIGHT_ONLY_FILES, fleetSelfApproval, headOf, isFlightOnly, isRelayedVerb, RELAY_TTL, splitRelayCode, spendRelayCode, taskOutputInViews, isShellLikeTool, mentionsFlightFile, mentionsTaskOutput, pinnedDir, protectedFromSpoke, pushDestination, registersWorktree, shellAfter, shellRefusal, tokenize, toolRefusal, unpinnedGitGh } from './guards'
 import type { CloneScope, PathResolver, RelayCodes } from './guards'
 
 const C = (cmd: string, prot: string[] = []) => shellRefusal('controller', cmd, prot)
@@ -281,27 +281,40 @@ test('paths and push destinations are normalised before comparison', () => {
 // 2.8 to 3.5, so CI noise (2.8 seen on the linear guard) could not be told from the defect. Eight apart, the linear guard reads
 // about 6.6 and the planted quadratic about 26 (best of three on an M-series Mac), and the bar of 13 sits between them with room
 // on both sides. The two sizes alternate so a slow spell hits both, each is warmed by its own refusal check first, and the best of
-// the rounds is kept. Rounds stop at five, or after the third once 1.5 s are spent, so a slow runner still finishes inside 5 s.
-test('a very long command is handled in linear time', () => {
+// the rounds is kept. Rounds stop at five, or after the third once half a second is spent on a shape, so a slow runner still finishes the three shapes inside 5 s.
+// The hook always passes the console's directory and, since MC-149, a resolver, and each git call on the line is then pinned and judged
+// against what ran before it. That call was quadratic while the bare one was linear, and a test of the bare one alone could not see it
+// (MC-218), so each shape is measured as the hook calls it: bare, scoped with a resolver, and scoped behind a leading cd.
+test('a very long command is handled in linear time, bare and as the hook calls it', () => {
+  const scope = '/w/fronts/acme/api'
   const lineOf = (n: number) => 'git status && '.repeat(n) + 'git push origin main'
-  const small = lineOf(2500)
-  const large = lineOf(20000)
-  expect(C(small)).toContain('base or deploy branch')
-  expect(C(large)).toContain('base or deploy branch')
-  const took = (command: string) => {
-    const t0 = performance.now()
-    shellRefusal('controller', command, [])
-    return performance.now() - t0
+  const behindCd = (n: number) => `cd ${scope} && ${lineOf(n)}`
+  const shapes: [string, (command: string) => string | undefined, (n: number) => string][] = [
+    ['bare', command => shellRefusal('controller', command, []), lineOf],
+    ['scoped with a resolver', command => shellRefusal('controller', command, [], scope, undefined, scope, [], p => p), lineOf],
+    ['scoped behind a cd', command => shellRefusal('controller', command, [], scope, undefined, scope, [], p => p), behindCd],
+  ]
+  for (const [label, call, build] of shapes) {
+    const small = build(2500)
+    const large = build(20000)
+    expect(`${label}: ${call(small)}`).toContain('base or deploy branch')
+    expect(`${label}: ${call(large)}`).toContain('base or deploy branch')
+    const took = (command: string) => {
+      const t0 = performance.now()
+      call(command)
+      return performance.now() - t0
+    }
+    let bestSmall = Infinity
+    let bestLarge = Infinity
+    const start = performance.now()
+    for (let round = 0; round < 5; round++) {
+      bestSmall = Math.min(bestSmall, took(small))
+      bestLarge = Math.min(bestLarge, took(large))
+      if (round >= 2 && performance.now() - start > 500) break
+    }
+    const ratio = bestLarge / bestSmall
+    expect(`${label}: ${ratio < 13 ? 'linear' : `ratio ${ratio.toFixed(1)}`}`).toBe(`${label}: linear`)
   }
-  let bestSmall = Infinity
-  let bestLarge = Infinity
-  const start = performance.now()
-  for (let round = 0; round < 5; round++) {
-    bestSmall = Math.min(bestSmall, took(small))
-    bestLarge = Math.min(bestLarge, took(large))
-    if (round >= 2 && performance.now() - start > 1500) break
-  }
-  expect(bestLarge / bestSmall).toBeLessThan(13)
 })
 
 // mentionsTaskOutput skips the views for a text that cannot hold a path. Every text built from these pieces, up to three of them,
@@ -1850,7 +1863,7 @@ test('every line the old fold refused is refused now, whatever the new views add
 
 // ---- the session's task output links are Flight's (MC-159) ----
 // The session keeps one link per background agent under its temp folder's tasks folder; each resolves into a
-// transcript. The rule reads text only: it never resolves a link on disk.
+// transcript. The cases below are the text rule; a relative path and a path through a link are in the MC-218 section at the end.
 
 const SESSION = '/private/tmp/claude-501/-Users-x-proj/0a1b2c3d-1e2f-4a5b-8c6d-7e8f9a0b1c2d' // MC-LEAK-EXEMPT: the session temp root is claude-<uid>, a user id, not a model
 const TASK_ID = 'a062228a3a4da230c'
@@ -2588,4 +2601,179 @@ test('a path carried inside an option word of a folder change is read, and an op
   expect(SW(`rsync -a --files-from=/out/list --temp-dir=${A}/pin/tmp /out/ ${A}/pin/ && git -C ${A}/pin status`)).toBeUndefined()
   expect(SW(`cp --backup=numbered x.txt ${A}/pin && git -C ${A}/pin status`)).toBeUndefined()
   expect(SW(`rm -rf --one-file-system ${A}/pin/build && git -C ${A}/pin status`)).toBeUndefined()
+})
+
+// ---- the task output rule follows a relative path and a link (MC-218) ----
+// MC-159 read text only, so a relative spelling from a folder the line had moved to, or a path through a link in the
+// console's directory, reached the links although the absolute spelling was refused. Each case below was allowed before
+// the rule read the folder the line is in and where a path lands on disk.
+
+const TEMP_UID = SESSION.split('/')[3] as string
+const REACH_FOLDERS = [
+  ...ACME_DISK, '/private', '/private/tmp', `/private/tmp/${TEMP_UID}`, `/private/tmp/${TEMP_UID}/-Users-x-proj`, SESSION, `${SESSION}/scratchpad`, `${SESSION}/tasks`, '/private/tmp/other', '/w/fronts/acme/docs',
+]
+// `t` is a link in the console's directory to the system temp folder, which macOS also reaches as /tmp.
+const REACH_DISK = fakeDisk(REACH_FOLDERS, { ...ACME_LINKS, '/w/fronts/acme/t': '/private/tmp', '/tmp': '/private/tmp' })
+const SESSION_ID = SESSION.split('/')[5] as string
+// `null` is a guard with no resolver, which reads text only.
+const REACH = (cmd: string, disk: PathResolver | null = REACH_DISK) => shellRefusal('controller', cmd, [], '/w/fronts/acme', ACME_SCOPE, undefined, [], disk ?? undefined)
+const REACH_TOOL = (tool: string, input: unknown, disk: PathResolver | null = REACH_DISK) => toolRefusal('controller', tool, input, [], '/w/fronts/acme', ACME_SCOPE, undefined, [], undefined, disk ?? undefined) ?? 'allowed'
+
+test('a task output link is refused when a relative path from a folder the line cd\'d to reaches it', () => {
+  const bad: string[] = []
+  for (const cmd of [
+    `cd /private/tmp && cat ${TEMP_UID}/*/*/tasks/*`,
+    `cd /private && cd tmp/${TEMP_UID} && cat */*/tasks/*`,
+    `cd /tmp && cat ${TEMP_UID}/-Users-x-proj/*/tasks/${TASK_ID}.output`,
+    `cd /private/tmp/${TEMP_UID} && ls -R .`,
+    `cd /private/tmp && ls ${TEMP_UID}`,
+    `cd ${SESSION}/scratchpad && cat ../tasks/*`,
+    `cd ${SESSION}/scratchpad && ls ..`,
+    // The folder cannot be followed (a subshell, a loop), so a relative path is read from the temp folder too.
+    `(cd /private/tmp; cat ${TEMP_UID}/*/*/tasks/*)`,
+    `for d in /private/tmp; do cd $d; cat ${TEMP_UID}/*/*/tasks/*; done`,
+    // The absolute spelling stays refused (control).
+    `cat /private/tmp/${TEMP_UID}/-Users-x-proj/${SESSION_ID}/tasks/${TASK_ID}.output`,
+  ]) {
+    const got = REACH(cmd) ?? 'allowed'
+    if (!got.includes(TASK_NOTICE)) bad.push(`${cmd} -> ${got}`)
+  }
+  expect(bad).toEqual([])
+})
+
+test('a task output link is refused when the path to it runs through a link on disk, and only the disk shows it', () => {
+  const bad: string[] = []
+  const through = [
+    `cat /w/fronts/acme/t/${TEMP_UID}/*/*/tasks/*`,
+    `ls /w/fronts/acme/t/${TEMP_UID}`,
+    `cd /w/fronts/acme/t && cat ${TEMP_UID}/*/*/tasks/*`,
+    `cat /w/fronts/acme/sub/../t/${TEMP_UID}/*/*/tasks/*`,
+  ]
+  for (const cmd of through) {
+    const got = REACH(cmd) ?? 'allowed'
+    if (!got.includes(TASK_NOTICE)) bad.push(`${cmd} -> ${got}`)
+    // The instrument: the same line is allowed to a guard that cannot ask the disk, so the refusal came from the disk.
+    if (REACH(cmd, null) !== undefined) bad.push(`${cmd} is refused without a resolver, so it proves nothing about the disk`)
+  }
+  // A link spelled out to its last name is the text's own (tasks/<id>.output): refused with or without the disk.
+  expect(REACH(`cat /w/fronts/acme/t/${TEMP_UID}/-Users-x-proj/${SESSION_ID}/tasks/${TASK_ID}.output`, null)).toContain(TASK_NOTICE)
+  expect(bad).toEqual([])
+})
+
+test('the Read, Grep and Glob tools are refused a task output link by a relative path, a link or a pattern from the temp folder', () => {
+  const L = `/w/fronts/acme/t/${TEMP_UID}`
+  const bad: string[] = []
+  const refused = (label: string, got: string) => { if (!got.includes(TASK_NOTICE)) bad.push(`${label} -> ${got}`) }
+  refused('Read through a link', REACH_TOOL('Read', { file_path: `${L}/-Users-x-proj/${SESSION_ID}/tasks/${TASK_ID}.output` }))
+  refused('Grep through a link', REACH_TOOL('Grep', { pattern: '.', path: `${L}/-Users-x-proj/${SESSION_ID}/tasks` }))
+  refused('Glob through a link', REACH_TOOL('Glob', { pattern: '**/*', path: L }))
+  refused('Glob pattern from the temp folder', REACH_TOOL('Glob', { pattern: `${TEMP_UID}/*/*/tasks/*`, path: '/private/tmp' }))
+  refused('Grep glob from the temp folder', REACH_TOOL('Grep', { pattern: 'x', path: '/private/tmp', glob: `${TEMP_UID}/*/*/tasks/*` }))
+  refused('Glob pattern through a link', REACH_TOOL('Glob', { pattern: `${TEMP_UID}/*/*/tasks/*`, path: '/w/fronts/acme/t' }))
+  // The same tool, from the folder the agent is in (start): a relative path is read from there.
+  refused('Read relative from the temp folder', toolRefusal('controller', 'Read', { file_path: `${TEMP_UID}/-Users-x-proj/${SESSION_ID}/tasks/${TASK_ID}.output` }, [], '/w/fronts/acme', ACME_SCOPE, '/private/tmp', [], undefined, REACH_DISK) ?? 'allowed')
+  refused('absolute control', REACH_TOOL('Read', { file_path: `${SESSION}/tasks/${TASK_ID}.output` }))
+  expect(bad).toEqual([])
+})
+
+test('unrelated files in the temp folder, the scratchpad and a link to the temp folder are still allowed (control)', () => {
+  const bad: string[] = []
+  for (const cmd of [
+    'cd /private/tmp && cat notes.txt', 'cat /private/tmp/notes.txt', 'cd /private/tmp && ls other', 'ls /w/fronts/acme/t', 'cat /w/fronts/acme/t/notes.txt', 'cat /w/fronts/acme/t/other/x',
+    `cd ${SESSION}/scratchpad && cat out.md`, `cd ${SESSION}/scratchpad && ls . ./a/b`, 'cat /w/fronts/acme/docs/x.md', 'cat README.md', 'cd /w/fronts/acme/sub && cat ../docs/x.md && ls',
+    'cd /private/tmp && ls claude-notes.md', 'cat src/tasks/notes.output.md',
+  ]) {
+    const got = REACH(cmd) ?? 'allowed'
+    if (got !== 'allowed') bad.push(`${cmd} -> ${got}`)
+  }
+  for (const [tool, input] of [
+    ['Read', { file_path: '/private/tmp/notes.txt' }], ['Read', { file_path: 'README.md' }], ['Grep', { pattern: 'x', path: '/w/fronts/acme/t', glob: 'other/*' }],
+    ['Glob', { pattern: '*.md', path: '/private/tmp' }], ['Glob', { pattern: '**/*', path: `${SESSION}/scratchpad` }], ['Read', { file_path: `${SESSION}/scratchpad/out.md` }],
+  ] as [string, unknown][]) {
+    const got = REACH_TOOL(tool, input)
+    if (got !== 'allowed') bad.push(`${tool} ${JSON.stringify(input)} -> ${got}`)
+  }
+  expect(bad).toEqual([])
+})
+
+test('an Edit or Write is judged by the path it acts on, not by text that names a task output link', () => {
+  const NAMES = `the links are tasks/${TASK_ID}.output under the session folder`
+  const doc = '/w/fronts/acme/tools/README.md'
+  // Allowed: the path is a README, the text only names a link.
+  expect(REACH_TOOL('Edit', { file_path: doc, old_string: 'a', new_string: NAMES })).toBe('allowed')
+  expect(REACH_TOOL('Write', { file_path: doc, content: NAMES })).toBe('allowed')
+  expect(REACH_TOOL('MultiEdit', { file_path: doc, edits: [{ old_string: 'a', new_string: NAMES }] })).toBe('allowed')
+  expect(REACH_TOOL('Edit', { file_path: doc, old_string: `${SESSION}/tasks/${TASK_ID}.output`, new_string: 'x' })).toBe('allowed')
+  // Refused: the path is a link, by its spelling, relative from where the agent is, and through a link on disk.
+  expect(REACH_TOOL('Edit', { file_path: `${SESSION}/tasks/${TASK_ID}.output`, old_string: 'a', new_string: 'b' })).toContain(TASK_NOTICE)
+  expect(REACH_TOOL('Write', { file_path: `../tasks/${TASK_ID}.output`, content: 'x' })).toContain(TASK_NOTICE)
+  expect(REACH_TOOL('Write', { file_path: `/w/fronts/acme/t/${TEMP_UID}/-Users-x-proj/${SESSION_ID}/tasks/${TASK_ID}.output`, content: 'x' })).toContain(TASK_NOTICE)
+  expect(REACH_TOOL('NotebookEdit', { notebook_path: `${SESSION}/tasks/${TASK_ID}.output`, new_source: 'x' })).toContain(TASK_NOTICE)
+  // A brief is text with no path: it stays refused wherever it names a link.
+  expect(REACH_TOOL('Agent', { description: 'review', prompt: `Read ${SESSION}/tasks/${TASK_ID}.output.`, subagent_type: 'general-purpose' })).toContain(TASK_NOTICE)
+})
+
+// ---- awk, sed and xargs are not folder-safe on a line with a pinned git call (MC-218) ----
+// MC-149 let them stand before the call as readers; awk runs `system`, sed runs `e`, and xargs runs what it is given.
+
+test('awk, sed and xargs that run a program refuse before a pinned git call, and the ordinary reads stay allowed', () => {
+  const PIN = 'git -C /w/fronts/acme/pin status'
+  const WHY = 'which the guard cannot read'
+  for (const cmd of [
+    `awk 'BEGIN{system("rm -rf /w/fronts/acme/pin; ln -s /etc /w/fronts/acme/pin")}' && ${PIN}`,
+    `awk 'BEGIN{system("ln -s /etc /w/fronts/acme/pin")}' /dev/null && ${PIN}`,
+    `awk '{print | "sh"}' f && ${PIN}`,
+    `awk 'BEGIN{"ls" | getline x}' && ${PIN}`,
+    `awk -f prog.awk f && ${PIN}`,
+    `gawk -i inplace '{print}' f && ${PIN}`,
+    `sed 's/x/y/e' f && ${PIN}`,
+    `sed '1e ln -s /etc /w/fronts/acme/pin' f && ${PIN}`,
+    `sed -n '/a/e echo' f && ${PIN}`,
+    `echo /w/fronts/acme/pin | xargs ln -sfn /etc && ${PIN}`,
+    `echo /w/fronts/acme/pin | xargs -n 1 rm -rf && ${PIN}`,
+    `echo x | xargs -I {} chmod -R 777 {} && ${PIN}`,
+    `echo x | xargs sed 's/x/y/e' && ${PIN}`,
+  ]) {
+    expect(`${cmd} -> ${SW(cmd) ?? 'allowed'}`).toContain(WHY)
+  }
+  // Controls: the same programs reading, and the plain folder changes that were refused already.
+  for (const cmd of [
+    `awk '{print}' notes.txt && ${PIN}`, `awk -F'|' '{print $1}' notes.txt && ${PIN}`, `awk '$1=="a"||$2=="b"' notes.txt && ${PIN}`, `awk 'NR==2{print $3}' notes.txt && ${PIN}`,
+    `sed -n 1,5p notes.txt && ${PIN}`, `sed 's/a/b/' notes.txt && ${PIN}`, `sed -n '/^status/p' notes.txt && ${PIN}`, `sed -i '' 's/a/b/' notes.txt && ${PIN}`,
+    `git -C /w/fronts/acme/pin ls-files | xargs grep -l x && ${PIN}`, `echo a b | xargs -n 1 echo && ${PIN}`, `ls | xargs -I {} cat {} && ${PIN}`, `echo | xargs && ${PIN}`,
+  ]) {
+    expect(`${cmd} -> ${SW(cmd) ?? 'allowed'}`).toBe(`${cmd} -> allowed`)
+  }
+  expect(SW(`rm -rf /w/fronts/acme/pin && ${PIN}`)).toContain(CHANGES)
+})
+
+// ---- the token ledger reads session logs across profiles (MC-218) ----
+
+test('a fleet agent is refused tools/token-ledger.mjs by name, in any spelling of the command, and a message naming it is allowed', () => {
+  const NAMED = 'token-ledger.mjs reads Claude session logs across every profile'
+  for (const cmd of [
+    'node tools/token-ledger.mjs 0a0a0a0a --json', 'MCLEDGER_PROJECTS=/tmp/p node tools/token-ledger.mjs 0a0a0a0a', 'cd tools && node ./token-ledger.mjs', "node tools/token-led''ger.mjs x",
+    'bun tools/token-ledger.mjs', 'cat tools/token-ledger.mjs | node', 'node /w/fronts/acme/tools/token-ledger.mjs --prices x.json',
+  ]) {
+    expect(`${cmd} -> ${C(cmd) ?? 'allowed'}`).toContain(NAMED)
+    expect(`${cmd} -> ${B(cmd) ?? 'allowed'}`).toContain(NAMED)
+  }
+  // Controls: its test file and another tool are other names, and a commit may name the file in its message.
+  expect(C('bun test tools/tests/token-ledger.tests.mjs')).toBeUndefined()
+  expect(C('node tools/token-lint.mjs')).toBeUndefined()
+  expect(C('git -C /w/fronts/acme/api commit -m "document tools/token-ledger.mjs"')).toBeUndefined()
+})
+
+// ---- exec is a runner, never the head (MC-218) ----
+
+test('exec is skipped as a runner, so no command is ever headed by it, and the lines that name it are judged as before', () => {
+  for (const line of ['exec ls', 'exec -a name ls', 'exec git status', 'exec exec ls']) {
+    const [only] = tokenize(line).commands
+    expect(`${line} -> ${headOf(only as Parameters<typeof headOf>[0]).head?.text}`).not.toBe(`${line} -> exec`)
+  }
+  expect(headOf(tokenize('exec').commands[0] as Parameters<typeof headOf>[0]).head).toBeUndefined()
+  // exec still stands as the runner on a line that names git or the branch script.
+  expect(C(`X='git -C /w/fronts/acme/api push origin main'; exec ls sh`)).toContain('never through exec')
+  expect(B('cat tools/branch.sh && exec ls')).toContain('must name the script itself')
+  expect(C('git -C /w/fronts/acme/api status && xargs exec ls')).toContain('never through xargs')
 })
