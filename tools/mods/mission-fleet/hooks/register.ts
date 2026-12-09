@@ -2026,7 +2026,7 @@ async function snapshot($: EngineInterface, current: App) {
   // The engine's list not read: the page is told so, never handed an empty list that reads as "no sub-agents".
   const subs = agents === undefined ? undefined : await subAgents($, current, agents, fleet, redact)
   // A Controller's status while the list is unread is the last one read, so the Consoles tab keeps showing it as it was.
-  const liveOf = consoleLive((lastLive.clear(), lastLive), fleet, agents)
+  const liveOf = consoleLive(lastLive, fleet, agents)
   return {
     flight: {
       // A turn that never reported its end (an abort) stops counting as busy after 15 minutes.
