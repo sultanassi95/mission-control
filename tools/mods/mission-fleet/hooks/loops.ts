@@ -216,19 +216,29 @@ export function nextForFlight(items: readonly PollItem[], now: number, seats: re
 
 /**
  * What a text names, when it names one of the irreversible or outward-facing things that are the founder's: money, a
- * merge, a push to a base or deploy branch, a deploy, a deletion, a credential, production, or a message to a third
- * party. A decision or to-do that names one goes to the founder whatever its marker (decisionAudience, todoAudience).
+ * merge, a push to a base or deploy branch, a deploy, a deletion, a credential, production, a release or a ship, a live
+ * system or an apply, a plan upgrade, or a message to a person or a third party. Every inflection counts (merge, merged,
+ * merging). A decision or to-do that names one goes to the founder whatever its marker (decisionAudience, todoAudience).
+ * The broad words are narrowed to the act: an access or bearer token, not a design token; paying for something, not
+ * paying attention; sending an email, not an email field; a partner or vendor, not a partner API or a vendor folder.
  */
+const FOUNDER_KINDS: [string, RegExp][] = [
+  ['money', /\$\s?\d|[\u20ac\u00a3\u00a5\u20ba]\s?\d|\d\s?[\u20ac\u00a3\u00a5\u20ba]|\b\d[\d,.]*\s?(?:EUR|GBP|TRY|EGP|USD|AED|SAR)\b|\b(?:money|budget|spend|spending|cost|costs|price|pricing|paid|payment|billing|invoice|purchase|refund|subscription)\b|\bpay(?:s|ing)?\s+(?:for\b|the\b|in\b|\$|\d)/i],
+  ['a merge', /\bmerg(?:e|es|ed|ing)\b/i],
+  ['a push to a base or deploy branch', /\bforce[- ]push\w*|\bpush(?:es|ed|ing)?\s+(?:with\s+)?(?:-f\b|--force)|\bpush(?:es|ed|ing)?\b[^?|]{0,40}\b(?:main|master|base|deploy|release|prod|production)\b|\b(?:main|master|base|deploy|release|prod|production)\b[^?|]{0,40}\bpush(?:es|ed|ing)?\b/i],
+  ['a deploy', /\bdeploy(?:s|ed|ing|ment|ments)?\b/i],
+  ['a deletion', /\b(?:delet(?:e|es|ed|ing)|destroy(?:s|ed|ing)?|wip(?:e|es|ed|ing)|purg(?:e|es|ed|ing)|drop(?:s|ped|ping)?\s+(?:the\s+)?(?:old\s+)?(?:\w+\s+)?(?:table|database|db|bucket|branch|index)|(?:table|tables|database|db|bucket|branch|branches|index)\s+(?:be\s+|was\s+|were\s+|is\s+|are\s+)?dropped)\b/i],
+  ['a credential', /\b(?:api[- ]?keys?|access keys?|private keys?|ssh keys?|(?:access|auth|bearer|api|personal access|refresh|oauth|session)[- ]tokens?|secrets?|passwords?|credentials?|rotat(?:e|es|ed|ing))\b/i],
+  ['production', /\bprod(?:uction)?\b/i],
+  ['a release or a ship', /\breleas(?:e|es|ed|ing)\b|\bship(?:s)?\s+(?:it|this|the|to|that|them)\b|\bshipped\s+to\b|\bland(?:s|ed|ing)?\s+(?:the\s+|this\s+)?(?:PR|pull request|#\d+|it\b|on main|to main)/i],
+  ['a live system or an apply', /\blive\s+(?:database|db|system|site|data|environment|traffic|server)\b|\bgo(?:ing)?\s+live\b|\bterraform\s+apply\b|\bapply(?:ing)?\b[^?|]{0,30}\b(?:terraform|infra|infrastructure|migrations?)\b/i],
+  ['a plan upgrade', /\bupgrad(?:e|es|ed|ing)\b[^?|]{0,30}\b(?:plan|tier|subscription|licen[sc]e)\b|\b(?:plan|tier)\s+upgrad\w*/i],
+  ['a third party', /\b(?:third[- ]party|customers?|slack|publish(?:es|ing)?|announce\w*|tweet\w*|post(?:ing)? to)\b|\bvendors?\b(?![/\s]+(?:dir|directory|folder|code|lib|bundle))|\bpartners?\b(?!\s+(?:api|apis|sdk|integration|endpoint|service|code))|\bclients?\b(?![- ](?:side|code|app|lib|library|sdk|component))|\b(?:send(?:ing)?|sent)\s+(?:an?\s+|the\s+)?e-?mails?\b|\be-?mail(?:ing|ed)\b|\be-?mail\s+(?:the\s+|our\s+)?(?:client|customer|vendor|partner|team|user)s?\b/i],
+  ['a message to a person', /\b(?:[Mm]essag(?:e|es|ing)|[Rr]epl(?:y|ies|ying)|DM)\s+(?:to\s+)?(?:the\s+|our\s+)?(?:@?[A-Z][a-z]+\b|client|customer|team|user|partner|vendor)/],
+]
+
 export function founderKind(text: string): string | undefined {
-  const names: string[] = []
-  if (/\$\s?\d|\b(?:money|budget|spend|spending|cost|costs|price|pricing|pay|paid|payment|billing|invoice|purchase|refund|subscription)\b/i.test(text)) names.push('money')
-  if (/\bmerg(?:e|es|ing)\b/i.test(text)) names.push('a merge')
-  if (/\bforce[- ]push\w*|\bpush(?:es|ing)?\b[^?.|]{0,40}\b(?:main|master|base|deploy|release|prod|production)\b/i.test(text)) names.push('a push to a base or deploy branch')
-  if (/\bdeploy(?:s|ed|ing|ment|ments)?\b/i.test(text)) names.push('a deploy')
-  if (/\b(?:delet(?:e|es|ing)|destroy(?:s|ing)?|wipe|purge|drop(?:ping)?\s+(?:the\s+)?(?:table|database|db|bucket|branch|index))\b/i.test(text)) names.push('a deletion')
-  if (/\b(?:api[- ]?keys?|access keys?|private keys?|ssh keys?|tokens?|secrets?|passwords?|credentials?)\b/i.test(text)) names.push('a credential')
-  if (/\bprod(?:uction)?\b/i.test(text)) names.push('production')
-  if (/\b(?:third[- ]party|customers?|vendors?|partners?|emails?|slack|publish(?:es|ing)?|announce\w*|tweet\w*|post(?:ing)? to)\b/i.test(text)) names.push('a third party')
+  const names = FOUNDER_KINDS.filter(([, re]) => re.test(text)).map(([name]) => name)
   return names.length ? names.join(', ') : undefined
 }
 
@@ -467,6 +477,8 @@ export type Report = StatusCheck & {
 export const MAX_DECISIONS = 8
 export const MAX_TODOS = 12
 const QUESTION_MAX = 400
+/** The longest decision line read; the rest is dropped before it is split. */
+const LINE_MAX = 4000
 const LABEL_MAX = 120
 const DOES_MAX = 300
 
@@ -492,7 +504,9 @@ const clip = (text: string, n: number) => (text.length > n ? `${text.slice(0, n 
  * optional; an option's label ends at its first ": ". Fewer than two options is no choice, so it keeps
  * none and is asked as Go or No-go; past MAX_OPTIONS the rest are dropped (AskUserQuestion takes four).
  */
-export function parseDecision(text: string): Decision {
+export function parseDecision(line: string): Decision {
+  // A line is bounded before it is split or scanned, so a very long one costs nothing.
+  const text = line.slice(0, LINE_MAX)
   const [head = '', ...rest] = text.split(/\s+\|\s+/)
   const options = rest
     .map(part => {
@@ -506,7 +520,9 @@ export function parseDecision(text: string): Decision {
     .slice(0, MAX_OPTIONS)
   const marks = readMarks(head, LINE_MARK)
   const question = marks.rest
-  const { urgent, audience } = marks
+  const { urgent } = marks
+  // The raw line is scanned, so an option dropped for want of a second cannot hide an irreversible action.
+  const audience: Audience | undefined = marks.audience === 'founder' || founderKind(text) ? 'founder' : marks.audience
   return { question: clip(question, QUESTION_MAX), options: options.length >= 2 ? options : [], ...(urgent ? { urgent: true as const } : {}), ...(audience ? { audience } : {}) }
 }
 
@@ -589,8 +605,10 @@ export function answerWord(item: Pick<PollItem, 'state'> & Partial<PollItem>): s
   return item.state === 'no-go' ? 'NO-GO' : 'GO'
 }
 
-/** Who answered an item as its Controller is told: Flight when Flight closed it, the founder otherwise, whatever the item's audience. */
+/** Who answered an item as its Controller is told: Flight when Flight decided it, the founder otherwise (also when Flight passed on the founder's answer, see via), whatever the item's audience. */
 const answerer = (item: Pick<PollItem, 'decidedBy'>): string => (item.decidedBy === 'Flight' ? 'Flight' : 'The founder')
+/** Said after the item's id when Flight only passed on the founder's own answer. */
+const via = (item: Pick<PollItem, 'decidedBy'>): string => (item.decidedBy === 'relayed' ? ' (passed on by Flight)' : '')
 
 /**
  * What a decision tells the Controller that raised the item. A question: the option chosen and what
@@ -599,12 +617,12 @@ const answerer = (item: Pick<PollItem, 'decidedBy'>): string => (item.decidedBy 
  */
 export function decisionText(item: PollItem, choice: number, note: string): string {
   if (choice === 0) {
-    return [`${answerer(item)} answered ${item.id} in their own words: ${note}`, `Your question: ${item.title}`, `It answers your report of ${item.at.slice(0, 16)}.`].join('\n')
+    return [`${answerer(item)} answered ${item.id}${via(item)} in their own words: ${note}`, `Your question: ${item.title}`, `It answers your report of ${item.at.slice(0, 16)}.`].join('\n')
   }
   if (item.kind === 'question') {
     const o = optionsOf(item)[choice - 1]
     return [
-      `${answerer(item)} answered ${item.id}: ${choice}) ${o?.label ?? '?'}${o?.does ? ` - ${o.does}` : ''}.${note ? ` Note: ${note}` : ''}`,
+      `${answerer(item)} answered ${item.id}${via(item)}: ${choice}) ${o?.label ?? '?'}${o?.does ? ` - ${o.does}` : ''}.${note ? ` Note: ${note}` : ''}`,
       `Your question: ${item.title}`,
       `It answers your report of ${item.at.slice(0, 16)}.`,
     ].join('\n')

@@ -154,8 +154,10 @@ test('a report\'s decisions, notes and to-dos are read as blocks, each decision 
 })
 
 test('a decision with fewer than two options keeps none, and is asked as Go or No-go', () => {
-  expect(parseDecision('Merge PR #12 now?')).toEqual({ question: 'Merge PR #12 now?', options: [] })
-  expect(parseDecision('Merge PR #12 now? | 1) Yes: merge it')).toEqual({ question: 'Merge PR #12 now?', options: [] })
+  expect(parseDecision('Which port?')).toEqual({ question: 'Which port?', options: [] })
+  expect(parseDecision('Which port? | 1) 4777: the default')).toEqual({ question: 'Which port?', options: [] })
+  // A merge is the founder's, so the audience says so even when the option is dropped.
+  expect(parseDecision('Merge PR #12 now? | 1) Yes: merge it')).toEqual({ question: 'Merge PR #12 now?', options: [], audience: 'founder' })
   // An option with no "what it does" keeps its label alone; a label may hold a colon with no space after it.
   expect(parseDecision('Port? | 1) 4777 | 2) 8080:alt')).toEqual({ question: 'Port?', options: [{ label: '4777' }, { label: '8080:alt' }] })
   expect(optionsOf({ kind: 'question', options: [] })).toEqual(GO_NOGO)
@@ -240,7 +242,7 @@ test('a decision takes at most four options, the most AskUserQuestion shows, and
   const six = parseDecision('Which? | 1) a: x | 2) b: x | 3) c: x | 4) d: x | 5) e: x | 6) f: x')
   expect(six.options.map(o => o.label)).toEqual(['a', 'b', 'c', 'd'])
   expect(MAX_OPTIONS).toBe(4)
-  expect(parseDecision('urgent: Roll back the deploy? | 1) Yes: roll back | 2) No: keep it')).toEqual({ question: 'Roll back the deploy?', options: [{ label: 'Yes', does: 'roll back' }, { label: 'No', does: 'keep it' }], urgent: true })
+  expect(parseDecision('urgent: Roll back the deploy? | 1) Yes: roll back | 2) No: keep it')).toEqual({ question: 'Roll back the deploy?', options: [{ label: 'Yes', does: 'roll back' }, { label: 'No', does: 'keep it' }], urgent: true, audience: 'founder' })
   expect(parseDecision('Roll back? | 1) Yes: now | 2) No: wait').urgent).toBeUndefined()
 })
 
@@ -391,11 +393,11 @@ const NOW = Date.parse('2026-12-09T09:00:00.000Z')
 
 test('a decision line carries its audience as a marker, in either order with urgent, and an unmarked one carries none', () => {
   expect(parseDecision('founder: Spend $40 a month? | 1) Yes: faster | 2) No: slower')).toEqual({ question: 'Spend $40 a month?', options: [{ label: 'Yes', does: 'faster' }, { label: 'No', does: 'slower' }], audience: 'founder' })
-  expect(parseDecision('engineering: Merge #12 first?')).toEqual({ question: 'Merge #12 first?', options: [], audience: 'engineering' })
+  expect(parseDecision('engineering: Where does it read from?')).toEqual({ question: 'Where does it read from?', options: [], audience: 'engineering' })
   expect(parseDecision('Flight: Which endpoint?').audience).toBe('engineering')
   expect(parseDecision('urgent: founder: Roll back?')).toEqual({ question: 'Roll back?', options: [], urgent: true, audience: 'founder' })
   expect(parseDecision('FOUNDER: urgent: Roll back?')).toEqual({ question: 'Roll back?', options: [], urgent: true, audience: 'founder' })
-  expect(parseDecision('Merge #12 first?')).toEqual({ question: 'Merge #12 first?', options: [] })
+  expect(parseDecision('Which endpoint first?')).toEqual({ question: 'Which endpoint first?', options: [] })
   // A marker word later in the question is part of the question.
   expect(parseDecision('Ask the founder: which one?').question).toBe('Ask the founder: which one?')
 })
@@ -484,7 +486,7 @@ test('a text that names money, a merge, a push to a base branch, a deploy, a del
 
 test('an option whose label or description names an irreversible action makes the question the founder\'s', () => {
   expect(decisionAudience({ question: 'Ready?', options: [{ label: 'Merge it' }, { label: 'Hold' }], audience: 'engineering' })).toBe('founder')
-  expect(decisionAudience({ question: 'Remove the old worktree?', options: [{ label: 'Yes', does: 'it is merged' }, { label: 'No' }], audience: 'engineering' })).toBe('engineering')
+  expect(decisionAudience({ question: 'Remove the old worktree?', options: [{ label: 'Yes', does: 'it is stale' }, { label: 'No' }], audience: 'engineering' })).toBe('engineering')
   expect(decisionAudience({ question: 'Remove the old worktree?', options: [{ label: 'Yes', does: 'then merge the branch' }, { label: 'No' }], audience: 'engineering' })).toBe('founder')
   expect(decisionAudience({ question: 'Pick one?', options: [] })).toBe('engineering')
 })
@@ -552,7 +554,7 @@ test('a marker wrapped in markdown marks, bold, italics or backticks, is still a
 test('the combined prompt puts the founder\'s question first and only it says before anything else; the engineering block follows and says to close each item with /console answer', () => {
   const eng: PollItem = { ...QUESTION, audience: 'engineering' }
   const text = decidePrompt([eng])
-  expect(text).not.toContain('before anything else')
+  expect(text).not.toMatch(/before anything else/i)
   expect(text).toContain('Close every engineering question with the console tool, args: answer <id> <option number, or your own words>')
   expect(text).toContain('handed to you again every 10 minutes')
   expect(askPrompt([QUESTION])).toContain('Before anything else')
@@ -583,4 +585,52 @@ test('a first clause that names the founder makes the decision or to-do the foun
   expect(todoAudience('flight: rebuild the search index for the engine, the founder asked for it')).toEqual({ audience: 'engineering', text: 'rebuild the search index for the engine, the founder asked for it' })
   // The marker shape is still read as before: a marker word later in a question is part of the question.
   expect(parseDecision('Ask the founder: which one?').audience).toBeUndefined()
+})
+
+// ---- The founder-kind words, round 4 ----
+
+test('every inflection of an irreversible verb is founder-kind in a question, a label, a description and a to-do; removing a worktree is not', () => {
+  for (const text of ['Can #54 be merged now?', 'Should the stale branches be deleted?', 'Was the bucket destroyed?', 'Wipe the staging data?', 'Is the cache purged?', 'Should the table be dropped?', 'Drop the old table?']) expect(founderKind(text)).toBeDefined()
+  expect(founderKind('Remove the old worktree?')).toBeUndefined()
+  expect(decisionAudience(parseDecision('engineering: Can #54 be merged now? | 1) Yes: a | 2) No: b'))).toBe('founder')
+  expect(decisionAudience(parseDecision('engineering: Ready? | 1) Yes: the branches are deleted | 2) No: b'))).toBe('founder')
+  expect(todoAudience('flight: the stale branches can be deleted').audience).toBe('founder')
+  expect(decisionAudience(parseDecision('engineering: Remove the old worktree? | 1) Yes: it is stale | 2) No: keep it'))).toBe('engineering')
+})
+
+test('a push in any form reaches the founder: -f, --force, a version or a file name on the way, and the branch before the verb', () => {
+  for (const text of ['Push -f the epic branch?', 'Push with --force?', 'Push v1.2 to main?', 'Push config.yml to main?', 'Rebase onto main and push?', 'Force-push the branch?']) expect(founderKind(text)).toContain('push')
+  expect(founderKind('Which branch should we push to?')).toBeUndefined()
+})
+
+test('a decision with fewer than two options is scanned on its raw line, so its dropped option cannot hide an irreversible action', () => {
+  expect(parseDecision('engineering: Ready? | 1) Merge it: now')).toEqual({ question: 'Ready?', options: [], audience: 'founder' })
+  expect(parseDecision('engineering: Where does it read from?')).toEqual({ question: 'Where does it read from?', options: [], audience: 'engineering' })
+})
+
+test('landing, shipping, releasing, rotating, a plan upgrade, a client, a message to a person, a live system, an apply, and a non-dollar amount are founder-kind', () => {
+  for (const text of ['Land PR #54 on main?', 'Ship it to users?', 'Cut the v1.2 release?', 'Rotate the key in .env?', 'Upgrade the Railway plan?', 'Message the client?', 'Reply to Samet on the PR?', 'Run the migration on the live database?', 'Terraform apply the infra change?', 'Spend 40 EUR a month?', 'Is 25 GBP too much?', 'Pay 1,200 TRY?', 'Budget 900 EGP?', 'About 30 € a month?']) expect(founderKind(text)).toBeDefined()
+  // A word that only sounds like one stays engineering: a branch's lands-with text, a plain land, a commit message.
+  for (const text of ['The epic branch lands with the next PR', 'Which error message should it show?', 'Which shipping label size?']) expect(founderKind(text)).toBeUndefined()
+})
+
+test('the broad words are narrowed: design tokens, pay attention, an email field and a partner API stay engineering; an access token, an email to someone and a partner team do not', () => {
+  for (const text of ['Design tokens for the badge?', 'Pay attention to flakiness?', 'Add an email field validator?', 'Our partner API returns 500s']) expect(founderKind(text)).toBeUndefined()
+  for (const text of ['Rotate the access token?', 'Which bearer token should it send?', 'Pay for the plan?', 'Send an email to the team?', 'Email the vendor about it?', 'Ask the partner team?', 'Build the production bundle?']) expect(founderKind(text)).toBeDefined()
+})
+
+test('the Controller is told when Flight passed on the founder\'s answer, and when Flight decided an engineering item itself', () => {
+  const relayed: PollItem = { ...QUESTION, state: 'answered', choice: 2, decidedBy: 'relayed' }
+  expect(outcomeText(relayed)).toContain('The founder answered MI7 (passed on by Flight): 2) Its own branch off main')
+  expect(decisionText(relayed, 0, 'wait')).toContain('The founder answered MI7 (passed on by Flight) in their own words: wait')
+  expect(outcomeText({ ...relayed, audience: 'engineering', decidedBy: 'Flight' })).toContain('Flight answered MI7: 2)')
+})
+
+test('a very long decision line is bounded before it is split, so a 50k-space line parses at once', () => {
+  const t = performance.now()
+  const d = parseDecision(`founder:${' '.repeat(50_000)}Pick one? | 1) A: a | 2) B: b`)
+  const long = parseDecision(`engineering: ${'push '.repeat(20_000)}`)
+  expect(performance.now() - t).toBeLessThan(500)
+  expect(d.question.length).toBeLessThan(500)
+  expect(long.question.length).toBeLessThanOrEqual(401)
 })

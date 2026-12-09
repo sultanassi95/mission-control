@@ -1223,12 +1223,22 @@ async function recordReport($: EngineInterface, agentId: string, answer: string)
   let replaced: PollItem[] = []
   let repeats: { title: string; old: PollItem }[] = []
   let rerouted: { id: string; from: string; to: string }[] = []
+  let raisedFresh = new Set<string>()
   const now = Date.now()
   await update($, poll, list => {
     const mine = (p: PollItem) => p.state === 'open' && p.from === c.callSign
     rerouted = []
+    raisedFresh = new Set()
     // A question Flight is asking right now keeps its words: the founder's answer to it wins.
     const kept = list.map(p => {
+      // A repeated to-do is raised to the founder by a founder line, as a question is, and never lowered.
+      if (mine(p) && p.kind === 'todo') {
+        const same = items.find(i => i.kind === 'todo' && sameItem(i, p))
+        const to = same?.audience === undefined ? routeOf(p) : audienceAfterRelist(p, same.audience)
+        if (to === routeOf(p)) return p
+        rerouted.push({ id: p.id, from: routeOf(p), to })
+        return { ...p, audience: to }
+      }
       if (!mine(p) || !ASKED(p) || onScreen.has(p.id.toLowerCase())) return p
       const again = items.find(i => sameItem(i, p))
       if (again) {
@@ -1243,6 +1253,8 @@ async function recordReport($: EngineInterface, agentId: string, answer: string)
       return replacing && replaces(p) ? { ...p, state: 'superseded' as const } : p
     })
     replaced = kept.filter((p, k) => p.state === 'superseded' && list[k]?.state === 'open')
+    // A reworded question is a new item, so when this report replaces a question the founder read, every new question it files is the founder's.
+    const raiseAll = replaced.some(p => routeOf(p) === 'founder')
     // A to-do repeating an open one from this Controller is left out; the open one stays.
     const todos = items.filter(i => i.kind === 'todo')
     const isNew = newTodos(kept.filter(p => mine(p) && p.kind === 'todo').map(p => p.title), todos.map(i => i.title))
@@ -1255,12 +1267,17 @@ async function recordReport($: EngineInterface, agentId: string, answer: string)
         if (old) repeats.push({ title: i.title, old })
         return !old
       })
-      .map((i, k) => ({ ...i, id: pollId(i.from, first + k) }))
+      .map((i, k) => {
+        const id = pollId(i.from, first + k)
+        const raise = raiseAll && i.kind === 'question' && routeOf(i) !== 'founder'
+        if (raise) raisedFresh.add(id)
+        return { ...i, id, ...(raise ? { audience: 'founder' as const } : {}) }
+      })
     return [...kept, ...fresh].slice(-200)
   })
   for (const p of replaced) await log($, 'replaced', p.id, `${c.callSign}: no longer asked`)
   // A re-listed line that raises an item to the founder: the old route and the new.
-  for (const r of rerouted) await log($, 'route', r.id, `${r.from}->${r.to}`)
+  for (const r of rerouted) await log($, 'route', r.id, `${r.to} (was ${r.from})`)
   // This hook has returned, so a send from here is refused under auto mode (MC-118): the outcome rides a tell relayed to Flight.
   const relayed = new Set<string>()
   for (const r of repeats) {
@@ -1274,7 +1291,7 @@ async function recordReport($: EngineInterface, agentId: string, answer: string)
   for (const i of fresh) {
     await log($, i.kind === 'todo' ? 'todo' : 'asked', i.id, `${c.callSign} ${i.kind}: ${i.title.slice(0, 120)}`)
     // One line per routed item: who reads it.
-    await log($, 'route', i.id, routeOf(i))
+    await log($, 'route', i.id, raisedFresh.has(i.id) ? 'founder (was engineering)' : routeOf(i))
   }
   // Only what is the founder's alerts the founder; an engineering item is Flight's alone.
   const asked = fresh.filter(i => i.kind !== 'todo' && routeOf(i) === 'founder')
@@ -1376,7 +1393,14 @@ async function deliverAnswers($: EngineInterface, questions: AskQuestion[], answ
   const items = await read($, poll)
   const matched = matchAnswers(items, questions, answers)
   const lines: string[] = []
-  for (const m of matched) lines.push(await deliver($, m.item, m.choice, m.note))
+  for (const m of matched) {
+    // An engineering item answered through a question's header was put to the founder by Flight: it is the founder's now.
+    if (routeOf(m.item) === 'engineering') {
+      await update($, poll, list => list.map(p => (p.id === m.item.id && p.at === m.item.at ? { ...p, audience: 'founder' as const } : p)))
+      await log($, 'route', m.item.id, 'founder (was engineering)')
+    }
+    lines.push(await deliver($, m.item, m.choice, m.note))
+  }
   for (const q of questions) {
     const header = (q.header ?? '').trim()
     const answer = (answers[q.question ?? ''] ?? '').trim()
@@ -1559,7 +1583,7 @@ async function sendTo($: EngineInterface, agentId: string, text: string): Promis
 async function deliver($: EngineInterface, item: PollItem, choice: number, note: string, by?: string): Promise<string> {
   const words = choice === 0
   const state: PollItem['state'] = item.kind === 'question' || words ? 'answered' : choice === 2 ? 'no-go' : 'go'
-  const decidedBy = by === 'Flight' ? ('Flight' as const) : ('founder' as const)
+  const decidedBy = by === 'Flight' ? ('Flight' as const) : by === 'relayed' ? ('relayed' as const) : ('founder' as const)
   const decided: PollItem = { ...item, state, choice, decidedBy, ...(note ? { note } : {}) }
   const word = answerWord(decided)
   await update($, poll, list => list.map(p => (p.id === item.id && p.at === item.at ? { ...p, state, choice, decidedBy, decidedAt: new Date().toISOString(), ...(note ? { note } : {}) } : p)))
@@ -1585,7 +1609,7 @@ async function deliver($: EngineInterface, item: PollItem, choice: number, note:
       if (!reached) await hold($, front, text)
     }
   }
-  await log($, state, item.id, `${by ? `by ${by}; ` : ''}${failed ? `NOT delivered to ${item.from}: ${failed}` : told.length ? `told ${told.join(', ')}` : 'recorded; held for unstaffed fronts'}`)
+  await log($, state, item.id, `${by ? `by ${by === 'relayed' ? 'Flight' : by}; ` : ''}${failed ? `NOT delivered to ${item.from}: ${failed}` : told.length ? `told ${told.join(', ')}` : 'recorded; held for unstaffed fronts'}`)
   const said = state === 'answered' ? `answered ${word}` : `${word} recorded`
   const quiet = item.kind === 'advisory' && words ? '; no dependent front was told, since the answer gave no Tell them' : ''
   if (failed) return `${item.id} (${item.from}): ${said}, but ${failed}${quiet}`
@@ -1675,7 +1699,8 @@ async function answerById($: EngineInterface, id: string, text: string, fromPers
     return postAnswers($, app, ask.id, { [q.question]: typedAnswer(q, word) })
   }
   const choice = choiceOf(item, word)
-  return deliver($, item, choice, choice ? '' : word, fromPerson ? 'founder' : 'Flight')
+  // Flight's tool on a founder question passes on the founder's answer given in chat; on an engineering one Flight decides it.
+  return deliver($, item, choice, choice ? '' : word, fromPerson ? 'founder' : routeOf(item) === 'founder' ? 'relayed' : 'Flight')
 }
 
 async function startApp($: EngineInterface, name?: string, sid?: string): Promise<string> {

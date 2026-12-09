@@ -2731,7 +2731,7 @@ test('an unmarked question goes to Flight alone, a founder question to the found
     'state: planned', 'decisions:',
     '- Which branch should MC-136 build on? | 1) The epic branch: lands with MC-124\'s PR | 2) Its own branch off main: a separate PR after MC-124',
     '- founder: Buy the paid tier? | 1) Yes: faster builds | 2) No: stay free',
-    '- engineering: Remove the old worktree? | 1) Yes: it is merged | 2) No: keep it',
+    '- engineering: Remove the old worktree? | 1) Yes: it is stale | 2) No: keep it',
     'for you to do:', '- flight: Rebuild the index', '- Close PR #31 https://github.com/o/r/pull/31', 'next: wait',
   ].join('\n')
   await reportEnds($, clock, 'a1', report)
@@ -2758,7 +2758,7 @@ test('an unmarked question goes to Flight alone, a founder question to the found
   const asking = text.slice(0, at)
   const decide = text.slice(at)
   expect(asking).toContain('Before anything else')
-  expect(decide).not.toContain('before anything else')
+  expect(decide).not.toMatch(/before anything else/i)
   // One ask line per route.
   expect(audit.filter(l => l.includes('\task\t')).map(l => l.split('\t').slice(2).join(' '))).toEqual(['MI2 put to Flight to ask (MISSION-CONTROL)', 'MI1,MI3,MI4 put to Flight to decide, engineering (MISSION-CONTROL, MISSION-CONTROL, MISSION-CONTROL)'])
   expect(decide).toContain('Controllers hand Flight 3 engineering items')
@@ -2866,7 +2866,7 @@ test('a re-listed question is raised to the founder by a founder line, and is ne
   await reportEnds($, clock, 'a1', line(''))
   expect((polls.at(-1) ?? []).find(p => p.id === 'MI7')?.audience).toBe('founder')
   // Only the raise is a re-route, and it is audited with the old route and the new.
-  expect(audit.filter(l => l.includes('\troute\t')).map(l => l.split('\t').slice(2).join(' '))).toEqual(['MI7 engineering->founder'])
+  expect(audit.filter(l => l.includes('\troute\t')).map(l => l.split('\t').slice(2).join(' '))).toEqual(['MI7 founder (was engineering)'])
 })
 
 test('the app is sent only the founder\'s questions and to-dos: an engineering item never reaches a founder card, and an item with no audience still does', async ($, on) => {
@@ -2976,16 +2976,16 @@ test('the Controller is told who answered or closed an item, not what its audien
     return { isDelivered: true }
   })
   const tool = (args: string) => $.tool.call({ tool: 'mcp__mission-fleet__console', args } as Parameters<Engine['tool']['call']>[0])
-  // The founder answers an engineering question at the Mac; Flight answers a founder question through its tool.
+  // The founder answers an engineering question at the Mac; Flight passes on a chat answer to a founder question through its tool.
   await person($, 'answer MI7 1')
   await tool('answer MI8 2')
   expect(sent[0]).toContain('The founder answered MI7: 1) The epic branch')
-  expect(sent[1]).toContain('Flight answered MI8: 2) Drop it')
+  expect(sent[1]).toContain('The founder answered MI8 (passed on by Flight): 2) Drop it')
   // The founder checks off a to-do addressed to Flight; Flight closes one of its own.
   await person($, 'done MI9')
   expect(sent[2]).toBe('The founder checked off your to-do MI9: Rebuild the index')
   expect(polls.at(-1)?.find(p => p.id === 'MI9')).toMatchObject({ state: 'done', decidedBy: 'founder' })
-  expect(polls.at(-1)?.find(p => p.id === 'MI8')).toMatchObject({ state: 'answered', decidedBy: 'Flight' })
+  expect(polls.at(-1)?.find(p => p.id === 'MI8')).toMatchObject({ state: 'answered', decidedBy: 'relayed' })
 })
 
 test('Flight\'s done on a question says the question is closed with /console answer, not that a to-do is the founder\'s', async ($, on) => {
@@ -2993,4 +2993,55 @@ test('Flight\'s done on a question says the question is closed with /console ans
   seed(on, { poll: [ENG7], consoles: [MC] })
   const tool = (args: string) => $.tool.call({ tool: 'mcp__mission-fleet__console', args } as Parameters<Engine['tool']['call']>[0])
   expect(JSON.stringify(await tool('done MI7'))).toContain('MI7 is a question, not a to-do: close it with /console answer MI7 <n|text>.')
+})
+
+test('a founder question replaced by a reworded one: every new question that report files is the founder\'s, with a route line that says so', async ($, on) => {
+  portfolio(on)
+  turnCore(on)
+  const clock = mock.clock(on, { now: Date.parse(ASKED_AT) })
+  const audit = auditLines(on)
+  const polls = pollWrites(on)
+  const prompts = submitted(on)
+  seed(on, { poll: [{ ...Q7, audience: 'founder' }], consoles: [MC] })
+  await reportEnds($, clock, 'a1', 'state: waiting\nnext: wait\ndecisions:\n- engineering: Which branch should it build on? | 1) The epic branch: a | 2) Its own branch: b\n- engineering: Where does the endpoint read its rows from? | 1) The replica: cheap | 2) The primary: fresh')
+  const after = polls.at(-1) ?? []
+  expect(after.find(p => p.id === 'MI7')?.state).toBe('superseded')
+  expect(after.filter(p => p.state === 'open').map(p => `${p.title} ${p.audience}`)).toEqual(['Which branch should it build on? founder', 'Where does the endpoint read its rows from? founder'])
+  expect(audit.filter(l => l.includes('\troute\t')).map(l => l.split('\t').slice(2).join(' '))).toEqual(['MI1 founder (was engineering)', 'MI2 founder (was engineering)'])
+  // Both go to the founder's question, none to Flight's engineering block.
+  expect(prompts).toHaveLength(1)
+  expect(prompts[0]).toContain('Controllers ask the founder 2 questions')
+  expect(prompts[0]).not.toContain('engineering item')
+})
+
+test('a to-do listed again with a founder marker is raised to the founder, and a later flight: line never lowers it', async ($, on) => {
+  portfolio(on)
+  turnCore(on)
+  const clock = mock.clock(on, { now: Date.parse(ASKED_AT) })
+  const audit = auditLines(on)
+  const polls = pollWrites(on)
+  seed(on, { poll: [FLIGHT_TODO], consoles: [MC] })
+  await reportEnds($, clock, 'a1', 'state: built\nnext: wait\nfor you to do:\n- founder: Rebuild the index')
+  expect(polls.at(-1)?.find(p => p.id === 'MI9')?.audience).toBe('founder')
+  expect(audit.filter(l => l.includes('\troute\t')).map(l => l.split('\t').slice(2).join(' '))).toEqual(['MI9 founder (was engineering)'])
+  await reportEnds($, clock, 'a1', 'state: built\nnext: wait\nfor you to do:\n- flight: Rebuild the index')
+  expect(polls.at(-1)?.find(p => p.id === 'MI9')?.audience).toBe('founder')
+  expect(audit.filter(l => l.includes('\troute\t'))).toHaveLength(1)
+  expect(polls.at(-1)).toHaveLength(1)
+})
+
+test('an engineering question Flight asks the founder through a header is the founder\'s: the route line is written before the answer is delivered', async ($, on) => {
+  portfolio(on)
+  const audit = auditLines(on)
+  const polls = pollWrites(on)
+  seed(on, { poll: [ENG7], consoles: [MC] })
+  dialog(on, { [Q7.title]: 'Its own branch off main' })
+  on('session.send', () => ({ isDelivered: true }))
+  await ask($, [Q7_ASKED])
+  expect(polls.at(-1)?.find(p => p.id === 'MI7')).toMatchObject({ state: 'answered', audience: 'founder', decidedBy: 'founder' })
+  const lines = audit.map(l => l.split('\t').slice(1, 4).join(' '))
+  const route = lines.indexOf('route MI7 founder (was engineering)')
+  const answered = lines.findIndex(l => l.startsWith('answered MI7'))
+  expect(route).toBeGreaterThanOrEqual(0)
+  expect(answered).toBeGreaterThan(route)
 })
