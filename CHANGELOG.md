@@ -68,32 +68,40 @@ changes should never reach you silently.
   judged by the path it acts on, so an Edit or Write whose new text names an
   owner-only file is allowed, and so is another file in the daily or trackers
   folder; an input redirect no longer disqualifies a pure reader of those files
-  (MC-157, MC-156). The task output rule also refuses, since the polish round
-  (MC-218): a path the disk was never asked about (a line that goes down and back
-  up more than six links, answered one at a time) rather than reading it as
-  leading nowhere, while a path the disk answered as not there is still judged
-  from the folder that holds it; a link made on the same line that then reads it,
-  by the source of `ln`, `cp`, `mv` or `install` naming the root, `/private`,
-  `/tmp`, `/private/tmp`, a `claude-<uid>`, project or session folder, by text or
-  by where it lands, and an `ln` with a variable operand; an expansion above the
+  (MC-157, MC-156). The task output rule also refuses (MC-218): a path the disk
+  was never asked about (a line that goes down and back up more than six links,
+  answered one at a time) and a path the engine could not answer, rather than
+  reading either as leading nowhere, while a path the engine answered as not
+  there is still judged from the folder that holds it; the temp folder under its
+  other macOS names, `/System/Volumes/Data/...`, `/.nofollow/...` and
+  `/.resolve/<n>/...` (read as the path after them, in any case), and any path
+  under `/.vol/` (a file id, which no text can place); a link made on the same
+  line that then reads it, when the source of `ln`, `gln`, `cp`, `mv` or
+  `install` names the root, `/private`, `/tmp`, `/private/tmp`, a `claude-<uid>`,
+  project or session folder as written, or lands there on disk from a folder the
+  guard follows, and an `ln` with a variable operand; an expansion above the
   session folder (`$T/claude-<uid>/...`, `/private/tm?/...`,
   `/private/{tmp,x}/...`, `/private/tmp/*/*/*/tasks/*`), a word that starts with
   an expansion and ends in the links' shape, `env -C <dir>` and `env --chdir` as
-  a folder change the line's reads follow, and a `cd` to a glob that can be the
-  session temp folder (`cd claude-*`); the root,
-  `/private`, `/tmp` and `/private/tmp` named to a recursive reader, copier or
-  archiver (`find`, `rg`, `grep -r`, `ls -R`, `tree`, `cp`, `rsync`, `tar`, `zip`,
-  `ditto`, `pax`, `scp`), by text or by where it lands, or walked as the shell's
-  own folder by one that names no other; and a `sed` script written as a file
+  a folder change the line's reads follow, `cd -P`, `cd -L` and `pushd` followed
+  as `cd` is, and a `cd` to a glob that can be the session temp folder
+  (`cd claude-*`); the root, `/private`, `/tmp` and `/private/tmp` named to one of
+  the recursive readers, copiers and archivers listed here (`find`, `fd`, `rg`,
+  `ag`, `ack`, `tree`, `grep -r`, `diff -r`, `gzip -r`, `ls -R`, `cp`, `rsync`,
+  `tar` and `bsdtar` including `-C<dir>`, `zip`, `7z`, `ditto`, `pax`, `scp`,
+  `mv`, `install`), by text or by where it lands, or walked as the shell's own
+  folder by one that names no other; and a `sed` script written as a file
   (`-f`, `--file`), attached to `-e` or `--expression`, or inside an option
   cluster. A glob elsewhere (`/usr/*/bin`, `src/**/*.ts`, `/tmp/*.log`), the
   scratchpad's own and a plain read of a file in the temp folder stay allowed. A
   relative word on a shell line is read from the folder the fleet follows the
-  agent's shell to, not from the console's folder. The guard's cost is linear in
-  command length, including the comparison of each pinned call with the folder
-  changes before it (MC-228, MC-218). A Controller whose command a pull newly
-  refuses reads the refusal text and rewrites the line; nothing needs
-  restaffing.
+  agent's shell to, not from the console's folder. This is a text-and-disk guard
+  over named spellings, not a sandbox: it does not cover a temp folder held in a
+  variable or a loop, a walker given its folder by `xargs`, or a folder a
+  subshell moved to. The guard's cost is linear in command length, including the
+  comparison of each pinned call with the folder changes before it (MC-228,
+  MC-218). A Controller whose command a pull newly refuses reads the refusal text
+  and rewrites the line; nothing needs restaffing.
 - 2026-12-09: staffing reads branch protection and warns; a console's model has
   more forms; a stood-down Controller keeps its guard (MC-153, MC-176, MC-191).
   `/console staff` reads the protection of each spoke repository's protected base
