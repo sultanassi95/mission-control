@@ -242,8 +242,8 @@ export function founderKind(text: string): string | undefined {
 export function decidePrompt(batch: readonly PollItem[]): string {
   const n = batch.length
   const lines = [
-    `[mission-fleet] ${n === 1 ? 'A Controller hands Flight an engineering item' : `Controllers hand Flight ${n} engineering items`}: ${n === 1 ? 'it is' : 'they are'} yours to decide or run, not the founder's. Do this before anything else; the founder is not asked.`,
-    'Answer a question with the console tool, args: answer <id> <option number, or your own words>. Run a to-do yourself, then close it with the console tool, args: done <id>. The fleet delivers each to the Controller that raised it.',
+    `[mission-fleet] ${n === 1 ? 'A Controller hands Flight an engineering item' : `Controllers hand Flight ${n} engineering items`}: ${n === 1 ? 'it is' : 'they are'} yours to decide or run, not the founder's. Do them after the founder's questions above, if any.`,
+    'Close every engineering question with the console tool, args: answer <id> <option number, or your own words>, even when all you decide is that it is handled: an item closed any other way is handed to you again every 10 minutes. Run a to-do yourself, then close it with the console tool, args: done <id>. The fleet delivers each to the Controller that raised it.',
     "Decide from the repository, the spoke and the Controllers' records. If a question needs another Controller's work, call that Controller. An item that is a product, strategy, money, risk or outward-facing question is the founder's: ask it with AskUserQuestion (header exactly its id) instead of deciding it.",
   ]
   for (const p of batch) {
@@ -380,15 +380,16 @@ export const UNMARKED_AUDIENCE: Audience = 'engineering'
 /** The audience of a stored item with no `audience` field, an item written before MC-175: asked as it always was, to the founder. */
 export const STORED_AUDIENCE: Audience = 'founder'
 
-/** A marker word opening a decision or to-do line: `founder:`, `engineering:`, or `flight:` (the same as engineering). */
-const AUDIENCE_MARK = /^(founder|engineering|flight)\s*:\s*/i
+/** A marker word opening a decision or to-do line: `founder:`, `engineering:`, or `flight:` (the same as engineering), bare or wrapped in markdown marks (`**founder:**`, a backtick). */
+const AUDIENCE_MARK = /^[*_`]*(founder|engineering|flight)[*_`]*\s*:[*_`]*\s*/i
 /** Any marker a decision line opens with: the audience words and `urgent`. */
-const LINE_MARK = /^(urgent|founder|engineering|flight)\s*:\s*/i
+const LINE_MARK = /^[*_`]*(urgent|founder|engineering|flight)[*_`]*\s*:[*_`]*\s*/i
 
 /**
- * The markers opening a line, read from its head: at most one `urgent:` and two audience words, in any order. What
- * follows is the text, so a marker word later in a question is part of the question. A founder word among the audience
- * words makes the audience the founder's: a line cannot say both and be taken as Flight's.
+ * The markers opening a line, read from its head: at most one `urgent:` and any number of audience words, in any order.
+ * What follows is the text, so a marker word later in a question is part of the question. A founder word among the
+ * audience words makes the audience the founder's, wherever it stands in the head: a line cannot say both and be taken
+ * as Flight's.
  */
 function readMarks(line: string, marks: RegExp): { rest: string; urgent: boolean; audience?: Audience } {
   let rest = line.trim()
@@ -400,7 +401,6 @@ function readMarks(line: string, marks: RegExp): { rest: string; urgent: boolean
       if (urgent) break
       urgent = true
     } else {
-      if (words.length >= 2) break
       words.push(word)
     }
     rest = rest.slice(m[0].length)
@@ -410,11 +410,11 @@ function readMarks(line: string, marks: RegExp): { rest: string; urgent: boolean
 
 /**
  * The audience a decision is recorded with. The founder's when its marker says so, or when its question or an option's
- * label names an irreversible or outward-facing action (founderKind), whatever the marker; otherwise its marker,
+ * label or description names an irreversible or outward-facing action (founderKind), whatever the marker; otherwise its marker,
  * else UNMARKED_AUDIENCE.
  */
 export function decisionAudience(d: Pick<Decision, 'question' | 'options' | 'audience'>): Audience {
-  if (d.audience === 'founder' || founderKind([d.question, ...d.options.map(o => o.label)].join(' '))) return 'founder'
+  if (d.audience === 'founder' || founderKind([d.question, ...d.options.flatMap(o => [o.label, o.does ?? ''])].join(' '))) return 'founder'
   return d.audience ?? UNMARKED_AUDIENCE
 }
 
@@ -576,8 +576,8 @@ export function answerWord(item: Pick<PollItem, 'state'> & Partial<PollItem>): s
   return item.state === 'no-go' ? 'NO-GO' : 'GO'
 }
 
-/** Who answered an item as its Controller is told: Flight for an engineering item, the founder for any other. */
-const answerer = (item: Pick<PollItem, 'audience'>): string => (routeOf(item) === 'engineering' ? 'Flight' : 'The founder')
+/** Who answered an item as its Controller is told: Flight when Flight closed it, the founder otherwise, whatever the item's audience. */
+const answerer = (item: Pick<PollItem, 'decidedBy'>): string => (item.decidedBy === 'Flight' ? 'Flight' : 'The founder')
 
 /**
  * What a decision tells the Controller that raised the item. A question: the option chosen and what
@@ -606,7 +606,7 @@ export function decisionText(item: PollItem, choice: number, note: string): stri
 /** What the Controller that raised a closed item is told of how it closed; undefined while open or superseded. */
 export function outcomeText(item: PollItem): string | undefined {
   if (item.state === 'dismissed') return `The founder dismissed ${item.id}: ${item.title}. Drop it; do not raise it again.`
-  if (item.state === 'done') return routeOf(item) === 'engineering' ? `Flight ran your to-do ${item.id}: ${item.title}` : `The founder checked off your to-do ${item.id}: ${item.title}`
+  if (item.state === 'done') return item.decidedBy === 'Flight' ? `Flight ran your to-do ${item.id}: ${item.title}` : `The founder checked off your to-do ${item.id}: ${item.title}`
   if (item.state === 'answered') return decisionText(item, item.choice ?? 0, item.note ?? '')
   if (item.state === 'go' || item.state === 'no-go') return decisionText(item, item.choice ?? (item.state === 'no-go' ? 2 : 1), item.note ?? '')
   return undefined

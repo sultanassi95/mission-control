@@ -107,7 +107,7 @@
   const fleet = () => S.state?.fleet ?? {}
   const consoles = () => fleet().consoles ?? []
   // What waits on the founder, as the fleet sends it: each Controller's open question (Flight asks it) and to-do.
-  // The fleet sends only the founder's items; one marked engineering (Flight's own) is never drawn, whatever sent it. A state with no audience field is the founder's, as before.
+  // The snapshot sends no engineering item (Flight's own); this filter is defence in depth, so one that arrives anyway is never drawn. A state with no audience field is the founder's, as before.
   const forFounder = p => p.audience !== 'engineering'
   const questions = () => (fleet().questions ?? []).filter(forFounder)
   const todos = () => (fleet().todos ?? []).filter(forFounder)

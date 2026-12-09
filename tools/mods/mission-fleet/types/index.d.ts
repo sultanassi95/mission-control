@@ -71,6 +71,8 @@ export type PollItem = {
    */
   audience?: 'founder' | 'engineering'
   decidedAt?: string
+  /** Who closed it: Flight (its own tool call), or the founder (typed, from the app, or through Flight's question). The Controller is told by whom. Absent reads as the founder. */
+  decidedBy?: 'Flight' | 'founder'
   note?: string
   /** When the Controller that raised it was sent how it was closed; it is sent at most once. */
   outcomeToldAt?: string

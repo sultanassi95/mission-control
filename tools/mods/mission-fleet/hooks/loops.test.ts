@@ -459,7 +459,7 @@ test('Flight\'s prompt for engineering items tells it to decide, answer with /co
   const text = decidePrompt([q, todo])
   expect(text).toContain('Controllers hand Flight 2 engineering items')
   expect(text).toContain('yours to decide or run, not the founder\'s')
-  expect(text).toContain('the founder is not asked')
+  expect(text).toContain('Do them after the founder\'s questions above, if any.')
   expect(text).toContain('answer <id> <option number, or your own words>')
   expect(text).toContain('done <id>')
   expect(text).toContain('id MI7 (MISSION-CONTROL, urgent): Which branch should MC-136 build on?')
@@ -482,20 +482,14 @@ test('a text that names money, a merge, a push to a base branch, a deploy, a del
   for (const calm of ['Where does the endpoint read its rows from?', 'Which branch should it build on?', 'Remove the old worktree?', 'Rebuild the index', 'Which branch should MC-136 build on?']) expect(founderKind(calm)).toBeUndefined()
 })
 
-test('an option whose label names an irreversible action makes the question the founder\'s, and the words of what it does do not', () => {
+test('an option whose label or description names an irreversible action makes the question the founder\'s', () => {
   expect(decisionAudience({ question: 'Ready?', options: [{ label: 'Merge it' }, { label: 'Hold' }], audience: 'engineering' })).toBe('founder')
   expect(decisionAudience({ question: 'Remove the old worktree?', options: [{ label: 'Yes', does: 'it is merged' }, { label: 'No' }], audience: 'engineering' })).toBe('engineering')
+  expect(decisionAudience({ question: 'Remove the old worktree?', options: [{ label: 'Yes', does: 'then merge the branch' }, { label: 'No' }], audience: 'engineering' })).toBe('founder')
   expect(decisionAudience({ question: 'Pick one?', options: [] })).toBe('engineering')
 })
 
-test('the Controller is told Flight answered an engineering question, or ran its to-do, and the founder answered any other', () => {
-  const eng: PollItem = { ...QUESTION, audience: 'engineering', state: 'answered', choice: 2 }
-  expect(outcomeText(eng)).toContain('Flight answered MI7: 2) Its own branch off main')
-  expect(decisionText(eng, 0, 'neither')).toContain('Flight answered MI7 in their own words: neither')
-  expect(outcomeText({ ...QUESTION, state: 'answered', choice: 2 })).toContain('The founder answered MI7: 2)')
-  expect(outcomeText(item({ id: 'MI9', kind: 'todo', state: 'done', audience: 'engineering', title: 'rebuild' }))).toBe('Flight ran your to-do MI9: rebuild')
-  expect(outcomeText(item({ id: 'MI9', kind: 'todo', state: 'done', title: 'close the PR' }))).toBe('The founder checked off your to-do MI9: close the PR')
-})
+
 
 // ---- A founder item stays the founder's (MC-175, security review) ----
 
@@ -519,13 +513,60 @@ test('a founder item listed again as engineering keeps its audience, and an engi
   expect(audienceAfterRelist({ audience: 'engineering' }, 'engineering')).toBe('engineering')
 })
 
-test('a head carrying a founder marker and an engineering or flight marker is the founder\'s, in any order, and at most one urgent and two audience markers are read', () => {
+test('a head carrying a founder marker and an engineering or flight marker is the founder\'s, in any order, and a second urgent starts the question', () => {
   for (const head of ['founder: engineering: Pick one?', 'engineering: founder: Pick one?', 'flight: founder: Pick one?', 'founder: flight: Pick one?']) expect(parseDecision(head)).toEqual({ question: 'Pick one?', options: [], audience: 'founder' })
   expect(parseDecision('urgent: engineering: founder: Pick one?')).toEqual({ question: 'Pick one?', options: [], urgent: true, audience: 'founder' })
   expect(parseDecision('engineering: urgent: founder: Pick one?')).toEqual({ question: 'Pick one?', options: [], urgent: true, audience: 'founder' })
-  // Past those, the rest is question text: a third audience marker and a second urgent are not read.
-  expect(parseDecision('engineering: engineering: founder: Pick one?')).toEqual({ question: 'founder: Pick one?', options: [], audience: 'engineering' })
+  // A second urgent is question text.
   expect(parseDecision('urgent: urgent: Pick one?')).toEqual({ question: 'urgent: Pick one?', options: [], urgent: true })
   expect(todoAudience('flight: founder: approve the access request')).toEqual({ audience: 'founder', text: 'approve the access request' })
   expect(todoAudience('founder: flight: approve the access request')).toEqual({ audience: 'founder', text: 'approve the access request' })
+})
+
+test('the Controller is told who answered or closed an item, whatever its audience: Flight when Flight did, the founder otherwise', () => {
+  const eng: PollItem = { ...QUESTION, audience: 'engineering', state: 'answered', choice: 2 }
+  // An engineering item the founder answered reads as the founder's, and a founder item Flight answered reads as Flight's.
+  expect(outcomeText(eng)).toContain('The founder answered MI7: 2) Its own branch off main')
+  expect(outcomeText({ ...eng, decidedBy: 'Flight' })).toContain('Flight answered MI7: 2) Its own branch off main')
+  expect(decisionText({ ...eng, decidedBy: 'Flight' }, 0, 'neither')).toContain('Flight answered MI7 in their own words: neither')
+  expect(decisionText(eng, 0, 'neither')).toContain('The founder answered MI7 in their own words: neither')
+  expect(outcomeText({ ...QUESTION, state: 'answered', choice: 2 })).toContain('The founder answered MI7: 2)')
+  expect(outcomeText({ ...QUESTION, state: 'answered', choice: 2, decidedBy: 'Flight' })).toContain('Flight answered MI7: 2)')
+  const todo = item({ id: 'MI9', kind: 'todo', state: 'done', audience: 'engineering', title: 'rebuild' })
+  expect(outcomeText(todo)).toBe('The founder checked off your to-do MI9: rebuild')
+  expect(outcomeText({ ...todo, decidedBy: 'Flight' })).toBe('Flight ran your to-do MI9: rebuild')
+  expect(outcomeText(item({ id: 'MI9', kind: 'todo', state: 'done', title: 'close the PR', decidedBy: 'Flight' }))).toBe('Flight ran your to-do MI9: close the PR')
+})
+
+test('a marker wrapped in markdown marks, bold, italics or backticks, is still a marker, on a decision and on a to-do', () => {
+  expect(parseDecision('**founder:** Spend $40?').audience).toBe('founder')
+  expect(parseDecision('**engineering**: Where does it read from?')).toEqual({ question: 'Where does it read from?', options: [], audience: 'engineering' })
+  expect(parseDecision('`flight:` Where does it read from?')).toEqual({ question: 'Where does it read from?', options: [], audience: 'engineering' })
+  expect(parseDecision('__urgent:__ _founder:_ Pick one?')).toEqual({ question: 'Pick one?', options: [], urgent: true, audience: 'founder' })
+  expect(todoAudience('**flight:** rebuild the index')).toEqual({ audience: 'engineering', text: 'rebuild the index' })
+  expect(todoAudience('`flight:` Deploy to production')).toEqual({ audience: 'founder', text: 'Deploy to production' })
+  // A starred word that is no marker stays text.
+  expect(parseDecision('*Flight* needs the answer: which one?').audience).toBeUndefined()
+})
+
+test('the combined prompt puts the founder\'s question first and only it says before anything else; the engineering block follows and says to close each item with /console answer', () => {
+  const eng: PollItem = { ...QUESTION, audience: 'engineering' }
+  const text = decidePrompt([eng])
+  expect(text).not.toContain('before anything else')
+  expect(text).toContain('Close every engineering question with the console tool, args: answer <id> <option number, or your own words>')
+  expect(text).toContain('handed to you again every 10 minutes')
+  expect(askPrompt([QUESTION])).toContain('Before anything else')
+})
+
+test('an option whose description names a merge makes the question the founder\'s, so a question engineering-marked with such an option reaches the founder', () => {
+  expect(decisionAudience({ question: 'Ready?', options: [{ label: 'Proceed', does: 'merges the epic PR' }, { label: 'Hold' }], audience: 'engineering' })).toBe('founder')
+  const items = filed('state: planned\ndecisions:\n- engineering: Ready? | 1) Proceed: merges the epic PR | 2) Hold: waits\nnext: wait')
+  expect(items.map(p => `${p.title} ${routeOf(p)}`)).toEqual(['Ready? founder'])
+})
+
+test('a founder marker anywhere in the leading markers makes the line the founder\'s, however many markers come before it', () => {
+  expect(parseDecision('engineering: flight: founder: Pick one?')).toEqual({ question: 'Pick one?', options: [], audience: 'founder' })
+  expect(parseDecision('flight: engineering: engineering: founder: Pick one?')).toEqual({ question: 'Pick one?', options: [], audience: 'founder' })
+  expect(parseDecision('urgent: flight: engineering: founder: Pick one?')).toEqual({ question: 'Pick one?', options: [], urgent: true, audience: 'founder' })
+  expect(todoAudience('flight: engineering: founder: approve the access request')).toEqual({ audience: 'founder', text: 'approve the access request' })
 })

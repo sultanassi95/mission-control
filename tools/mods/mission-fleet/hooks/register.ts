@@ -1222,9 +1222,11 @@ async function recordReport($: EngineInterface, agentId: string, answer: string)
   let fresh: PollItem[] = []
   let replaced: PollItem[] = []
   let repeats: { title: string; old: PollItem }[] = []
+  let rerouted: { id: string; from: string; to: string }[] = []
   const now = Date.now()
   await update($, poll, list => {
     const mine = (p: PollItem) => p.state === 'open' && p.from === c.callSign
+    rerouted = []
     // A question Flight is asking right now keeps its words: the founder's answer to it wins.
     const kept = list.map(p => {
       if (!mine(p) || !ASKED(p) || onScreen.has(p.id.toLowerCase())) return p
@@ -1233,7 +1235,9 @@ async function recordReport($: EngineInterface, agentId: string, answer: string)
         const options = again.options && JSON.stringify(again.options) !== JSON.stringify(p.options ?? []) ? { options: again.options } : {}
         const urgent = again.urgent && !p.urgent ? { urgent: true as const } : {}
         // An item the founder reads stays the founder's however the new line is marked; a founder line raises an engineering one.
-        const audience = again.audience !== undefined && audienceAfterRelist(p, again.audience) !== routeOf(p) ? { audience: audienceAfterRelist(p, again.audience) } : {}
+        const raised = again.audience === undefined ? routeOf(p) : audienceAfterRelist(p, again.audience)
+        const audience = raised !== routeOf(p) ? { audience: raised } : {}
+        if (raised !== routeOf(p)) rerouted.push({ id: p.id, from: routeOf(p), to: raised })
         return Object.keys(options).length || Object.keys(urgent).length || Object.keys(audience).length ? { ...p, ...options, ...urgent, ...audience } : p
       }
       return replacing && replaces(p) ? { ...p, state: 'superseded' as const } : p
@@ -1255,6 +1259,8 @@ async function recordReport($: EngineInterface, agentId: string, answer: string)
     return [...kept, ...fresh].slice(-200)
   })
   for (const p of replaced) await log($, 'replaced', p.id, `${c.callSign}: no longer asked`)
+  // A re-listed line that raises an item to the founder: the old route and the new.
+  for (const r of rerouted) await log($, 'route', r.id, `${r.from}->${r.to}`)
   // This hook has returned, so a send from here is refused under auto mode (MC-118): the outcome rides a tell relayed to Flight.
   const relayed = new Set<string>()
   for (const r of repeats) {
@@ -1303,9 +1309,11 @@ async function askQueue($: EngineInterface): Promise<void> {
     const seats = await read($, consoles)
     // Two kinds of item reach Flight: engineering ones it decides or runs itself, and the founder's, which it asks.
     const decide = nextForFlight(items, now, seats)
-    const batch = [...decide, ...nextAsks(items, now, seats)]
+    const asking = nextAsks(items, now, seats)
+    const batch = [...asking, ...decide]
     if (!batch.length) return
-    const text = [decide.length ? decidePrompt(decide) : '', batch.length > decide.length ? askPrompt(batch.slice(decide.length)) : ''].filter(Boolean).join('\n\n')
+    // The founder's question comes first and alone says "before anything else": engineering work waits until it is asked.
+    const text = [asking.length ? askPrompt(asking) : '', decide.length ? decidePrompt(decide) : ''].filter(Boolean).join('\n\n')
     const ids = new Set(batch.map(p => p.id))
     const at = new Date(now).toISOString()
     await update($, poll, list => list.map(p => (ids.has(p.id) && p.state === 'open' ? { ...p, askedAt: at } : p)))
@@ -1323,7 +1331,9 @@ async function askQueue($: EngineInterface): Promise<void> {
       await log($, 'ask', [...ids].join(','), `NOT put to Flight, the prompt was dropped: ${sent.drop.slice(0, 160)}`)
       return
     }
-    await log($, 'ask', [...ids].join(','), `put to Flight to ask (${batch.map(p => p.from).join(', ')})`)
+    // One line per route, so a mixed batch says what went each way.
+    if (asking.length) await log($, 'ask', asking.map(p => p.id).join(','), `put to Flight to ask (${asking.map(p => p.from).join(', ')})`)
+    if (decide.length) await log($, 'ask', decide.map(p => p.id).join(','), `put to Flight to decide, engineering (${decide.map(p => p.from).join(', ')})`)
   } finally {
     putting = false
     if (again) {
@@ -1549,9 +1559,10 @@ async function sendTo($: EngineInterface, agentId: string, text: string): Promis
 async function deliver($: EngineInterface, item: PollItem, choice: number, note: string, by?: string): Promise<string> {
   const words = choice === 0
   const state: PollItem['state'] = item.kind === 'question' || words ? 'answered' : choice === 2 ? 'no-go' : 'go'
-  const decided: PollItem = { ...item, state, choice, ...(note ? { note } : {}) }
+  const decidedBy = by === 'Flight' ? ('Flight' as const) : ('founder' as const)
+  const decided: PollItem = { ...item, state, choice, decidedBy, ...(note ? { note } : {}) }
   const word = answerWord(decided)
-  await update($, poll, list => list.map(p => (p.id === item.id && p.at === item.at ? { ...p, state, choice, decidedAt: new Date().toISOString(), ...(note ? { note } : {}) } : p)))
+  await update($, poll, list => list.map(p => (p.id === item.id && p.at === item.at ? { ...p, state, choice, decidedBy, decidedAt: new Date().toISOString(), ...(note ? { note } : {}) } : p)))
   const told: string[] = []
   let failed: string | undefined
   if (item.kind === 'gate' || item.kind === 'question' || (item.kind === 'advisory' && words)) {
@@ -1590,10 +1601,11 @@ async function checkOff($: EngineInterface, id: string, tell = true, by?: string
   if (!item) return `No poll item ${id}. /console poll lists them.`
   if (item.kind !== 'todo') return `${item.id} is not a to-do: Flight asks it as a question.`
   if (item.state !== 'open') return `${item.id} is already closed: ${item.state}.`
-  await update($, poll, list => list.map(p => (p.id === item.id && p.at === item.at && p.state === 'open' ? { ...p, state: 'done' as const, decidedAt: new Date().toISOString() } : p)))
+  const decidedBy = by === 'Flight' ? ('Flight' as const) : ('founder' as const)
+  await update($, poll, list => list.map(p => (p.id === item.id && p.at === item.at && p.state === 'open' ? { ...p, state: 'done' as const, decidedBy, decidedAt: new Date().toISOString() } : p)))
   await log($, 'done', item.id, `${by ? `by ${by}; ` : ''}${item.from}: ${item.title.slice(0, 100)}`)
   if (!tell) return `${item.id} done.`
-  const told = await tellOutcome($, { ...item, state: 'done' })
+  const told = await tellOutcome($, { ...item, state: 'done', decidedBy })
   return told.told ? `${item.id} done; ${item.from} was told.` : `${item.id} done, but ${item.from} was not told: ${told.why}`
 }
 
@@ -1604,7 +1616,8 @@ async function checkOff($: EngineInterface, id: string, tell = true, by?: string
 async function flightDone($: EngineInterface, id: string): Promise<string> {
   const item = await itemById($, id)
   if (!item) return `No poll item ${id}. /console poll lists them.`
-  if (item.kind !== 'todo' || routeOf(item) !== 'engineering') return `A to-do is the founder's to check off unless its Controller addressed it to Flight: type /console done ${item.id} yourself, or use the app.`
+  if (item.kind !== 'todo') return `${item.id} is a question, not a to-do: close it with /console answer ${item.id} <n|text>.`
+  if (routeOf(item) !== 'engineering') return `A to-do is the founder's to check off unless its Controller addressed it to Flight: type /console done ${item.id} yourself, or use the app.`
   return checkOff($, id, true, 'Flight')
 }
 

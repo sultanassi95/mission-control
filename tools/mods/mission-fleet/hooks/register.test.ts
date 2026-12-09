@@ -2750,13 +2750,17 @@ test('an unmarked question goes to Flight alone, a founder question to the found
   expect(alerts).toHaveLength(2)
   expect(alerts[0]).toContain('MISSION-CONTROL asks you a question')
   expect(alerts[1]).toContain('MISSION-CONTROL left you a to-do')
-  // One prompt: what Flight decides, then what it asks the founder.
+  // One prompt: the founder's question first, which alone says before anything else, then what Flight decides.
   expect(prompts).toHaveLength(1)
   const text = prompts[0] ?? ''
-  const at = text.indexOf('A Controller asks the founder a question')
+  const at = text.indexOf('[mission-fleet] Controllers hand Flight')
   expect(at).toBeGreaterThan(0)
-  const decide = text.slice(0, at)
-  const asking = text.slice(at)
+  const asking = text.slice(0, at)
+  const decide = text.slice(at)
+  expect(asking).toContain('Before anything else')
+  expect(decide).not.toContain('before anything else')
+  // One ask line per route.
+  expect(audit.filter(l => l.includes('\task\t')).map(l => l.split('\t').slice(2).join(' '))).toEqual(['MI2 put to Flight to ask (MISSION-CONTROL)', 'MI1,MI3,MI4 put to Flight to decide, engineering (MISSION-CONTROL, MISSION-CONTROL, MISSION-CONTROL)'])
   expect(decide).toContain('Controllers hand Flight 3 engineering items')
   expect(decide).toContain('answer <id> <option number, or your own words>')
   for (const id of ['MI1', 'MI3']) expect(decide).toContain(`id ${id} (MISSION-CONTROL)`)
@@ -2807,14 +2811,14 @@ test('a question marked engineering that names a merge, and a flight: to-do nami
   expect(audit.filter(l => l.includes('\troute\t')).map(l => l.split('\t').slice(2).join(' '))).toEqual(['MI1 founder', 'MI2 engineering', 'MI3 founder'])
   expect(prompts).toHaveLength(1)
   const text = prompts[0] ?? ''
-  const at = text.indexOf('A Controller asks the founder a question')
+  const at = text.indexOf('[mission-fleet] A Controller hands Flight')
   expect(at).toBeGreaterThan(0)
-  // What Flight decides holds only the endpoint question; the merge question is asked of the founder.
-  expect(text.slice(0, at)).toContain('id MI2 (MISSION-CONTROL)')
-  expect(text.slice(0, at)).not.toContain('Merge the epic PR?')
-  expect(text.slice(0, at)).not.toContain('Deploy the engine')
-  expect(text.slice(at)).toContain('id MI1 (MISSION-CONTROL): Merge the epic PR?')
-  expect(text.slice(at)).toContain('one AskUserQuestion call')
+  // What Flight decides holds only the endpoint question; the merge question is asked of the founder, first.
+  expect(text.slice(at)).toContain('id MI2 (MISSION-CONTROL)')
+  expect(text.slice(at)).not.toContain('Merge the epic PR?')
+  expect(text.slice(at)).not.toContain('Deploy the engine')
+  expect(text.slice(0, at)).toContain('id MI1 (MISSION-CONTROL): Merge the epic PR?')
+  expect(text.slice(0, at)).toContain('one AskUserQuestion call')
   // The deploy to-do is the founder's: alerted and listed above Flight's section.
   const alerts = audit.filter(l => l.includes('\talert\t'))
   expect(alerts).toHaveLength(2)
@@ -2847,6 +2851,7 @@ test('a re-listed question is raised to the founder by a founder line, and is ne
   turnCore(on)
   const clock = mock.clock(on, { now: Date.parse(ASKED_AT) })
   const polls = pollWrites(on)
+  const audit = auditLines(on)
   submitted(on)
   seed(on, { poll: [{ ...Q7, audience: 'engineering' }], consoles: [MC] })
   const line = (mark: string) => `state: waiting\nnext: wait\ndecisions:\n- ${mark}Which branch should MC-136 build on? | 1) The epic branch: lands with MC-124's PR | 2) Its own branch off main: a separate PR after MC-124`
@@ -2860,6 +2865,8 @@ test('a re-listed question is raised to the founder by a founder line, and is ne
   expect((polls.at(-1) ?? []).find(p => p.id === 'MI7')?.audience).toBe('founder')
   await reportEnds($, clock, 'a1', line(''))
   expect((polls.at(-1) ?? []).find(p => p.id === 'MI7')?.audience).toBe('founder')
+  // Only the raise is a re-route, and it is audited with the old route and the new.
+  expect(audit.filter(l => l.includes('\troute\t')).map(l => l.split('\t').slice(2).join(' '))).toEqual(['MI7 engineering->founder'])
 })
 
 test('the app is sent only the founder\'s questions and to-dos: an engineering item never reaches a founder card, and an item with no audience still does', async ($, on) => {
@@ -2957,4 +2964,33 @@ test('Flight closes a to-do addressed to Flight and the Controller is told; a to
   expect(JSON.stringify(await tool('done MI9'))).toContain('MI9 is already closed: done')
   // The founder still checks off their own.
   expect((await person($, 'done MI10')).text).toBe('MI10 done; MISSION-CONTROL was told.')
+})
+
+test('the Controller is told who answered or closed an item, not what its audience was: Flight when Flight did, the founder otherwise', async ($, on) => {
+  portfolio(on)
+  const polls = pollWrites(on)
+  seed(on, { poll: [ENG7, { ...Q8, audience: 'founder' }, FLIGHT_TODO, { ...FOUNDER_TODO, id: 'MI11' }], consoles: [MC] })
+  const sent: string[] = []
+  on('session.send', (_$, e) => {
+    sent.push(e.text)
+    return { isDelivered: true }
+  })
+  const tool = (args: string) => $.tool.call({ tool: 'mcp__mission-fleet__console', args } as Parameters<Engine['tool']['call']>[0])
+  // The founder answers an engineering question at the Mac; Flight answers a founder question through its tool.
+  await person($, 'answer MI7 1')
+  await tool('answer MI8 2')
+  expect(sent[0]).toContain('The founder answered MI7: 1) The epic branch')
+  expect(sent[1]).toContain('Flight answered MI8: 2) Drop it')
+  // The founder checks off a to-do addressed to Flight; Flight closes one of its own.
+  await person($, 'done MI9')
+  expect(sent[2]).toBe('The founder checked off your to-do MI9: Rebuild the index')
+  expect(polls.at(-1)?.find(p => p.id === 'MI9')).toMatchObject({ state: 'done', decidedBy: 'founder' })
+  expect(polls.at(-1)?.find(p => p.id === 'MI8')).toMatchObject({ state: 'answered', decidedBy: 'Flight' })
+})
+
+test('Flight\'s done on a question says the question is closed with /console answer, not that a to-do is the founder\'s', async ($, on) => {
+  portfolio(on)
+  seed(on, { poll: [ENG7], consoles: [MC] })
+  const tool = (args: string) => $.tool.call({ tool: 'mcp__mission-fleet__console', args } as Parameters<Engine['tool']['call']>[0])
+  expect(JSON.stringify(await tool('done MI7'))).toContain('MI7 is a question, not a to-do: close it with /console answer MI7 <n|text>.')
 })

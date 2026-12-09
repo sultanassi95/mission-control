@@ -95,12 +95,15 @@ block, a `notes:` line and a `for you to do:` block:
   engineering question, and a line with no marker, goes to Flight alone: it
   never reaches the app's cards or the founder's prompt. Flight is handed it
   to decide and answers with `/console answer <id> <n|text>`, and the
-  Controller is told Flight answered. A decision whose question or
-  option labels name money, a merge, a push to a base or deploy branch, a
+  Controller is told Flight answered. A decision whose question,
+  option labels or option descriptions name money, a merge, a push to a base or deploy branch, a
   deploy, a deletion, a credential, production or a message to a third party
   goes to the founder whatever its marker, as does a to-do naming one. A head
-  carrying both a founder and an engineering marker is the founder's, at most
-  one `urgent:` and two markers are read, and the rest is the question. A
+  carrying a founder marker among any number of engineering ones is the
+  founder's, at most one `urgent:` is read, markers may be wrapped in bold or
+  backticks, and the rest is the question. Flight's prompt puts the founder's
+  questions first and says to close every engineering question with
+  `/console answer`. A
   question the founder reads is never lowered to Flight by a later line. Each routed item writes `route <id> engineering|founder` to
   the audit log. An item stored before the marker existed reads as the
   founder's.
