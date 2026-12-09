@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import type { Console } from '../types'
-import { ACTIVE_STATUS, agentListed, agentRuns, claimsSign, ENDED_STATUS, holdsSeat, isLive, isStaffing, isStoodDown, listState, seatFlags, signsTaken, stoodDownOf, withoutGone } from './seats'
+import { ACTIVE_STATUS, agentListed, agentRuns, claimsSign, ENDED_STATUS, holdsSeat, isLive, isStaffing, isStoodDown, listState, placeAgent, seatFlags, signsTaken, stoodDownOf, withoutGone } from './seats'
 
 const FK: Console = {
   callSign: 'FIELDKIT', front: 'fieldkit', name: 'console-fieldkit', agentId: 'f1', cwd: '/p/fronts/fieldkit', budget: 4, protectedBranches: [],
@@ -102,4 +102,40 @@ test('the flags the snapshot carries for each console say what its status says, 
   expect(seatFlags({ ...FK, status: 'staffed' })).toEqual({ stoodDown: false, staffing: false })
   expect(seatFlags({ ...FK, status: 'staffing' })).toEqual({ stoodDown: false, staffing: true })
   expect(seatFlags({ ...FK, status: 'stood-down' })).toEqual({ stoodDown: true, staffing: false })
+})
+
+test('an agent is a Controller when a console names it, and back room when anything above it in the engine list or the recorded lineage is one; an agent of no console is placed nowhere', () => {
+  const fleet = [FK, SHELF]
+  const agents = [
+    { id: 'f1', status: 'running' },
+    { id: 'f2', parentId: 'f1', status: 'running' },
+    { id: 'f3', parentId: 'f2', status: 'running' },
+    { id: 'solo', name: 'reader', status: 'running' },
+    { id: 'solo-child', parentId: 'solo', status: 'running' },
+  ]
+  const none = new Map<string, string>()
+  expect(placeAgent(agents, fleet, none, 'f1')).toEqual({ kind: 'controller', console: FK })
+  expect(placeAgent(agents, fleet, none, 'f2')).toEqual({ kind: 'back room', console: FK })
+  expect(placeAgent(agents, fleet, none, 'f3')).toEqual({ kind: 'back room', console: FK })
+  expect(placeAgent(agents, fleet, none, 'solo')).toBeUndefined()
+  expect(placeAgent(agents, fleet, none, 'solo-child')).toBeUndefined()
+  // The engine dropped a finished agent from its list; the lineage the plugin recorded still places it and what it started.
+  expect(placeAgent([], fleet, new Map([['gone', 's1']]), 'gone')).toEqual({ kind: 'back room', console: SHELF })
+  expect(placeAgent([], fleet, new Map([['gone', 'unknown']]), 'gone')).toBeUndefined()
+  expect(placeAgent(agents, [], none, 'f1')).toBeUndefined()
+})
+
+test('a console still being staffed owns the agent Flight started under its reserved name, and only one with no parent', () => {
+  const staffing: Console = { ...FK, status: 'staffing', agentId: '' }
+  const agents = [
+    { id: 'x1', name: 'console-fieldkit', status: 'running' },
+    { id: 'x2', name: 'console-fieldkit', parentId: 'solo', status: 'running' },
+    { id: 'x3', status: 'running' },
+  ]
+  const none = new Map<string, string>()
+  expect(placeAgent(agents, [staffing], none, 'x1')).toEqual({ kind: 'controller', console: staffing })
+  expect(placeAgent(agents, [staffing], none, 'x2')).toBeUndefined()
+  expect(placeAgent(agents, [staffing], none, 'x3')).toBeUndefined()
+  // A staffed record with an empty agent id never matches an agent by that empty id.
+  expect(placeAgent([{ id: '' }], [{ ...FK, status: 'staffed', agentId: '' }], none, '')).toBeUndefined()
 })

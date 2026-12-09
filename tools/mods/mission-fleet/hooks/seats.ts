@@ -101,3 +101,33 @@ export function listState(c: Console, agents: AgentSeen[]): string {
   if (holdsSeat(c)) return agents.find(a => a.id === c.agentId)?.status ?? 'unknown'
   return isStoodDown(c) && agentRuns(agents, c.agentId) ? 'stood-down (running)' : c.status
 }
+
+/** The part of an engine agent record the ownership walk reads. */
+export type AgentNode = { id: string; parentId?: string; name?: string }
+
+/** Whose an agent is: a console's Controller itself, or something beneath one. */
+export type Placed = { kind: 'controller' | 'back room'; console: Console }
+
+/**
+ * Who an agent is in the fleet, read from the engine's own parent chain, then the lineage the plugin recorded
+ * (the engine drops finished agents from its list): a console's agent (by id, or by its reserved name while
+ * staffing) is a Controller; anything beneath one is its back room. Every console counts, staffed or not, so a
+ * dismissed Controller's running back room stays guarded. undefined: the agent belongs to no console.
+ */
+export function placeAgent(agents: AgentNode[], fleet: Console[], recorded: Map<string, string>, agentId: string): Placed | undefined {
+  const byId = new Map(agents.map(a => [a.id, a]))
+  const consoleOf = (id: string) => {
+    const byAgent = fleet.find(c => c.agentId !== '' && c.agentId === id)
+    if (byAgent) return byAgent
+    // While staffing, before its id is written: only an agent Flight's own loop started, under the reserved name.
+    const a = byId.get(id)
+    return a && a.parentId === undefined && a.name ? fleet.find(c => isStaffing(c) && c.agentId === '' && c.name === a.name) : undefined
+  }
+  let cursor: string | undefined = agentId
+  for (let depth = 0; cursor !== undefined && depth < 32; depth++) {
+    const owner = consoleOf(cursor)
+    if (owner) return { kind: depth === 0 ? 'controller' : 'back room', console: owner }
+    cursor = byId.get(cursor)?.parentId ?? recorded.get(cursor)
+  }
+  return undefined
+}
