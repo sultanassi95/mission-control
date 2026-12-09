@@ -57,9 +57,16 @@ marker_count() { local f m; f="$(field "$1/witness.json" "$2" file)"; m="$(field
 # --- verify on the real tree
 IDS=(); while IFS= read -r x; do IDS+=("$x"); done < <(jq -r '.fixes[].id' "$REGISTRY")
 N="${#IDS[@]}"
-t "the MC-193 row rule is registered and present in tools/gauntlet.sh" 0 "GREEN: mc-193-indented-row (MC-193) tools/gauntlet.sh" -- bash "$WS" verify --root "$ROOT"
-t "the MC-188 shell pin is registered and present in guards.ts" 0 "GREEN: mc-188-shell-pin (MC-188) tools/mods/mission-fleet/hooks/guards.ts" -- bash "$WS" verify --root "$ROOT"
-t "the MC-192 closed-once rule is registered and present in register.ts" 0 "GREEN: mc-192-closed-once (MC-192) tools/mods/mission-fleet/hooks/register.ts" -- bash "$WS" verify --root "$ROOT"
+# Every id ever registered stays in fixes or retired: a row deleted by hand shrinks the registry
+# and would leave verify green on fewer fixes. Add an id here when one is registered.
+SHIPPED=(mc-193-indented-row mc-188-shell-pin mc-188-shell-pin-call mc-192-closed-once mc-192-closed-once-call)
+for id in "${SHIPPED[@]}"; do
+  eq "$id is still in the registry, active or retired" "true" "$(jq --arg id "$id" '([.fixes[].id] + [.retired[].id]) | index($id) != null' "$REGISTRY")"
+done
+eq "at least one fix is active, so the per-fix cases below are not empty" "true" "$([ "$N" -ge 1 ] && echo true || echo false)"
+for id in ${IDS[@]+"${IDS[@]}"}; do
+  t "$id is present on the real tree" 0 "GREEN: $id ($(field "$REGISTRY" "$id" ticket)) $(field "$REGISTRY" "$id" file)" -- bash "$WS" verify --root "$ROOT"
+done
 t "verify on the real tree ends clean" 0 "WITNESS CLEAN: $N fixes present" -- bash "$WS" verify --root "$ROOT"
 t "verify with no --root reads this script's own repository" 0 "WITNESS CLEAN: $N fixes present" -- bash "$WS" verify
 
@@ -88,11 +95,26 @@ printf '{"fixes": [{"id": "x-1", "ticket": "MC-1", "file": "a.txt", "marker": ""
 ts "no registry exits 2 and names the file" 2 "WITNESS CANNOT RUN: no $W/none/witness.json" -- bash "$WS" verify --root "$W/none"
 t "a registry that is not JSON exits 2" 2 "WITNESS CANNOT RUN: $W/badjson/witness.json is not JSON with a fixes array" -- bash "$WS" verify --root "$W/badjson"
 ts "a registry with no fixes exits 2, never a vacuous pass" 2 "nothing verified" -- bash "$WS" verify --root "$W/empty"
-t "NEGATIVE CONTROL: an empty marker would match any file, so it is a malformed entry" 1 "RED: x-1 (MC-1) malformed entry: it needs an id, a ticket, a one-line marker and a relative file" -- bash "$WS" verify --root "$W/blank"
+t "NEGATIVE CONTROL: an empty marker would match any file, so it is a malformed entry" 1 "RED: x-1 (MC-1) malformed entry: it needs a string id, ticket, one-line marker and relative file" -- bash "$WS" verify --root "$W/blank"
 mkdir -p "$W/bin"; for p in bash env sed dirname; do ln -s "$(command -v "$p")" "$W/bin/$p"; done
 t "without jq the run exits 2 and says so" 2 "WITNESS CANNOT RUN: jq is required and not on PATH" -- env PATH="$W/bin" "$W/bin/bash" "$WS" verify
 t "no verb exits 2" 2 "usage: tools/witness.sh verify | register --id <id> --ticket <KEY-n> --file <path> --marker <text> [--desc <text>] [--base <rev>] | retire --id <id> --reason <text>   (each takes --root <dir>)" -- bash "$WS"
 ts "--help exits 0 with the usage" 0 "usage: tools/witness.sh verify" -- bash "$WS" --help
+
+# --- shapes of a registry row that must not read green
+mkdir -p "$W/shape"; printf 'five 5\nm1 here\nm2 here\n' > "$W/shape/a.txt"; ln -s a.txt "$W/shape/link.txt"
+printf '{"fixes": [{"id": "n-1", "ticket": "MC-1", "file": "a.txt", "marker": 5}]}\n' > "$W/shape/witness.json"
+t "NEGATIVE CONTROL: a marker that is a number is a malformed entry, not text to stringify" 1 "RED: n-1 (MC-1) malformed entry: it needs a string id, ticket, one-line marker and relative file" -- bash "$WS" verify --root "$W/shape"
+printf '{"fixes": [{"id": "d-1", "ticket": "MC-1", "file": "a.txt", "marker": "m1 here"}, {"id": "d-1", "ticket": "MC-2", "file": "a.txt", "marker": "m2 here"}]}\n' > "$W/shape/witness.json"
+t "NEGATIVE CONTROL: a repeated id is red on its first row" 1 "RED: d-1 (MC-1) a.txt: repeated id, each fix needs its own" -- bash "$WS" verify --root "$W/shape"
+t "NEGATIVE CONTROL: a repeated id is red on its second row" 1 "RED: d-1 (MC-2) a.txt: repeated id, each fix needs its own" -- bash "$WS" verify --root "$W/shape"
+printf '{"fixes": [{"id": "s-1", "ticket": "MC-1", "file": "link.txt", "marker": "five"}]}\n' > "$W/shape/witness.json"
+t "NEGATIVE CONTROL: a symlinked file is red, though its target holds the marker" 1 "RED: s-1 (MC-1) link.txt: SYMLINK, a registered file is a regular file inside the repository" -- bash "$WS" verify --root "$W/shape"
+if [ "$(id -u)" -eq 0 ]; then echo "skip - the unreadable-file case: running as root, where mode 000 is readable"
+else
+  copy_tree "$W/unr"; chmod 000 "$W/unr/$(field "$REGISTRY" "${IDS[0]}" file)"
+  t "NEGATIVE CONTROL: a file the run cannot read is red with its own reason, never green" 1 "RED: ${IDS[0]} ($(field "$REGISTRY" "${IDS[0]}" ticket)) $(field "$REGISTRY" "${IDS[0]}" file): UNREADABLE, the marker could not be counted" -- bash "$WS" verify --root "$W/unr"
+fi
 
 # --- the gauntlet runs verify
 GR="$W/gauntlet"; mkdir -p "$GR/tools"; copy_tree "$GR"; cp "$WS" "$GR/tools/witness.sh"
@@ -144,6 +166,16 @@ ts "R3: a --base that is not a commit exits 2" 2 "--base nosuchrev is not a comm
 mkrepo "$W/r3"; printf 'first\n' > "$W/r3/a.txt"; save "$W/r3" "feat(zz-3): the first commit names the ticket"
 ts "R3: a ticket whose first commit is the root has nothing before it and is refused" 1 "WITNESS REFUSED: R3 the first commit that names ZZ-3 is the root commit" -- bash "$WS" register --root "$W/r3" --id zz3 --ticket ZZ-3 --file a.txt --marker 'first'
 
+# R4: the marker is absent at the base, but a later commit that names another ticket added it.
+mkrepo "$W/r5"; printf 'start\n' > "$W/r5/a.txt"; save "$W/r5" "scaffold"
+printf 'start\nother\n' > "$W/r5/a.txt"; save "$W/r5" "fix(zz-7): something else"
+printf 'start\nother\nlate marker\n' > "$W/r5/a.txt"; save "$W/r5" "fix(zz-8): adds the marker"
+ts "R4: a marker another ticket's commit added is refused for this ticket" 1 "WITNESS REFUSED: R4 no commit naming ZZ-7 added the marker to a.txt after base $(head7 "$W/r5" HEAD~2)" -- bash "$WS" register --root "$W/r5" --id zz7 --ticket ZZ-7 --file a.txt --marker 'late marker'
+t "R4 control: the ticket whose commit added it registers the same marker" 0 "WITNESS REGISTERED: zz8 (ZZ-8) a.txt, base $(head7 "$W/r5" HEAD~1)" -- bash "$WS" register --root "$W/r5" --id zz8 --ticket ZZ-8 --file a.txt --marker 'late marker'
+ts "R4: an explicit --base does not skip it" 1 "WITNESS REFUSED: R4 no commit naming ZZ-7 added the marker" -- bash "$WS" register --root "$W/r5" --id zz7b --ticket ZZ-7 --file a.txt --marker 'late marker' --base "$(git -C "$W/r5" rev-parse HEAD~2)"
+mkrepo "$W/r6"; printf 'target\n' > "$W/r6/real.txt"; ln -s real.txt "$W/r6/link.txt"; save "$W/r6" "feat(zz-6): a link"
+ts "R1: a symlinked file is refused at register" 1 "WITNESS REFUSED: R1 link.txt is a symlink" -- bash "$WS" register --root "$W/r6" --id zz6 --ticket ZZ-6 --file link.txt --marker 'real.txt'
+
 ts "an id already registered is refused" 1 "WITNESS REFUSED: id zz5-guard is already registered or retired" -- bash "$WS" register --root "$R" --id zz5-guard --ticket ZZ-5 --file a.txt --marker 'later'
 ts "register without a marker is a usage error" 2 "register needs --id, --ticket, --file and --marker" -- bash "$WS" register --root "$R" --id q --ticket ZZ-5 --file a.txt
 ts "a file path that climbs out of the repository is a usage error" 2 "--file '../x' must be a path inside the repository" -- bash "$WS" register --root "$R" --id q --ticket ZZ-5 --file ../x --marker m
@@ -165,6 +197,10 @@ eq "the retired fix leaves the fixes list" "false" "$(jq '[.fixes[].id] | index(
 eq "the retired fix is kept with its reason" "zz5-guard reworded in ZZ-12" "$(jq -r '.retired[0] | "\(.id) \(.reason)"' "$R/witness.json")"
 eq "the retired fix carries a retiredOn date" "true" "$(jq '.retired[0].retiredOn | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")' "$R/witness.json")"
 eq "retire kept the marker and ticket of the fix it retired" "the ZZ5 fix line ZZ-5" "$(jq -r '.retired[0] | "\(.marker) \(.ticket)"' "$R/witness.json")"
+mkdir -p "$W/dup"; printf '{"fixes": [{"id": "d-1", "ticket": "MC-1", "file": "a.txt", "marker": "m1"}, {"id": "d-1", "ticket": "MC-2", "file": "a.txt", "marker": "m2"}], "retired": []}\n' > "$W/dup/witness.json"
+t "retire on a repeated id retires one row" 0 "WITNESS RETIRED: d-1 (twice)" -- bash "$WS" retire --root "$W/dup" --id d-1 --reason "twice"
+eq "the first row of the repeated id was retired and the second kept" "m1 m2" "$(jq -r '"\(.retired[0].marker) \(.fixes[0].marker)"' "$W/dup/witness.json")"
+eq "exactly one row stayed active" "1" "$(jq '.fixes | length' "$W/dup/witness.json")"
 ts "a retired id cannot be registered again" 1 "WITNESS REFUSED: id zz5-guard is already registered or retired" -- bash "$WS" register --root "$R" --id zz5-guard --ticket ZZ-5 --file a.txt --marker 'later'
 
 echo "witness tests: $PASS passed, $FAIL failed"
