@@ -30,6 +30,7 @@ file:line; an absent tool names the manifest checked.
 | Tests, docs viewer | `MC_MMDC=<path to mmdc> bash tools/tests/docs-viewer-degraded.tests.sh`; exits 2 without it | tools/tests/docs-viewer-degraded.tests.sh:13 |
 | Tests, skills | `bun test ./tools/tests/skill-coverage.test.ts`, run as a ./ file path from a checkout root (a bare path is a name filter) | tools/tests/skill-coverage.test.ts:1 |
 | Tests, app | `node --test tools/tests/app-*.tests.mjs`; one file: node --test tools/tests/app-badge.tests.mjs | tools/tests/app-badge.tests.mjs:3 |
+| Tests, a tool's own node test | `node --test tools/tests/token-ledger.test.mjs`; every `tools/tests/*.test.mjs` runs under `bash tools/suites.sh` | tools/suites.sh:96, tools/suites.sh:120 |
 | Tests, mod mission-fleet | `DISABLE_TELEMETRY=1 claude plugin test tools/mods/mission-fleet` | tools/README.md:543-548 |
 | Tests, mod spend-recorder | `DISABLE_TELEMETRY=1 claude plugin test tools/mods/spend-recorder` | tools/README.md:587-591 |
 
@@ -217,6 +218,8 @@ file:line; an absent tool names the manifest checked.
 - tools/tests/docs-viewer-degraded.tests.sh:24 - the CANNOT VERIFY line
 - tools/tests/skill-coverage.test.ts:1 - how to run the skills suite
 - tools/tests/app-badge.tests.mjs:3 - how to run an app suite
+- tools/suites.sh:96 - the glob that finds a tool's own node test
+- tools/suites.sh:120 - the suite name is the file name without `.test.mjs`
 - .github/workflows/leak-sweep.yml:3-6 - CI loads no private terms
 - .github/workflows/leak-sweep.yml:28 - the CI sweep command
 - .github/workflows/leak-sweep.yml:32-34 - the PowerShell job runs on Windows

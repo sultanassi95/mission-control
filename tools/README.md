@@ -23,6 +23,7 @@ flowchart LR
   end
   subgraph METER[spend meter]
     SR[mods/spend-recorder] --> SPEND["/spend"]
+    TLG[token-ledger] --> SPEND
   end
 ```
 
@@ -44,6 +45,7 @@ flowchart LR
 | `mods/mission-fleet` | the console fleet, a Claude Code plugin | TypeScript |
 | `check-mod-types` | type-checks a mod against the plugin types its engine wrote | `.sh` |
 | `mods/spend-recorder` | records the tokens every model call used, for `/spend` | TypeScript |
+| `token-ledger` | prices a session's recorded tokens in USD from a dated price table, for `/spend` | `.mjs` |
 | `app/` | the Mission Control App | Node |
 
 On macOS and Linux use the `.sh` entry points; the `.ps1` twins exist for
@@ -463,7 +465,8 @@ the failed count has an exit-3 row as its negative control.
 `bash tools/suites.sh` runs every suite of this repository, the run
 `.github/workflows/suites.yml` makes in CI, and prints `<suite>=<status>` on its
 own line for each: `check-refs-tree` (`tools/check-refs.sh` on the tree), `check-counts-tree` (`tools/check-counts.sh` on the tree), every `tools/tests/*.tests.sh`, every
-`tools/tests/app-*.tests.mjs` (`node --test`) and `skill-coverage`
+`tools/tests/app-*.tests.mjs` and `tools/tests/*.test.mjs` (a tool's own test,
+such as `token-ledger.test.mjs`; both `node --test`) and `skill-coverage`
 (`bun test`). Suites are found by glob, so a new one needs no edit here. The
 run goes on past a red suite and ends red after printing every line. Under
 GitHub Actions each suite's output sits in a `::group::`; elsewhere it follows a
@@ -478,7 +481,7 @@ that exited 2 and printed its one expected first-gate line:
 `@playwright/test` or the chromium line). The `DEGRADED: <tool> unavailable -
 <suite> not run, ...` line says the suite did not run. Any other exit 2, such as
 a missing server template, is red. Red also: an empty glob (`shell-glob=...`,
-`app-glob=...`, `mods-glob=...`) and a file under `tools/tests` named `*.test.*`
+`app-glob=...`, `node-glob=...`, `mods-glob=...`) and a file under `tools/tests` named `*.test.*`
 or `*.tests.*` that no runner claims (`unclaimed=<path>`); `.ps1` twins are not
 checked, as `leak-sweep.tests.ps1` runs in `leak-sweep.yml`'s windows job and
 `leak-guard.tests.ps1` runs in no workflow.
@@ -749,6 +752,37 @@ the time of writing; the run prints the count).
 If the runner refuses with a stale rollout-switch message while the mod
 runs in the session, run it with `DISABLE_TELEMETRY=1` in front; and never put
 `--debug` before `plugin test`, the CLI reads the rest of the line as a prompt.
+
+## token-ledger
+
+`node tools/token-ledger.mjs <log path | session id> [--prices <file>] [--json]`
+sums a session's input, output, cache creation and cache read tokens per model
+from Claude Code's own session log (each assistant turn carries a `usage`
+block) and prices them in USD. It exists because `/spend` could only count
+dispatches, and a routing audit needs the tokens and the money, not the
+session's own account of itself. The session's `subagents/*.jsonl` logs are
+read with it, and a response written on several lines (one per content block,
+one message id) counts once, by its last copy. Cache read is reported on its
+own line and column, never folded into input.
+
+Prices live in `tools/token-ledger.prices.json`: `verifiedOn`, the `source`
+URL the rates were read from, and four USD-per-million-token rates per model
+id (`input`, `output`, `cache_write`, `cache_read`). The match is on the exact
+model id, with no substring fallback; `<synthetic>` is listed as unbilled. A
+model with a `longContext` tier uses it for a call whose prompt is
+over its threshold. `cache_write` is the 5 minute write rate, so a 1 hour
+write is priced low. Update the table by re-reading the source page, never
+from memory, and set `verifiedOn` to the day you read it.
+
+| Exit | Meaning |
+|---|---|
+| 0 | every model priced; a `WARN: price table verified N days ago` line on stderr when `verifiedOn` is more than 90 days old |
+| 1 | a model has no price: its row reads `UNPRICED`, its tokens are shown and left out of the USD total |
+| 2 | cannot run: no session, no model calls in the log, or an unreadable price table |
+
+Tests: `node --test tools/tests/token-ledger.test.mjs` on the synthetic session
+in `tools/tests/fixtures/token-ledger/`, with a `jq` recomputation of the same
+files as the independent check (`jq` is required).
 
 ## app
 
