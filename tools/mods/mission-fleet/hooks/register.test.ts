@@ -1057,7 +1057,7 @@ const pushedConsole = async ($: Engine, on: any, loops: LoopEntry[], console: Co
     expect((await person($, 'app')).text).toContain('Mission Control App')
     await clock.settle()
     expect(pushed.length).toBeGreaterThan(0)
-    const rows = (JSON.parse(pushed[0]!) as { consoles: { callSign: string; report: Record<string, string>; reportAt?: string; said?: string }[] }).consoles
+    const rows = (JSON.parse(pushed[0]!) as { consoles: { callSign: string; report: Record<string, string>; reportAt?: string; said?: string; saidAt?: string }[] }).consoles
     return rows.find(c => c.callSign === console.callSign)
   } finally {
     end()
@@ -1076,6 +1076,7 @@ test('a console\'s card keeps its latest report when its newest message is a pla
   expect(row?.report.state).toBe('lane 3 under way')
   expect(row?.reportAt).toBe('2026-12-09T09:00:00.000Z')
   expect(row?.said).toBe('The merge order is settled and the suite is running.')
+  expect(row?.saidAt).toBe('2026-12-09T09:30:00.000Z')
 })
 
 test('a console whose newest message is its report sends no reply line', async ($, on) => {
@@ -1085,6 +1086,7 @@ test('a console whose newest message is its report sends no reply line', async (
   ])
   expect(row?.report.state).toBe('lane 3 under way')
   expect(row?.said).toBeUndefined()
+  expect(row?.saidAt).toBeUndefined()
 })
 
 test('a note with one field line after a report leaves the report on the card', async ($, on) => {

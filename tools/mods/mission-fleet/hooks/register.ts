@@ -2044,8 +2044,8 @@ async function snapshot($: EngineInterface, current: App) {
     // Each console carries its own latest status check, parsed once here (latestStatus): the newest report since it was staffed, when
     // it came in, and the newest message's first line when that message is not the report, so a reply never hides the report.
     consoles: fleet.map(c => {
-      const { report, reportAt, said } = latestStatus(traffic, c.callSign, { since: c.staffedAt, redact })
-      return { ...c, ...seatFlags(c), live: liveOf(c.agentId), report, ...(reportAt !== undefined ? { reportAt } : {}), ...(said !== undefined ? { said } : {}) }
+      const { report, reportAt, said, saidAt } = latestStatus(traffic, c.callSign, { since: c.staffedAt, redact })
+      return { ...c, ...seatFlags(c), live: liveOf(c.agentId), report, ...(reportAt !== undefined ? { reportAt } : {}), ...(said !== undefined ? { said, saidAt } : {}) }
     }),
     // The session's own sub-agents, apart from the Controllers (the Agents tab); agentsListed false: the engine's list was not read.
     agents: subs ?? [],
