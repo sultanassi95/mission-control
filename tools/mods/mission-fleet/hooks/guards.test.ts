@@ -305,7 +305,7 @@ test('a very long command is handled in linear time', () => {
 // gets the same answer from the skip as from the full check: ASCII with and without a separator, a backslash path, a fullwidth
 // solidus, the Kelvin sign and the long s (non-ASCII, so the full check runs), and the link shapes.
 test('mentionsTaskOutput answers as the full check does for every text the shortcut reads', () => {
-  const pieces = ['tasks', '.output', 'a', ' ', '-', '.', "'", '/tmp/claude-1/p/s/', '\\tmp\\claude-1\\p\\s\\tasks', 'tasks\\x.output', '\uff0ftmp\uff0fclaude-1\uff0fp\uff0fs\uff0ftasks', 'tasks\uff0fx.output', '\uff0f', '\\', '\u212a', '\u017f', 'tmp', 'claude-1']
+  const pieces = ['tasks', '.output', 'a', ' ', '-', '.', "'", '/tmp/claude-u1/p/s/', '\\tmp\\claude-u1\\p\\s\\tasks', 'tasks\\x.output', '\uff0ftmp\uff0fclaude-u1\uff0fp\uff0fs\uff0ftasks', 'tasks\uff0fx.output', '\uff0f', '\\', '\u212a', '\u017f', 'tmp', 'claude-u1']
   let linked = 0
   let plain = 0
   const check = (text: string) => {
@@ -323,8 +323,8 @@ test('mentionsTaskOutput answers as the full check does for every text the short
   // The instrument can see both answers: some texts are links, and some are plain names the shortcut answers alone.
   expect(linked).toBeGreaterThan(100)
   expect(plain).toBeGreaterThan(100)
-  expect(mentionsTaskOutput('\\tmp\\claude-1\\p\\s\\tasks')).toBe(true)
-  expect(mentionsTaskOutput('\uff0ftmp\uff0fclaude-1\uff0fp\uff0fs\uff0ftasks')).toBe(true)
+  expect(mentionsTaskOutput('\\tmp\\claude-u1\\p\\s\\tasks')).toBe(true)
+  expect(mentionsTaskOutput('\uff0ftmp\uff0fclaude-u1\uff0fp\uff0fs\uff0ftasks')).toBe(true)
   expect(mentionsTaskOutput('tasks.output git status')).toBe(false)
 })
 
