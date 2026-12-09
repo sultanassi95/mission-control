@@ -12,7 +12,7 @@ flowchart LR
     LG[leak-guard] --- SP[status-after-pipe-guard] --- FC[front-context]
   end
   subgraph PLAN[plan and design gates]
-    EC[epic-coverage] --- TL[token-lint]
+    EC[epic-coverage] --- TL[token-lint] --- WT[witness]
   end
   subgraph INST[instance checks]
     CF[check-fronts]
@@ -40,6 +40,7 @@ flowchart LR
 | `record-check` | a sub-agent record keeps the schema: the line cap, the fields, the sweep or the stances | `.sh` + `.py` |
 | `status-after-pipe-guard`, `front-context` | settings hooks | `.sh` |
 | `token-lint` | the design-token ratchet | `.sh`, `.py` |
+| `witness` | re-proves each shipped fix by a marker that must stay present in its file | `.sh` (needs `jq`) |
 | `design-skills-degraded` (a suite only) | each design skill declares its optional tools and the `DEGRADED:` line for each | `.sh` |
 | `mods/mission-fleet` | the console fleet, a Claude Code plugin | TypeScript |
 | `check-mod-types` | type-checks a mod against the plugin types its engine wrote | `.sh` |
@@ -683,6 +684,91 @@ It proves the declaration and the line exist and agree with the prose. It runs
 no skill: an executed absent-path test would need a recorded agent run per
 skill with and without each tool, read for the printed line, which this suite
 does not attempt.
+
+## witness
+
+```mermaid
+flowchart LR
+  REG[witness.json] --> V[verify]
+  V -->|marker present| G[GREEN]
+  V -->|marker gone, file gone| R[RED, exit 1]
+  GA[gauntlet row in REVIEW.md] --> V
+  RG[register] -->|R1 R2 R3 hold| REG
+  RG -.->|any refused| X[nothing written]
+  RT[retire] --> REG
+```
+
+A fix that shipped is only guarded while its ticket is open: nothing re-asserts
+it once a later change refactors the line it lives on. The registry
+`witness.json` (repository root, tracked) holds one row per fix: a `marker`, a
+text that fix created, and the `file` that must contain it. A presence check,
+not a behaviour check: it complements the gauntlet's tests and never replaces
+them. `verify` reads the checkout that holds the registry (`--root <dir>`,
+default this script's repository), so it needs no git history and runs in a
+shallow CI checkout.
+
+`bash tools/witness.sh verify` prints one line per fix and a summary. A fix whose
+marker is gone prints `RED: <id> (<ticket>) <file>: marker absent`, a deleted
+file prints `RED: <id> (<ticket>) <file>: MISSING FILE`, an entry with an empty
+marker or a file path that is absolute or climbs out prints
+`RED: <id> (<ticket>) malformed entry: ...` (an empty marker would match every
+file). A present fix prints `GREEN: <id> (<ticket>) <file>`. The summary is
+`WITNESS CLEAN: <n> fixes present` or `WITNESS FAILED: <r> of <n> fixes red`.
+A registry with no fixes is not a pass: it exits 2.
+
+`bash tools/witness.sh register --id <id> --ticket <KEY-n> --file <path>
+--marker <text> [--desc <text>] [--base <rev>]` appends a row, after three
+refusals, each printed as `WITNESS REFUSED: <rule> ...` with nothing written:
+
+| Rule | Refused when | Why |
+|---|---|---|
+| R1 | the file is not in HEAD, or the marker is not in it there (the working tree does not count) | the marker must describe what shipped |
+| R2 | the marker occurs more than once in the file at HEAD, on one line or several | a later edit to the other site would leave it green |
+| R3 | the marker is already in the file at the base commit | the fix did not add it, so it proves nothing about the fix |
+
+The base for R3 is `--base <rev>` when given (it must be an ancestor of HEAD).
+Otherwise it is the parent of the oldest commit in HEAD's history whose message
+names the ticket (`git log --grep`, case-insensitive, the key bounded so `ZZ-5`
+does not match `zz-55`), because a fix squashed into history has no live branch
+to take a merge base from. The row stores that commit as `base`. With no commit
+naming the ticket it exits 2 and asks for `--base`; when the oldest such commit
+is the root commit there is nothing before it, and R3 refuses. An id already
+registered or retired is refused, so a fix reworded in good faith is retired and
+registered again under a new id.
+
+`bash tools/witness.sh retire --id <id> --reason <text>` moves the row out of
+verification into `retired`, with `retiredOn` (today) and the reason, so a
+removal leaves a record. An id that is not registered is refused.
+
+Row shape: `id`, `ticket`, `desc`, `file`, `marker`, `addedOn`, `artifact`
+(`source`; a front with a build step would register `build`), `base`. The marker
+is a one-line text and is matched as a fixed string. `jq` is required; without it
+every verb exits 2 with `WITNESS CANNOT RUN: jq is required and not on PATH`.
+
+| Exit | Meaning |
+|---|---|
+| 0 | verify clean, register done, retire done |
+| 1 | a fix is red, or register or retire refused |
+| 2 | usage, no `jq`, no or unreadable registry, no fixes registered, not a repository, or no base derivable |
+
+`REVIEW.md` carries a `Witness registry` row, so `tools/gauntlet.sh` runs
+`verify` and a red fix fails the gauntlet. CI runs the suite through
+`tools/suites.sh`, which finds `tools/tests/*.tests.sh` by glob; the suite needs
+only `jq` and `git`, both on the runner.
+
+Tests: `bash tools/tests/witness.tests.sh`. `verify` runs on the real registry
+(one case per registered fix) and on scratch copies of it: for every registered
+fix its marker is removed, the removal is confirmed by a count, and `verify`
+must name that fix in a `RED:` line and no other, then the restored tree is
+green; a deleted file, an empty marker, a missing, unreadable or empty registry
+and a missing `jq` each exit as the table says. `register` and `retire` run
+against throwaway repositories under `$TMPDIR` (no case reads this
+repository's history): each refusal has a control that registers, R3 runs both
+from the derived base and from `--base`, the ticket key boundary has a case where
+a longer key must not match, and a retired fix stops failing `verify`. A
+scratch `REVIEW.md` holding the real `Witness registry` row runs under
+`gauntlet.sh`, green, then red once a marker is removed. It prints
+`witness tests: N passed, M failed`.
 
 ## mods/mission-fleet
 

@@ -14,7 +14,7 @@ file:line; an absent tool names the manifest checked.
 
 | Check | Command (check form) | Source |
 |---|---|---|
-| Toolchain | absent - no `package.json`, `.nvmrc` or `.tool-versions` is tracked: the root allowlist ignores everything but `framework/`, `tools/`, `docs/`, `.github/`, `.claude/skills/` and seven named root files, so a root manifest would be ignored, and a search of the whole tree found none; each suite names its own runtime (bash, python3, bun, node, claude, jq) | .gitignore:4-24 |
+| Toolchain | absent - no `package.json`, `.nvmrc` or `.tool-versions` is tracked: the root allowlist ignores everything but `framework/`, `tools/`, `docs/`, `.github/`, `.claude/skills/` and eight named root files, so a root manifest would be ignored, and a search of the whole tree found none; each suite names its own runtime (bash, python3, bun, node, claude, jq) | .gitignore:4-26 |
 | Typecheck | `bash tools/check-mod-types.sh [MOD] --types <a copy's .claude-plugin/types>`; MOD defaults to `tools/mods/mission-fleet`; exit 2 means it could not run | tools/check-mod-types.sh:4, tools/check-mod-types.sh:6 |
 | Typecheck pin | TypeScript 5.6.3, fetched through `npx` | tools/check-mod-types.sh:19 |
 | Lint | absent - no lint config or script: the tree has no root manifest, and the mod's only config extends the engine's (`tsconfig.json`) | tools/mods/mission-fleet/tsconfig.json:2 |
@@ -25,6 +25,7 @@ file:line; an absent tool names the manifest checked.
 | Publish sweep | `LEAK_SWEEP_PRIVATE_LIST=<the operator's private list> bash tools/leak-sweep.sh promote`; without a list it exits 2 | tools/leak-sweep.sh:5, tools/leak-sweep.sh:17-18 |
 | Publish sweep, CI form | `LEAK_SWEEP_PRIVATE_LIST=/dev/null bash tools/leak-sweep.sh promote` | .github/workflows/leak-sweep.yml:28 |
 | Token ratchet | `bash tools/token-lint.sh tools/app` | tools/README.md:606-607 |
+| Witness registry | `bash tools/witness.sh verify` | tools/witness.sh:4 |
 | Tests, every suite | `bash tools/suites.sh`; the mod suites separately, on node 22: `bash tools/suites.sh --mods` | tools/suites.sh:2-7 |
 | Tests, shell | `bash tools/tests/<name>.tests.sh`, one file per tool | tools/tests/leak-guard.tests.sh:4 |
 | Tests, docs viewer | `MC_MMDC=<path to mmdc> bash tools/tests/docs-viewer-degraded.tests.sh`; exits 2 without it | tools/tests/docs-viewer-degraded.tests.sh:13 |
@@ -151,7 +152,7 @@ file:line; an absent tool names the manifest checked.
 
 ## Sources
 
-- .gitignore:4-24 - the root allowlist: only framework, tools, docs, CI, skills and the seven named root files are tracked
+- .gitignore:4-26 - the root allowlist: only framework, tools, docs, CI, skills and the eight named root files are tracked
 - tools/mods/mission-fleet/tsconfig.json:2 - the mod's only config extends the engine's
 - tools/check-mod-types.sh:4 - typecheck usage
 - tools/check-mod-types.sh:14-17 - exit 0, 1, 2 and "cannot run is never a pass"
@@ -191,6 +192,7 @@ file:line; an absent tool names the manifest checked.
 - tools/README.md:543-548 - the mission-fleet mod test command and the telemetry and `--debug` note
 - tools/README.md:587-591 - the spend-recorder mod test command and the same note
 - tools/README.md:606-607 - the token ratchet command
+- tools/witness.sh:4 - the registry check: each shipped fix's marker must still be present
 - tools/record-check.sh:6 - `exec python3 -I -B` wrapper (it imports a sibling module)
 - tools/dod-check.sh:7 - `exec python3 -I -B` wrapper (it imports a sibling module)
 - tools/tests/leak-guard.tests.sh:4 - how to run a shell suite

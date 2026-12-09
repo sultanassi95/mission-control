@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "fixes": [
+    {
+      "id": "mc-193-indented-row",
+      "ticket": "MC-193",
+      "desc": "an indented pipe row is not a Commands row, so it never reaches bash -c",
+      "file": "tools/gauntlet.sh",
+      "marker": "$0 !~ /^ ? ? ?\\|/ { tbl = 0; next }",
+      "addedOn": "2026-12-09",
+      "artifact": "source",
+      "base": "84d91559fa789b9cbd453c0f6778c0bd31a04e73"
+    },
+    {
+      "id": "mc-188-shell-pin",
+      "ticket": "MC-188",
+      "desc": "the fleet keeps each agent's shell directory and pins an unpinned call to it",
+      "file": "tools/mods/mission-fleet/hooks/guards.ts",
+      "marker": "export function shellAfter(",
+      "addedOn": "2026-12-09",
+      "artifact": "source",
+      "base": "99574860f86dd47d0c5dcbfbf83caffc0ba40e32"
+    },
+    {
+      "id": "mc-192-closed-once",
+      "ticket": "MC-192",
+      "desc": "a question or to-do that was already closed is matched as a repeat and never opened again",
+      "file": "tools/mods/mission-fleet/hooks/register.ts",
+      "marker": "function repeatOf(",
+      "addedOn": "2026-12-09",
+      "artifact": "source",
+      "base": "87a2c81b246ac511ebab3e89274fc427503a6357"
+    }
+  ],
+  "retired": []
+}
