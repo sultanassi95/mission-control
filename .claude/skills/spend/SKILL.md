@@ -36,17 +36,34 @@ session (Step 1).
   may have in flight, `/console list` shows the model each console's last
   request ran on, and `_command/fleet/audit.log` holds the staff, retune and
   budget-denied lines.
+- **The token ledger, first.** Run `node tools/token-ledger.mjs <session id | log path>`
+  (no argument reads `CLAUDE_CODE_SESSION_ID`). It reads the session's own log,
+  the main thread and its subagents, and prints per model the input, output,
+  cache creation and cache read tokens (cache read on its own line) and the USD
+  from `tools/token-ledger.prices.json`. The token counts are the API's own and
+  outrank every estimate below. The USD is a figure that can understate: it
+  prices 1 hour cache writes at the 5 minute rate and applies no fast mode or
+  regional multiplier, so quote it as "at least" and say so. It exits 1 and
+  prints a line that names why when the figure is partial: `UNPRICED:` (no
+  rate for a model: give its tokens, never a dollar figure for it),
+  `INCOMPLETE:` (calls whose usage block was missing a field) or `SKIPPED:`
+  (lines or files not read). A partial total is not the session's total, and
+  the report says so. A `WARN:` line, or `STALE` on the `Prices:` line, means
+  the rates are over 90 days old and need re-reading from their source before
+  the USD is quoted as current. For a `--week` scope run it once per session.
 - **Measured usage, when the spend recorder is loaded** (`tools/mods/spend-recorder`):
   call its `spend` tool. It returns this session's table, one line per agent
   (the main session and each subagent, labelled by the description it was
   started with): model, effort, calls, and input, cache-read, cache-write and
   output tokens. `--sessions` gives one line per recent session for a
   `--week` scope. These are the API's own counts, so they outrank every
-  estimate below; price them with the model ladder in
-  `_command/CONSTITUTION.local.md` section 2 (per MTok, input and output).
-  Cache reads and writes are priced at the input rate unless that ladder
-  says otherwise, and the report says which rate it used. Calls made before
-  the recorder loaded are not in it: say so when the session started earlier.
+  estimate below. When the ledger ran, take the USD from it, and when its
+  figures and the recorder's disagree, report both and quote the ledger; when
+  it did not run, price them with the model ladder in
+  `_command/CONSTITUTION.local.md` section 2 (per MTok, input and output),
+  cache reads and writes at the input rate unless that ladder says otherwise,
+  and say which rate was used. Calls made before the recorder loaded are not
+  in it: say so when the session started earlier.
 - Harness-reported token usage where the environment surfaces it (usage
   panels, transcript reports). Never invent numbers: if only rough
   estimates are possible, label them as estimates.
@@ -57,8 +74,8 @@ gap first; a spend report cannot be better than its records.
 ## Step 2 - The tally
 
 One table: task, model x effort used, roughly proportional weight
-(measured tokens and their price where the recorder has them, else tokens
-where known, else S/M/L), and the `framework/roles.md` preset for that task
+(the ledger's tokens and USD when it ran, else the recorder's measured tokens
+and their price, else tokens where known, else S/M/L), and the `framework/roles.md` preset for that task
 class. Each row says whether its numbers are measured or estimated.
 
 ## Step 3 - Flag the mismatches

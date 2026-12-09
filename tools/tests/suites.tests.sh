@@ -25,12 +25,13 @@ printf '#!/bin/sh\n[ -f "$2" ] || { echo "bun stub: no such file $2"; exit 1; }\
 printf '#!/bin/sh\necho "claude stub $*"\nexit "${CLAUDE_STUB_RC:-0}"\n' > "$W/bin/claude"
 chmod +x "$W/bin/bun" "$W/bin/claude"
 
-# tree <dir>: a green scratch tree: check-refs, check-counts, one shell suite, one app suite, skill-coverage.
+# tree <dir>: a green scratch tree: check-refs, check-counts, one shell suite, one app suite, one node test, skill-coverage.
 tree() { mkdir -p "$1/tools/tests" "$1/tools/mods"
   printf 'exit 0\n' > "$1/tools/check-refs.sh"
   printf 'exit 0\n' > "$1/tools/check-counts.sh"
   printf 'exit 0\n' > "$1/tools/tests/a.tests.sh"
   printf 'import test from "node:test"\ntest("a", () => {})\n' > "$1/tools/tests/app-a.tests.mjs"
+  printf 'import test from "node:test"\ntest("n", () => {})\n' > "$1/tools/tests/n.test.mjs"
   printf 'x\n' > "$1/tools/tests/skill-coverage.test.ts"; }
 # sh <dir> <name> <body...>: a shell suite with the given body.
 sh() { local d="$1" n="$2"; shift 2; printf '%s\n' "$@" > "$d/tools/tests/$n.tests.sh"; }
@@ -57,6 +58,7 @@ t "check-refs-tree prints its status" 0 "check-refs-tree=0" -- run "$W/green"
 t "check-counts-tree prints its status" 0 "check-counts-tree=0" -- run "$W/green"
 t "a shell suite prints its status" 0 "a=0" -- run "$W/green"
 t "an app suite prints its status" 0 "app-a=0" -- run "$W/green"
+t "a tool's node test prints its status" 0 "n=0" -- run "$W/green"
 t "skill-coverage prints its status" 0 "skill-coverage=0" -- run "$W/green"
 tn "a green tree has no red summary" 0 "suites: at least one suite is red" -- run "$W/green"
 t "outside CI a suite's output sits under a plain header" 0 "--- a" -- run "$W/green"
@@ -80,6 +82,9 @@ tree "$W/nocov"; rm "$W/nocov/tools/tests/skill-coverage.test.ts"
 t "a renamed skill-coverage is red" 1 "skill-coverage=1" -- run "$W/nocov"
 tree "$W/appred"; printf 'import test from "node:test"\ntest("a", () => { throw new Error("no") })\n' > "$W/appred/tools/tests/app-a.tests.mjs"
 t "a failing app suite is red" 1 "app-a=1" -- run "$W/appred"
+
+tree "$W/nodered"; printf 'import test from "node:test"\ntest("n", () => { throw new Error("no") })\n' > "$W/nodered/tools/tests/n.test.mjs"
+t "a failing node test is red" 1 "n=1" -- run "$W/nodered"
 
 # --- an optional suite passes only on its one expected line, with exit 2
 tree "$W/dv"; sh "$W/dv" docs-viewer-degraded "echo '$MMDC'" 'exit 2'
@@ -122,6 +127,9 @@ tree "$W/nosh"; rm "$W/nosh/tools/tests/a.tests.sh"
 t "no shell suite is red, named" 1 "shell-glob=no suites matched tools/tests/*.tests.sh" -- run "$W/nosh"
 tree "$W/noapp"; rm "$W/noapp/tools/tests/app-a.tests.mjs"
 t "no app suite is red, named" 1 "app-glob=no suites matched tools/tests/app-*.tests.mjs" -- run "$W/noapp"
+
+tree "$W/nonode"; rm "$W/nonode/tools/tests/n.test.mjs"
+t "no node test is red, named" 1 "node-glob=no suites matched tools/tests/*.test.mjs" -- run "$W/nonode"
 
 # --- mod mode
 tree "$W/mods"; mkdir -p "$W/mods/tools/mods/m1" "$W/mods/tools/mods/m2"; sh "$W/mods" a 'exit 1'
