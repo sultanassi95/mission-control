@@ -7,4 +7,5 @@
 {"type":"assistant","timestamp":"2026-12-01T10:04:00Z","uuid":"u-6","message":{"id":"m5","model":"claude-haiku-5-5","role":"assistant","content":[{"type":"text","text":"MC-LEAK-EXEMPT: a synthetic model id"}],"usage":{"input_tokens":10,"output_tokens":400,"cache_creation_input_tokens":0,"cache_read_input_tokens":120000}}}
 {"type":"assistant","timestamp":"2026-12-01T10:05:00Z","uuid":"u-7","message":{"id":"m6","model":"claude-haiku-5-5","role":"assistant","content":[{"type":"text","text":"MC-LEAK-EXEMPT: a synthetic model id"}],"usage":{"input_tokens":500,"output_tokens":50,"cache_creation_input_tokens":200,"cache_read_input_tokens":1000}}}
 {"type":"assistant","timestamp":"2026-12-01T10:05:30Z","uuid":"u-8","message":{"id":"syn1","model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"MC-LEAK-EXEMPT: a synthetic model id"}],"usage":{"input_tokens":0,"output_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}
-{"type":"assistant","message":{"usage": truncated by a crash
+plain text noise that is not JSON
+{"type":"assistant","message":{"id":"cut","mod

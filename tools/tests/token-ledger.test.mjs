@@ -1,8 +1,9 @@
 // tools/token-ledger.mjs: tokens and USD per model, summed from a session log.
 // Run: node --test tools/tests/token-ledger.test.mjs
 // The fixture is a synthetic session (fixtures/token-ledger/): one response written on two lines,
-// a turn whose cache read exceeds its input, a long-prompt haiku call, a placeholder model, a
-// truncated line and one subagent log. Expected numbers are written out by hand from the rates in
+// a response repeated in the subagent log, a turn whose cache read exceeds its input, a long-prompt
+// haiku call, a placeholder model, two lines that are not JSON and one subagent log. partial.jsonl,
+// odd-ids.jsonl and control-id.jsonl each hold the calls one guard must not let through. Expected numbers are written out by hand from the rates in
 // fixtures/token-ledger/prices.json, so a change to the shipped table never moves them.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -94,18 +95,83 @@ test('a price table verified more than 90 days ago warns', () => {
   const stale = run([LOG, '--prices', withVerified(daysAgo(100))])
   assert.equal(stale.status, 0, stale.stderr)
   assert.match(stale.stderr, /^WARN: price table verified 100 days ago \(/m)
+  assert.match(stale.stdout, /^Prices: verified \d{4}-\d{2}-\d{2} \(100 days ago, STALE: over 90 days\), /m)
   // control: a table verified 10 days ago is silent
   const fresh = run([LOG, '--prices', withVerified(daysAgo(10))])
   assert.equal(fresh.status, 0, fresh.stderr)
   assert.doesNotMatch(fresh.stderr, /WARN/)
+  assert.match(fresh.stdout, /^Prices: verified \d{4}-\d{2}-\d{2} \(10 days ago\), /m)
+  assert.doesNotMatch(fresh.stdout, /STALE/)
   assert.equal(JSON.parse(run([LOG, '--prices', withVerified(daysAgo(100)), '--json']).stdout).priceTable.stale, true)
+})
+
+test('a model id that names a property of Object.prototype is UNPRICED, never a NaN price', () => {
+  const r = run([join(FIX, 'odd-ids.jsonl'), '--prices', FIX_PRICES])
+  assert.equal(r.status, 1, r.stdout + r.stderr)
+  for (const id of ['toString', '__proto__', 'constructor', 'hasOwnProperty']) assert.match(r.stdout, new RegExp(`^\\| ${id} \\| 1 \\| 1 \\| 2 \\| 3 \\| 4 \\| UNPRICED \\|$`, 'm'), id)
+  assert.doesNotMatch(r.stdout, /NaN/)
+})
+
+test('a call whose usage lacks a field or holds a non-number is INCOMPLETE, not priced as zero, and exits 1', () => {
+  const r = run([join(FIX, 'partial.jsonl'), '--prices', FIX_PRICES])
+  assert.equal(r.status, 1, r.stdout + r.stderr)
+  assert.match(r.stdout, /^INCOMPLETE: 2 calls \(claude-sonnet-5-5, claude-opus-5-5\) had a usage block missing a field or holding a non-number; not in the table or the USD total$/m) // MC-LEAK-EXEMPT: an API model id
+  // q2 lacks cache_read_input_tokens and q3 has input_tokens "12": neither is in the sonnet or opus rows
+  const { j } = asJson([join(FIX, 'partial.jsonl'), '--prices', FIX_PRICES])
+  assert.equal(j.incomplete.calls, 2)
+  assert.equal(row(j, 'claude-sonnet-5-5').calls, 1) // MC-LEAK-EXEMPT: an API model id
+  assert.equal(row(j, 'claude-opus-5-5'), undefined) // MC-LEAK-EXEMPT: an API model id
+  assert.equal(j.partial, true)
+  assert.match(r.stdout, /^\| \*\*total \(partial: see the lines below\)\*\* \|/m)
+})
+
+test('lines not read are counted on a SKIPPED line, and exit 1 only when they carried a usage block', () => {
+  // partial.jsonl: one truncated line that names usage, one assistant line with usage and a null model
+  const bad = run([join(FIX, 'partial.jsonl'), '--prices', FIX_PRICES])
+  assert.equal(bad.status, 1)
+  assert.match(bad.stdout, /^SKIPPED: 2 lines not read: 1 not JSON \(1 naming a usage block\), 1 assistant with a usage block and no model$/m)
+  // each alone, with nothing else wrong in the log: a truncated line that names usage, and a null model with usage
+  const cut = run([join(FIX, 'skip-truncated.jsonl'), '--prices', FIX_PRICES])
+  assert.equal(cut.status, 1, cut.stdout + cut.stderr)
+  assert.match(cut.stdout, /^SKIPPED: 1 line not read: 1 not JSON \(1 naming a usage block\), 0 assistant with a usage block and no model$/m)
+  const nomodel = run([join(FIX, 'skip-nomodel.jsonl'), '--prices', FIX_PRICES])
+  assert.equal(nomodel.status, 1, nomodel.stdout + nomodel.stderr)
+  assert.match(nomodel.stdout, /^SKIPPED: 1 line not read: 0 not JSON \(0 naming a usage block\), 1 assistant with a usage block and no model$/m)
+  // the main fixture holds two lines of plain noise: counted, and the run is still clean
+  const noise = run([LOG, '--prices', FIX_PRICES])
+  assert.equal(noise.status, 0, noise.stdout + noise.stderr)
+  assert.match(noise.stdout, /^SKIPPED: 2 lines not read: 2 not JSON \(0 naming a usage block\), 0 assistant with a usage block and no model$/m)
+  // a subagent log that cannot be read (a directory stands where the file should be) is a skipped file: exit 1
+  const proj = join(scratch, 'unreadable')
+  mkdirSync(join(proj, SID, 'subagents', 'agent-bad.jsonl'), { recursive: true })
+  copyFileSync(LOG, join(proj, `${SID}.jsonl`))
+  const dir = run([join(proj, `${SID}.jsonl`), '--prices', FIX_PRICES])
+  assert.equal(dir.status, 1, dir.stdout + dir.stderr)
+  assert.match(dir.stdout, /^SKIPPED: log file .*agent-bad\.jsonl could not be read$/m)
+})
+
+test('a response repeated in a subagent log counts once across the whole session', () => {
+  // m6 is a haiku call in the main log and again in the subagent log: haiku stays at 2 calls, not 3
+  const { j } = asJson([LOG, '--prices', FIX_PRICES])
+  assert.equal(row(j, 'claude-haiku-5-5').calls, 2) // MC-LEAK-EXEMPT: an API model id
+  assert.equal(row(j, 'claude-haiku-5-5').input, 510) // MC-LEAK-EXEMPT: an API model id
+  assert.equal(j.totals.calls, 9)
+})
+
+test('a control character in a model id never starts a line of the table, and the raw id stays in the JSON', () => {
+  const r = run([join(FIX, 'control-id.jsonl'), '--prices', FIX_PRICES])
+  assert.equal(r.status, 1)
+  assert.doesNotMatch(r.stdout, /^SKIPPED: forged/m)
+  assert.match(r.stdout, /^\| claude-x\?SKIPPED: forged line \| 1 \| /m)
+  const { j } = asJson([join(FIX, 'control-id.jsonl'), '--prices', FIX_PRICES])
+  assert.equal(j.models[0].model, 'claude-x\nSKIPPED: forged line')
 })
 
 test('the shipped price table is valid, dated, sourced and prices the fixture', () => {
   const t = loadPrices(DEFAULT_PRICES)
   assert.match(t.verifiedOn, /^\d{4}-\d{2}-\d{2}$/)
   assert.match(t.source, /^https:\/\//)
-  for (const id of ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5']) assert.ok(t.models[id], `${id} has no price`) // MC-LEAK-EXEMPT: an API model id
+  for (const id of ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-opus-5', 'claude-sonnet-5', 'claude-haiku-4-5-20251001']) assert.ok(Object.hasOwn(t.models, id), `${id} has no price`) // MC-LEAK-EXEMPT: an API model id
   const r = run([LOG])
   assert.equal(r.status, 0, r.stdout + r.stderr)
 })

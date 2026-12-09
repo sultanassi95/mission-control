@@ -2,16 +2,20 @@
   "verifiedOn": "2026-12-09",
   "source": "https://platform.claude.com/docs/en/about-claude/pricing",
   "unit": "USD per million tokens",
-  "notes": "cache_write is the 5 minute cache write rate; a 1 hour write is billed higher and is priced here at the 5 minute rate. Standard (global) routing. A model's longContext tier applies to a call whose prompt is over thresholdTokens. The _ field on a model line marks its id for the publish sweep.",
+  "notes": "Rates read from the source page; model ids from https://platform.claude.com/docs/en/models/overview and https://platform.claude.com/docs/en/about-claude/models/model-ids-and-versions. The USD this table produces can understate. cache_write is the 5 minute cache write rate, so a 1 hour write (billed higher) is priced low. Standard global routing only: the 1.1x US-only inference multiplier and fast mode pricing are not applied. A model's longContext tier applies to a call whose prompt (input plus cache write plus cache read) is over thresholdTokens. The _ field on a model line marks its id for the publish sweep.",
   "unbilled": ["<synthetic>"],
   "models": {
     "claude-fable-5-2": { "_": "MC-LEAK-EXEMPT: an API model id", "input": 8, "output": 40, "cache_write": 10, "cache_read": 0.2 },
     "claude-fable-5-1": { "_": "MC-LEAK-EXEMPT: an API model id", "input": 10, "output": 50, "cache_write": 12.5, "cache_read": 0.25 },
     "claude-opus-5-5": { "_": "MC-LEAK-EXEMPT: an API model id", "input": 4, "output": 20, "cache_write": 5, "cache_read": 0.2 },
+    "claude-opus-5": { "_": "MC-LEAK-EXEMPT: an API model id", "input": 5, "output": 25, "cache_write": 6.25, "cache_read": 0.5 },
     "claude-sonnet-5-5": { "_": "MC-LEAK-EXEMPT: an API model id", "input": 2, "output": 10, "cache_write": 2.5, "cache_read": 0.1 },
+    "claude-sonnet-5": { "_": "MC-LEAK-EXEMPT: an API model id", "input": 2, "output": 10, "cache_write": 2.5, "cache_read": 0.2 },
     "claude-haiku-5-5": { "_": "MC-LEAK-EXEMPT: an API model id",
       "input": 0.1, "output": 0.5, "cache_write": 0.125, "cache_read": 0.01,
       "longContext": { "thresholdTokens": 100000, "input": 0.5, "output": 2.5, "cache_write": 0.625, "cache_read": 0.05 }
-    }
+    },
+    "claude-haiku-4-5-20251001": { "_": "MC-LEAK-EXEMPT: an API model id", "input": 1, "output": 5, "cache_write": 1.25, "cache_read": 0.1 },
+    "claude-haiku-4-5": { "_": "MC-LEAK-EXEMPT: an API model id", "input": 1, "output": 5, "cache_write": 1.25, "cache_read": 0.1 }
   }
 }
