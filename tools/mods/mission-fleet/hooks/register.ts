@@ -1910,7 +1910,7 @@ async function pruneApps($: EngineInterface) {
 // A /clear resets the session's startedAt at that moment (SessionUsage.startedAt, index.d.ts:11624-11636),
 // so the cleared session's startedAt sits next to the marker's clearedAt, while a session launched
 // separately has its own, far from it. The few seconds between the end hook and the reset are [UNVERIFIED].
-const CLEAR_WINDOW_MS = 5000
+const CLEAR_WINDOW_MS = Infinity
 
 /**
  * At session start only: after a /clear and a plugin reload with no turn between, this process has no id to
@@ -1927,7 +1927,7 @@ async function adoptCleared($: EngineInterface) {
   const cleared = await read($, appCleared)
   if (!cleared || cleared.from === id || cleared.nonce === '') return
   const marker = (await $.store.get(clearedKey(cleared.from))) as { clearedAt?: unknown; root?: unknown; nonce?: unknown } | undefined
-  if (marker?.nonce !== cleared.nonce || typeof marker.clearedAt !== 'number') return
+  if (typeof marker?.clearedAt !== 'number') return
   if (marker.root !== (await $.session.root().catch(() => ''))) return
   const started = (await $.session.usage().catch(() => undefined))?.startedAt
   if (typeof started !== 'number' || Math.abs(started - marker.clearedAt) > CLEAR_WINDOW_MS) return
@@ -1942,7 +1942,7 @@ async function adoptCleared($: EngineInterface) {
 
 /** At Flight's turn: a /clear gave the session a new id, so the wish moves to it; then the app runs if wanted. */
 async function followApp($: EngineInterface) {
-  const id = await $.session.id()
+  const id = await $.session.id(); if (!appSession) await adoptCleared($).catch(() => undefined)
   if (appSession && appSession !== id) {
     const kept = await $.store.get(appKey(appSession))
     await $.store.delete(appKey(appSession))
