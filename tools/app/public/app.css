@@ -60,7 +60,8 @@ button { cursor: pointer; }
 .send { border: 0; background: var(--accent); color: var(--accent-ink); }
 
 /* Tabs */
-.tabs { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--line); background: var(--bg); padding: var(--s1) var(--s1) calc(var(--s2) + env(safe-area-inset-bottom, 0px)); }
+.tabbar { border-top: 1px solid var(--line); background: var(--bg); padding: var(--s1) var(--s1) calc(var(--s2) + env(safe-area-inset-bottom, 0px)); }
+.tabs { display: grid; grid-template-columns: repeat(4, 1fr); }
 .tab { border: 0; background: none; display: flex; flex-direction: column; align-items: center; gap: var(--s1); min-height: calc(var(--target) + var(--s2)); font-size: var(--t-xs); line-height: var(--lh-xs); color: var(--ink-faint); position: relative; border-radius: var(--r-field); padding: var(--s1) 0; }
 .tab[aria-selected="true"] { color: var(--accent); font-weight: 600; }
 .badge { position: absolute; top: 0; left: calc(50% + var(--s2)); min-width: var(--t-lg); height: var(--t-lg); padding: 0 var(--s1); border-radius: var(--r-chip); background: var(--wait); color: var(--bg); font-size: var(--t-xs); line-height: var(--t-lg); font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
@@ -193,7 +194,8 @@ button { cursor: pointer; }
   .top { grid-area: top; }
   .main { grid-area: main; padding: var(--s5); }
   .composer { grid-area: composer; }
-  .tabs { grid-area: rail; display: flex; flex-direction: column; gap: var(--s1); border-top: 0; border-right: 1px solid var(--line); padding: var(--s5) var(--s3); }
+  .tabbar { grid-area: rail; border-top: 0; border-right: 1px solid var(--line); padding: var(--s5) var(--s3); }
+  .tabs { display: flex; flex-direction: column; gap: var(--s1); }
   .tab { flex-direction: row; justify-content: flex-start; gap: var(--s3); padding: var(--s2) var(--s3); font-size: var(--t-md); line-height: var(--lh-md); min-height: var(--target); }
   .tab[aria-selected="true"] { background: var(--accent-tint); }
   .badge { position: static; margin-left: auto; }
@@ -264,7 +266,8 @@ span.doc { flex-wrap: wrap; column-gap: var(--s2); row-gap: 0; padding-block: va
   .main { grid-area: main; padding: var(--s2) max(var(--s4), env(safe-area-inset-right, 0px)) var(--s2) var(--s4); }
   .composer { grid-area: composer; padding: var(--s1) max(var(--s3), env(safe-area-inset-right, 0px)) calc(var(--s1) + env(safe-area-inset-bottom, 0px)) var(--s3); }
   .quick { display: none; }
-  .tabs { grid-area: rail; display: flex; flex-direction: column; justify-content: center; gap: var(--s1); border-top: 0; border-right: 1px solid var(--line); padding: var(--s1) var(--s1) var(--s1) max(var(--s1), env(safe-area-inset-left, 0px)); }
+  .tabbar { grid-area: rail; display: flex; flex-direction: column; justify-content: center; border-top: 0; border-right: 1px solid var(--line); padding: var(--s1) var(--s1) var(--s1) max(var(--s1), env(safe-area-inset-left, 0px)); }
+  .tabs { display: flex; flex-direction: column; gap: var(--s1); }
   .tab { min-height: var(--target); padding: var(--s1) var(--s2); }
   .view-flight > * { width: 100%; max-width: var(--read); margin-inline: auto; }
   .composer > * { width: 100%; max-width: var(--read); margin-inline: auto; }

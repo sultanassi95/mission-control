@@ -25,7 +25,7 @@
     <button class="iconbtn" id="menu" type="button" aria-label="Fleet menu"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg></button>
   </header>
   <main class="main" id="main" tabindex="-1"></main>
-  <div class="composer" id="composer">
+  <section class="composer" id="composer" aria-label="Composer">
     <div class="quick" id="quick"></div>
     <div class="tray" id="tray" hidden><ul class="att-row" id="tray-items" aria-label="Files to send"></ul><p class="hint" id="tray-hint" role="status"></p></div>
     <form class="row" id="send">
@@ -36,8 +36,8 @@
       <textarea id="draft" rows="1" placeholder="Message Flight" autocomplete="off" autocorrect="off" spellcheck="false" autocapitalize="sentences"></textarea>
       <button class="send" type="submit" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
     </form>
-  </div>
-  <nav class="tabs" role="tablist" id="tabs"></nav>
+  </section>
+  <nav class="tabbar" aria-label="Views"><div class="tabs" role="tablist" id="tabs"></div></nav>
 </div>
 <div id="sheet-root"></div>
 <div id="toast" class="toast" role="status" hidden></div>
