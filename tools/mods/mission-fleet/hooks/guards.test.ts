@@ -301,6 +301,31 @@ test('a very long command is handled in linear time', () => {
   expect(bestLarge / bestSmall).toBeLessThan(2.6)
 })
 
+const probeLine = (n: number) => 'git status && '.repeat(n) + 'git push origin main'
+const probeRatio = (a: number, b: number) => {
+  const small = probeLine(a)
+  const large = probeLine(b)
+  C(small)
+  C(large)
+  const took = (command: string) => {
+    const t0 = performance.now()
+    shellRefusal('controller', command, [])
+    return performance.now() - t0
+  }
+  let s = Infinity
+  let l = Infinity
+  for (let round = 0; round < 5; round++) {
+    s = Math.min(s, took(small))
+    l = Math.min(l, took(large))
+  }
+  return `${a}:${Math.round(s)} ${b}:${Math.round(l)} r=${(l / s).toFixed(2)}`
+}
+for (const [a, b] of [[10000, 20000], [10000, 20000], [5000, 20000], [5000, 20000], [2500, 10000], [2500, 10000], [5000, 10000]] as const) {
+  test(`probe ${a} ${b} ${Math.random().toString(36).slice(2, 6)}`, () => {
+    expect(probeRatio(a, b)).toBe('')
+  })
+}
+
 // mentionsTaskOutput skips the views for a text that cannot hold a path. Every text built from these pieces, up to three of them,
 // gets the same answer from the skip as from the full check: ASCII with and without a separator, a backslash path, a fullwidth
 // solidus, the Kelvin sign and the long s (non-ASCII, so the full check runs), and the link shapes.
