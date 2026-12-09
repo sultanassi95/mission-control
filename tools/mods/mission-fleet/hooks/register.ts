@@ -649,7 +649,7 @@ async function runConsole($: EngineInterface, args: string, fromPerson: boolean)
     const [sign, model, effort] = rest
     const c = fleet.find(x => x.callSign === callSignOf(sign ?? '') && holdsSeat(x))
     if (!c) return `No staffed console ${sign ?? ''}. /console list shows the fleet.`
-    if (!model) return `retune needs a model (${modelForms()}, or - to keep it) and optionally an effort.\n${USAGE}`
+    if (!model) return `retune needs a model, or - to keep it. Allowed: ${modelForms()}.\n${USAGE}`
     const picked = model === '-' ? undefined : resolveModel(model)
     if (picked && 'error' in picked) return picked.error
     if (effort !== undefined && !(EFFORTS as readonly string[]).includes(effort)) return `effort must be one of ${EFFORTS.join(', ')}.`
@@ -1053,7 +1053,7 @@ async function staff($: EngineInterface, front: string | undefined, flags: Recor
     const reserved: Console = {
       callSign, front, ...(project ? { project } : {}), name, agentId: '', cwd, budget,
       protectedBranches: [...new Set(spokes.flatMap(x => protectedFromSpoke(x.base)))], cloneHome, cloneFronts,
-      model: flags.model ?? 'default', ...(flags.effort ? { tune: { effort: flags.effort } } : {}), staffedAt: new Date().toISOString(), status: 'staffing',
+      model: picked && !picked.bare ? picked.id : flags.model ?? 'default', ...(flags.effort ? { tune: { effort: flags.effort } } : {}), staffedAt: new Date().toISOString(), status: 'staffing',
     }
     // A stood-down record of an ended agent that is still listed stays beside it under the same call sign, for its guard.
     return [...kept, reserved]

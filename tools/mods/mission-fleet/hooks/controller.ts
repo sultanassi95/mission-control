@@ -24,7 +24,7 @@ export const KNOWN_MODELS: readonly string[] = [
   'claude-opus-5', // MC-LEAK-EXEMPT: an API model id
   // The default fable, as MODEL_IDS held it before this table, and the Fable 5.1 rung of _command/CONSTITUTION.local.md section 2.
   'claude-fable-5-1', // MC-LEAK-EXEMPT: an API model id
-  // fable as the engine answers a bare `fable` today. fleet/audit.log, `staff` lines of 2026-12-08 22:41 and 2026-12-09 01:44 (STUDIOSA-REPO-ARCH, STUDIUSA-PLATFORM-SCREENS).
+  // fable as the engine answers a bare `fable` today. fleet/audit.log, `staff` lines of 2026-12-08 and 2026-12-09.
   'claude-fable-5-2', // MC-LEAK-EXEMPT: an API model id
   // Not here: haiku at generation 5. portfolio/swing-desk/progress.md marks it [UNVERIFIED] and no record shows a request on it.
 ]
@@ -55,7 +55,7 @@ const minorOf = (generation: string): number => Number(generation.split('-')[1] 
 /** The generation words an alias takes after `@`: each known generation, and its major alone where that names a newest. */
 const generationsOf = (alias: string): string[] => {
   const own = known.filter(k => k.alias === alias).map(k => k.generation)
-  return [...new Set([...own, ...own.map(majorOf)])].sort()
+  return [...new Set([...own, ...own.map(majorOf)])].sort((a, b) => Number(majorOf(a)) - Number(majorOf(b)) || minorOf(a) - minorOf(b))
 }
 
 /** The forms a console model may be written in, with each one this table accepts. */
@@ -91,7 +91,7 @@ export function resolveModel(input: string): { id: string; bare?: true } | { err
     const hit = known.find(k => k.id === input)
     return hit ? { id: hit.id } : refuse(`"${input}" is not a model id this fleet knows`)
   }
-  return refuse(`"${input}" is not a console model`)
+  return refuse(`"${input}" is not a console model (lower case)`)
 }
 
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const

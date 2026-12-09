@@ -160,7 +160,7 @@ test('front names and models are validated before anything spawns', async ($, on
   let spawns = 0
   on('agent.spawn', () => { spawns++; return { deny: 'unexpected' } })
   expect((await run($, 'staff ../../etc')).text).toContain('is not a front or project name')
-  expect((await run($, 'staff fieldkit --model gpt')).text).toContain('--model: "gpt" is not a console model. Allowed: an alias (haiku, sonnet, opus, fable)')
+  expect((await run($, 'staff fieldkit --model gpt')).text).toContain('--model: "gpt" is not a console model (lower case). Allowed: an alias (haiku, sonnet, opus, fable)')
   expect(spawns).toBe(0)
 })
 
@@ -827,14 +827,31 @@ test('retune refuses an unknown generation by name, with the allowed forms and n
   expect(seen.get('consoles')?.length).toBe(writesBefore)
   // No model at all still shows the usage, with the forms.
   const bare = (await run($, 'retune FIELDKIT')).text
-  expect(bare).toContain('retune needs a model (an alias (haiku, sonnet, opus, fable)')
+  expect(bare).toContain('retune needs a model, or - to keep it. Allowed: an alias (haiku, sonnet, opus, fable)')
   expect(bare).toContain('Usage:')
 })
 
-test('list prints the id a console\'s last request ran on', async ($, on) => {
+test('list prints the model and effort a console record says its last request applied', async ($, on) => {
   portfolio(on)
   on('agent.list', () => ({ value: [] }))
   seed(on, { consoles: [{ ...FK, applied: 'claude-opus-5 high' }] }) // MC-LEAK-EXEMPT: an API model id
+  expect((await run($, 'list')).text).toContain('ran claude-opus-5 high  ') // MC-LEAK-EXEMPT: an API model id
+})
+
+test('after a retune to opus@5, the console\'s next model request is rewritten to that id and list shows it ran there', async ($, on) => {
+  portfolio(on)
+  on('agent.list', () => ({ value: [] }))
+  seed(on, { consoles: [FK] })
+  // The bottom of the chain sends the request: it records what reached it, and answers as a response with no text.
+  let sent: { model?: string; effort?: unknown } = {}
+  on('turn.step', async function* (_$, e) {
+    sent = { model: e.model, effort: e.effort }
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: null, usage: null }
+  })
+  await run($, 'retune FIELDKIT opus@5 high')
+  const step = $.turn.step({ turnId: 't1', index: 0, model: 'sonnet', messageCount: 1, agentId: 'f1' })
+  for await (const chunk of step) void chunk
+  expect(sent).toEqual({ model: 'claude-opus-5', effort: 'high' }) // MC-LEAK-EXEMPT: an API model id
   expect((await run($, 'list')).text).toContain('ran claude-opus-5 high  ') // MC-LEAK-EXEMPT: an API model id
 })
 
