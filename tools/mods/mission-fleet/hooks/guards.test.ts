@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { FLIGHT_ONLY_FILES, fleetSelfApproval, isFlightOnly, isRelayedVerb, RELAY_TTL, splitRelayCode, spendRelayCode, isShellLikeTool, mentionsFlightFile, pinnedDir, protectedFromSpoke, pushDestination, registersWorktree, shellAfter, shellRefusal, tokenize, toolRefusal, unpinnedGitGh } from './guards'
+import { FLIGHT_ONLY_FILES, fleetSelfApproval, isFlightOnly, isRelayedVerb, RELAY_TTL, splitRelayCode, spendRelayCode, taskOutputInViews, isShellLikeTool, mentionsFlightFile, mentionsTaskOutput, pinnedDir, protectedFromSpoke, pushDestination, registersWorktree, shellAfter, shellRefusal, tokenize, toolRefusal, unpinnedGitGh } from './guards'
 import type { CloneScope, PathResolver, RelayCodes } from './guards'
 
 const C = (cmd: string, prot: string[] = []) => shellRefusal('controller', cmd, prot)
@@ -275,11 +275,58 @@ test('paths and push destinations are normalised before comparison', () => {
   expect(pushDestination('HEAD:refs/heads/Main')).toBe('main')
 })
 
+// Time grows with length, not with its square: doubling the command must not much more than double the time.
+// A wall-clock bar passes or fails by runner speed; the ratio of two runs on one runner does not, and a quadratic doubles to 4x.
+// The two sizes alternate so a slow spell hits both, each is warmed by its own refusal check first, and the best of the rounds is
+// kept. Rounds stop at five, or after the third once 1.5 s are spent, so a runner ten times slower still finishes well inside a test's 5 s.
 test('a very long command is handled in linear time', () => {
-  const long = 'git status && '.repeat(20000) + 'git push origin main'
-  const t0 = Date.now()
-  expect(C(long)).toContain('base or deploy branch')
-  expect(Date.now() - t0).toBeLessThan(2000)
+  const lineOf = (n: number) => 'git status && '.repeat(n) + 'git push origin main'
+  const small = lineOf(10000)
+  const large = lineOf(20000)
+  expect(C(small)).toContain('base or deploy branch')
+  expect(C(large)).toContain('base or deploy branch')
+  const took = (command: string) => {
+    const t0 = performance.now()
+    shellRefusal('controller', command, [])
+    return performance.now() - t0
+  }
+  let bestSmall = Infinity
+  let bestLarge = Infinity
+  const start = performance.now()
+  for (let round = 0; round < 5; round++) {
+    bestSmall = Math.min(bestSmall, took(small))
+    bestLarge = Math.min(bestLarge, took(large))
+    if (round >= 2 && performance.now() - start > 1500) break
+  }
+  expect(bestLarge / bestSmall).toBeLessThan(2.6)
+})
+
+// mentionsTaskOutput skips the views for a text that cannot hold a path. Every text built from these pieces, up to three of them,
+// gets the same answer from the skip as from the full check: ASCII with and without a separator, a backslash path, a fullwidth
+// solidus, the small and fullwidth backslashes and the care-of sign (each folds to a separator), the Kelvin sign and the long s
+// (non-ASCII, so the full check runs), and the link shapes.
+test('mentionsTaskOutput answers as the full check does for every text the shortcut reads', () => {
+  const pieces = ['tasks', '.output', 'a', ' ', '-', '.', "'", '/tmp/claude-u1/p/s/', '\\tmp\\claude-u1\\p\\s\\tasks', 'tasks\\x.output', '\uff0ftmp\uff0fclaude-u1\uff0fp\uff0fs\uff0ftasks', 'tasks\uff0fx.output', '\uff0f', '\\', '\u212a', '\u017f', '\ufe68', '\uff3c', 'tasks\ufe68x.output', 'tasks\uff3cx.output', '\u2105', 'tmp', 'claude-u1']
+  let linked = 0
+  let plain = 0
+  const check = (text: string) => {
+    const full = taskOutputInViews(text)
+    if (mentionsTaskOutput(text) !== full) throw new Error(`mentionsTaskOutput disagrees with the full check for ${JSON.stringify(text)}`)
+    if (full) linked++
+    else if (!/[^\x00-\x2e\x30-\x5b\x5d-\x7f]/.test(text)) plain++
+  }
+  const build = (prefix: string, depth: number) => {
+    check(prefix)
+    if (depth === 0) return
+    for (const p of pieces) build(prefix + p, depth - 1)
+  }
+  build('', 3)
+  // The instrument can see both answers: some texts are links, and some are plain names the shortcut answers alone.
+  expect(linked).toBeGreaterThan(100)
+  expect(plain).toBeGreaterThan(100)
+  expect(mentionsTaskOutput('\\tmp\\claude-u1\\p\\s\\tasks')).toBe(true)
+  expect(mentionsTaskOutput('\uff0ftmp\uff0fclaude-u1\uff0fp\uff0fs\uff0ftasks')).toBe(true)
+  expect(mentionsTaskOutput('tasks.output git status')).toBe(false)
 })
 
 test('re-pass findings F1-F8: each former push to main is refused', () => {
