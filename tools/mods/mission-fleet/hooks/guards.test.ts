@@ -293,7 +293,10 @@ const linearShapes: [string, (command: string) => string | undefined, (n: number
   ['scoped with a resolver', command => shellRefusal('controller', command, [], linearScope, undefined, linearScope, [], p => p), linearLineOf],
   ['scoped behind a cd', command => shellRefusal('controller', command, [], linearScope, undefined, linearScope, [], p => p), n => `cd ${linearScope} && ${linearLineOf(n)}`],
   // Each call has a folder change before it that is no change to its pin: every call is compared with every earlier event (MC-218).
-  ['scoped, a folder change before each call', command => shellRefusal('controller', command, [], linearScope, undefined, linearScope, [], p => p), n => Array.from({ length: n }, (_, i) => `rm x${i} && git status`).join(' && ') + ' && git push origin main'],
+  // Its unit is about twice as long and twice as costly as the others', so it runs at half the count: at 2500 and 20000 one case
+  // took 5.1 s on a CI runner, past the 5 s a case is given. At 1250 and 10000 the linear guard reads about 8 and the quadratic
+  // walk this shape was written for about 55, so the bar of 13 still sits between them.
+  ['scoped, a folder change before each call', command => shellRefusal('controller', command, [], linearScope, undefined, linearScope, [], p => p), n => Array.from({ length: n / 2 }, (_, i) => `rm x${i} && git status`).join(' && ') + ' && git push origin main'],
 ]
 for (const [label, call, build] of linearShapes) {
   test(`a very long command is handled in linear time, ${label}`, () => {
