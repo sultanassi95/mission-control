@@ -120,6 +120,9 @@ service, no database, no lock-in.
 
 ## Start in 60 seconds
 
+You need [Claude Code](https://docs.anthropic.com/en/docs/claude-code) installed and signed in, and git.
+Node.js (for the app) and the rest are listed under [Requirements](#requirements).
+
 ```bash
 git clone https://github.com/<owner>/mission-control my-portfolio
 cd my-portfolio && claude
