@@ -5,7 +5,7 @@
 // MCAPP_SERVER=<path to a server.mjs> runs the same requests against another copy of the server.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from 'node:net'
@@ -23,9 +23,9 @@ const HOME = join(scratch, 'home')
 const servers = []
 
 // Starts one server and resolves with the line it printed once every wanted type was seen (the
-// ready line, or the refusal), plus its pid. A refusal nobody wanted rejects with its reason.
-function start(profile, session, sessionId, wanted) {
-  const env = { ...process.env, MCAPP_PORT: String(FRONT), MCAPP_HOME: HOME, MCAPP_PROFILE: profile, MCAPP_STATE_FILE: join(scratch, 'state', 'app-state.json'), MCAPP_SESSION_ID: sessionId }
+// ready line, or the refusal), plus its pid; extraEnv adds to the server's environment. A refusal nobody wanted rejects with its reason.
+function start(profile, session, sessionId, wanted, extraEnv = {}) {
+  const env = { ...process.env, MCAPP_PORT: String(FRONT), MCAPP_HOME: HOME, MCAPP_PROFILE: profile, MCAPP_STATE_FILE: join(scratch, 'state', 'app-state.json'), MCAPP_SESSION_ID: sessionId, ...extraEnv }
   delete env.MCAPP_SESSION
   if (session !== undefined) env.MCAPP_SESSION = session
   const child = spawn(process.execPath, [SERVER], { env, stdio: ['pipe', 'pipe', 'inherit'] })
@@ -166,4 +166,71 @@ test('no MCAPP_SESSION means the profile name, as before', async () => {
   const d = await start('castra', undefined, 'sid-4', ['ready'])
   assert.equal(d.name, 'castra')
   assert.equal(d.profile, 'castra')
+})
+
+// A Tailscale client that takes 2 s to answer and then fails, so every server spends that long in
+// its startup wait (the server reads it from MCAPP_TAILSCALE; the real client is never asked).
+const slowTailscale = () => {
+  const file = join(scratch, 'slow-tailscale.sh')
+  writeFileSync(file, '#!/bin/sh\nsleep 2\nexit 1\n')
+  chmodSync(file, 0o755)
+  return { MCAPP_TAILSCALE: file }
+}
+const REFUSAL = /^session gamma already has an app server \(pid (\d+), profile (\w+)\); \/console app stop in that session first$/
+
+test('two servers started together for one name: exactly one is ready, the other is refused naming it', async () => {
+  const env = slowTailscale()
+  const outcomes = await Promise.allSettled([start('work', 'gamma', 'sid-7', ['ready'], env), start('personal', 'gamma', 'sid-8', ['ready'], env)])
+  const ready = outcomes.filter(o => o.status === 'fulfilled')
+  const refused = outcomes.filter(o => o.status === 'rejected')
+  assert.equal(ready.length, 1, `servers that came up: ${ready.length}`)
+  assert.equal(refused.length, 1)
+  const m = REFUSAL.exec(refused[0].reason.message.replace(/^gamma refused: /, ''))
+  assert.ok(m, refused[0].reason.message)
+  assert.equal(Number(m[1]), ready[0].value.pid)
+  assert.equal(m[2], ready[0].value.profile)
+  const entry = JSON.parse(readFileSync(join(HOME, 'flights', 'gamma.json'), 'utf8'))
+  assert.equal(entry.pid, ready[0].value.pid)
+  assert.ok(entry.port > 0)
+})
+
+test('a claim whose server has not come up is not listed, and a live one refuses a second server for the name', async () => {
+  const claimant = bystander()
+  const file = join(HOME, 'flights', 'zeta.json')
+  writeFileSync(file, JSON.stringify({ name: 'zeta', profile: 'work', session: 'sid-9', port: 0, pid: claimant.pid, at: new Date().toISOString() }))
+  const rows = await (await get('/flights.json')).json()
+  assert.ok(!rows.some(r => r.name === 'zeta'), 'a claim was listed as a server')
+  const z = await start('personal', 'zeta', 'sid-10', ['refused'])
+  assert.equal(z.reason, `session zeta already has an app server (pid ${claimant.pid}, profile work); /console app stop in that session first`)
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).pid, claimant.pid)
+})
+
+test('a claim left by a dead server, or one that never came up within 30 s, is cleared and the name is taken', async () => {
+  const dead = bystander()
+  dead.kill('SIGKILL')
+  await within(6000, 'the claimant to exit', waitExit(dead))
+  writeFileSync(join(HOME, 'flights', 'eta.json'), JSON.stringify({ name: 'eta', profile: 'work', session: 'sid-11', port: 0, pid: dead.pid, at: new Date().toISOString() }))
+  const eta = await start('work', 'eta', 'sid-12', ['ready'])
+  assert.equal(JSON.parse(readFileSync(join(HOME, 'flights', 'eta.json'), 'utf8')).pid, eta.pid)
+
+  const stuck = bystander()
+  writeFileSync(join(HOME, 'flights', 'theta.json'), JSON.stringify({ name: 'theta', profile: 'work', session: 'sid-13', port: 0, pid: stuck.pid, at: new Date(Date.now() - 60_000).toISOString() }))
+  const theta = await start('work', 'theta', 'sid-14', ['ready'])
+  assert.equal(JSON.parse(readFileSync(join(HOME, 'flights', 'theta.json'), 'utf8')).pid, theta.pid)
+  assert.ok(isAlive(stuck.pid), 'the stuck claimant was signalled')
+})
+
+test('a server stopped before it came up leaves no claim behind', async () => {
+  const file = join(HOME, 'flights', 'iota.json')
+  const child = spawn(process.execPath, [SERVER], { env: { ...process.env, MCAPP_PORT: String(FRONT), MCAPP_HOME: HOME, MCAPP_PROFILE: 'work', MCAPP_SESSION: 'iota', MCAPP_SESSION_ID: 'sid-15', ...slowTailscale() }, stdio: ['pipe', 'ignore', 'ignore'] })
+  servers.push(child)
+  child.stdin.end(JSON.stringify({ token: TOKEN, key: KEY }))
+  for (let waited = 0; !existsSync(file); waited += 50) {
+    assert.ok(waited < 5000, 'the server never claimed its name')
+    await new Promise(r => setTimeout(r, 50))
+  }
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).port, 0, 'the name was claimed with a real entry, before the wait')
+  child.kill('SIGTERM')
+  await within(6000, 'the server to exit', waitExit(child))
+  assert.ok(!existsSync(file), 'the claim outlived its server')
 })

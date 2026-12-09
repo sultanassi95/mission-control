@@ -122,9 +122,10 @@ function flights() {
       if (typeof e.profile !== 'string' || !Number.isInteger(e.port) || !Number.isInteger(e.pid)) continue
       e.file = join(FLIGHTS, f)
       // A dead server's entry is removed as soon as it is seen, before its pid can be reused; a live
-      // one is listed only under a valid name that is its file's (an older server's has none).
+      // one is listed only under a valid name that is its file's (an older server's has none) and
+      // with a port: a claim (port 0) belongs to a server still starting, with nothing to route to yet.
       if (!alive(e.pid)) dropStale(e)
-      else if (typeof e.name === 'string' && NAME.test(e.name) && e.name === basename(f, '.json')) out.push(e)
+      else if (typeof e.name === 'string' && NAME.test(e.name) && e.name === basename(f, '.json') && e.port > 0) out.push(e)
     } catch {
       /* a file mid-write or malformed is skipped this round */
     }
@@ -166,10 +167,11 @@ if (holder && !nameless && holder.session && holder.session === SESSION_ID) {
     holder = undefined
   }
 }
-if (holder) {
-  process.stdout.write(`${JSON.stringify({ type: 'refused', reason: `session ${SESSION} already has an app server (pid ${holder.pid}, profile ${holder.profile}); /console app stop in that session first` })}\n`)
+const refuse = h => {
+  process.stdout.write(`${JSON.stringify({ type: 'refused', reason: `session ${SESSION} already has an app server (pid ${h.pid}, profile ${h.profile}); /console app stop in that session first` })}\n`)
   process.exit(3)
 }
+if (holder) refuse(holder)
 const REGISTRY_FILE = join(FLIGHTS, `${SESSION}.json`)
 function unregister() {
   try {
@@ -178,6 +180,53 @@ function unregister() {
     /* already gone */
   }
 }
+
+// The name is claimed before the Tailscale wait below, which takes up to 5 s: the holder check above
+// and the registry write in listen() would otherwise leave that whole wait for two servers of one name
+// to both pass. The claim is the registry file itself, written whole to a temp file and linked into
+// place (as the token is), so only one server's link succeeds; listen() later replaces it with the
+// real entry by rename, so the name is never free in between. A claim has port 0 and is never listed.
+// A claim whose pid is dead, or whose server has not come up within CLAIM_MAX_MS (its wait is at most
+// 5 s, so it is stuck or its pid was reused), is stale and is cleared; any other holder is refused.
+const CLAIM_MAX_MS = 30_000
+// Returns undefined once the name is claimed, else the live server that holds it.
+function claimName() {
+  const tmp = `${REGISTRY_FILE}.${process.pid}`
+  writeFileSync(tmp, JSON.stringify({ name: SESSION, profile: PROFILE, session: SESSION_ID, port: 0, pid: process.pid, at: new Date().toISOString() }), { mode: 0o600 })
+  const read = () => {
+    try {
+      return JSON.parse(readFileSync(REGISTRY_FILE, 'utf8'))
+    } catch {
+      return undefined
+    }
+  }
+  try {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        linkSync(tmp, REGISTRY_FILE)
+        return undefined
+      } catch (err) {
+        if (err.code !== 'EEXIST') throw err
+      }
+      const held = read()
+      if (held && Number.isInteger(held.pid) && held.pid !== process.pid && alive(held.pid) && !(held.port === 0 && Date.now() - Date.parse(held.at) > CLAIM_MAX_MS)) return held
+      // Cleared only if it is still the entry just read, so a server that has meanwhile claimed it is not undone.
+      const now = read()
+      if (!now || (now.pid === held?.pid && now.port === held?.port)) {
+        try {
+          unlinkSync(REGISTRY_FILE)
+        } catch {
+          /* already gone */
+        }
+      }
+    }
+    throw new Error(`could not claim session ${SESSION}`)
+  } finally {
+    unlinkSync(tmp)
+  }
+}
+const claimedBy = claimName()
+if (claimedBy) refuse(claimedBy)
 process.on('exit', unregister)
 for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => process.exit(0))
 
@@ -185,7 +234,8 @@ for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => process
 // Either empty (Tailscale absent) leaves the token as the only way in.
 const TAILNET = await new Promise(resolve => {
   const app = '/Applications/Tailscale.app/Contents/MacOS/Tailscale'
-  execFile(existsSync(app) ? app : 'tailscale', ['status', '--json'], { timeout: 5000 }, (err, out) => {
+  // MCAPP_TAILSCALE points at another client binary (the tests use a slow stand-in to hold this wait open).
+  execFile(process.env.MCAPP_TAILSCALE || (existsSync(app) ? app : 'tailscale'), ['status', '--json'], { timeout: 5000 }, (err, out) => {
     try {
       const st = JSON.parse(out)
       if (err) return resolve({ owner: '', host: '' })

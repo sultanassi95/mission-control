@@ -1186,6 +1186,7 @@ const DAY = 24 * 3_600_000
 const appWorld = (on: any, initial: Record<string, unknown> = {}) => {
   const w = { held: { ...initial } as Record<string, unknown>, id: 'sid-1', spawns: [] as Record<string, string>[], ends: [] as (() => void)[] }
   on('session.id', () => ({ value: w.id }))
+  on('session.root', () => ({ value: '/p' }))
   on('store.get', (_$: unknown, e: { key: string }) => ({ value: w.held[e.key] }))
   on('store.set', (_$: unknown, e: { key: string; value: unknown }) => {
     w.held[e.key] = e.value
@@ -1340,10 +1341,13 @@ test('session.end: an intended end forgets the name, a clear or a resume keeps i
     }
     await ends('clear')
     expect(w.held['app:sid-1']).toBeDefined()
+    // A clear leaves the old id and the folder behind, for a reload before the next turn to find.
+    expect(w.held['appCleared:sid-1']).toEqual({ at: expect.any(String), root: '/p' })
     await ends('resume')
     expect(w.held['app:sid-1']).toBeDefined()
     await ends('prompt_input_exit')
     expect(w.held['app:sid-1']).toBeUndefined()
+    expect(w.held['appCleared:sid-1']).toBeUndefined()
     // Its server ends with the session; nothing starts it again.
     w.ends.forEach(end => end())
     await clock.settle()
@@ -1384,6 +1388,67 @@ test('after a clear the name follows the new session id at Flight\'s next turn',
   } finally {
     await appDone($, w, clock)
   }
+  expect(w.held['app:sid-2']).toBeUndefined()
+})
+
+test('a plugin reload after a clear and before Flight\'s next turn: session start moves the name to the new id', async ($, on) => {
+  portfolio(on)
+  const w = appWorld(on, {
+    'app:sid-1': { name: 'alpha', at: new Date(Date.now() - DAY).toISOString(), sid: 'sid-1' },
+    'appCleared:sid-1': { at: new Date().toISOString(), root: '/p' },
+  })
+  // The clear gave the process a new id; the reload dropped the module's own record of the old one.
+  w.id = 'sid-2'
+  on('session.end', (_$, e) => ({ sessionId: e.sessionId }))
+  on('clock.sleep', async (_$, e) => {
+    if (e.ms > 60_000) return { deny: 'no long waits in this test' }
+    await pause(Math.min(e.ms, 1000) / 10)
+    return { value: undefined }
+  })
+  try {
+    await sessionStarts($, on)
+    await until(() => w.spawns.length > 0)
+    expect(w.spawns).toHaveLength(1)
+    expect(w.spawns[0]?.MCAPP_SESSION).toBe('alpha')
+    expect(w.spawns[0]?.MCAPP_SESSION_ID).toBe('sid-1')
+    expect(w.held['app:sid-1']).toBeUndefined()
+    expect(w.held['app:sid-2']).toEqual({ name: 'alpha', at: expect.any(String), sid: 'sid-1' })
+    expect(w.held['appCleared:sid-1']).toBeUndefined()
+  } finally {
+    await $.session.end({ reason: 'prompt_input_exit', sessionId: 'sid-2', resume: { id: 'sid-2' } } as Parameters<Engine['session']['end']>[0])
+    w.ends.forEach(end => end())
+    await pause(50)
+  }
+  expect(w.held['app:sid-2']).toBeUndefined()
+})
+
+test('a clear\'s marker for another folder is not taken at session start', async ($, on) => {
+  portfolio(on)
+  const now = new Date().toISOString()
+  const w = appWorld(on, { 'app:sid-1': { name: 'alpha', at: now, sid: 'sid-1' }, 'appCleared:sid-1': { at: now, root: '/elsewhere' } })
+  w.id = 'sid-2'
+  await sessionStarts($, on)
+  await until(() => w.spawns.length > 0)
+  expect(w.spawns).toHaveLength(0)
+  expect(w.held['app:sid-1']).toBeDefined()
+  expect(w.held['app:sid-2']).toBeUndefined()
+})
+
+test('two clears\' markers for one folder are ambiguous: neither name is taken at session start', async ($, on) => {
+  portfolio(on)
+  const now = new Date().toISOString()
+  const w = appWorld(on, {
+    'app:sid-3': { name: 'gamma', at: now, sid: 'sid-3' },
+    'appCleared:sid-3': { at: now, root: '/p' },
+    'app:sid-4': { name: 'delta', at: now, sid: 'sid-4' },
+    'appCleared:sid-4': { at: now, root: '/p' },
+  })
+  w.id = 'sid-2'
+  await sessionStarts($, on)
+  await until(() => w.spawns.length > 0)
+  expect(w.spawns).toHaveLength(0)
+  expect(w.held['app:sid-3']).toBeDefined()
+  expect(w.held['app:sid-4']).toBeDefined()
   expect(w.held['app:sid-2']).toBeUndefined()
 })
 
