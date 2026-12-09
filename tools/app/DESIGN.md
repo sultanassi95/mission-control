@@ -181,7 +181,7 @@ The six states at 390 px (light and dark use the same tokens; a row is a `.card`
 +-----------------------------------+
 ```
 
-`|#` is the row's state stripe. Nothing new is drawn: `--raised`, `--line`, `--r-card`, `--s2` to `--s4`, `--t-sm` and `--t-xs` with their `--lh-*`, the state colours of the table above, and the existing `.card` and its stripe, `.pill`, `.tag`, `.section-label`, `.empty`, `.notice` and `.sys`. The tab icon is a parent node over two child nodes, stroke only like the other three, `aria-hidden`; the tab's own text names it "Agents". The rows are a list labelled "Sub-agents"; a group label is visible text; a row is not a control, so it takes no focus.
+`|#` is the row's state stripe. Nothing new is drawn: `--raised`, `--line`, `--r-card`, `--s2` to `--s4`, `--t-sm` and `--t-xs` with their `--lh-*`, the state colours of the table above, and the existing `.card` and its stripe, `.pill`, `.tag`, `.section-label`, `.empty`, `.notice` and `.sys`. The tab icon is a parent node over two child nodes, stroke only like the other three, `aria-hidden`; the tab's own text names it "Agents". Each group is a list labelled "Running sub-agents" or "Finished sub-agents", under its visible group label; a row is not a control, so it takes no focus.
 
 ## Desktop (1024 px and wider)
 

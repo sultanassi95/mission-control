@@ -25,9 +25,9 @@ test('an agent is named by its name, else the first task line that has text, els
 })
 
 test('a new agent starts when the spawn hook saw it start, else at the first look; its model is the one the hook saw, else left out', () => {
-  const seen = new Map<string, Spawn>([['a1', { at: T0 - 5 * MIN, model: 'claude-sonnet-5-5' }]])
+  const seen = new Map<string, Spawn>([['a1', { at: T0 - 5 * MIN, model: 'sonnet' }]])
   const out = trackAgents([], [live('a1'), live('a2')], seen, T0)
-  expect(out.find(a => a.id === 'a1')).toEqual({ id: 'a1', name: 'agent a1', model: 'claude-sonnet-5-5', status: 'running', startedAt: T0 - 5 * MIN })
+  expect(out.find(a => a.id === 'a1')).toEqual({ id: 'a1', name: 'agent a1', model: 'sonnet', status: 'running', startedAt: T0 - 5 * MIN })
   const second = out.find(a => a.id === 'a2')
   expect(second).toEqual({ id: 'a2', name: 'agent a2', status: 'running', startedAt: T0 })
   expect('model' in (second as object)).toBe(false)

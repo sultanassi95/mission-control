@@ -210,6 +210,11 @@ button { cursor: pointer; }
   .sheet { max-width: var(--sheet-w); border-radius: var(--r-sheet); bottom: var(--s5); }
 }
 
+/* Agents (MC-217): the session's own sub-agents, one `.card` row each (DESIGN.md, Agent row). */
+.agents { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s2); }
+.agents .task { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--ink); }
+@media (min-width: 1024px) { .view-agents > * { width: 100%; max-width: var(--read); margin-inline: auto; } }
+
 /* Attachments (MC-107, MC-134): the tray above the composer, and the files a sent message carried (DESIGN.md, Attachments). */
 .attach svg { width: var(--t-lg); height: var(--t-lg); stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .tray[hidden] { display: none; }

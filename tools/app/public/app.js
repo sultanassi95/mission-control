@@ -1,4 +1,4 @@
-// Mission Control App (MC-100): Flight, Consoles and Loops on the live fleet state.
+// Mission Control App (MC-100): Flight, Consoles, Loops and Agents on the live fleet state.
 // The token arrives once as ?t= and lives in localStorage, scoped to this exact origin (port included).
 ;(() => {
   const params = new URLSearchParams(location.search)
@@ -18,6 +18,7 @@
     flight: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z"/></svg>',
     consoles: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>',
     loops: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 0 1 14-5.3L20 9"/><path d="M20 4v5h-5"/><path d="M20 12a8 8 0 0 1-14 5.3L4 15"/><path d="M4 20v-5h5"/></svg>',
+    agents: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="19" r="2"/><path d="M12 7v4M12 11l-6 6M12 11l6 6"/></svg>',
     close: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
   }
   // Built-in commands that open a terminal menu: listed, but marked as needing the Mac.
@@ -27,7 +28,7 @@
   let seenOp = 0
   // Op ids a toast already summed up; the fleet's echo of each (lastOp, same id) is not toasted over it.
   const summed = new Set()
-  const TABS =[['flight', 'Flight'], ['consoles', 'Consoles'], ['loops', 'Loops']]
+  const TABS =[['flight', 'Flight'], ['consoles', 'Consoles'], ['loops', 'Loops'], ['agents', 'Agents']]
 
   // The remembered session (localStorage mcapp-session) is a wish, not the state: nothing is named or
   // connected until the first listing of live sessions decides which one opens (loadFlights).
@@ -224,6 +225,33 @@
     return h
   }
 
+  // The sub-agents this session started itself (the snapshot's agents), never a Controller. The pill's colour and word per status:
+  // an agent waiting is held on work it owns, not on the founder, so it takes the idle colour, never the waiting one.
+  const AGENT_STATE = { pending: ['running', 'Starting'], running: ['running', 'Running'], waiting: ['idle', 'Waiting'], idle: ['idle', 'Idle'], completed: ['done', 'Done'], failed: ['failed', 'Failed'], killed: ['failed', 'Stopped'], ended: ['idle', 'Ended'] }
+  // How long a span ran, to the minute.
+  const lasted = (from, to) => {
+    const min = Math.floor((Date.parse(to) - Date.parse(from)) / 60000)
+    if (!(min >= 1)) return 'under 1 min'
+    return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h`
+  }
+  const agentRow = a => {
+    const st = AGENT_STATE[a.status] ?? ['idle', label(a.status)]
+    const when = a.endedAt
+      ? ['ran ' + lasted(a.startedAt, a.endedAt), time(a.endedAt) && `ended ${time(a.endedAt)}`]
+      : [time(a.startedAt) && `started ${time(a.startedAt)}`, age(a.startedAt)]
+    return `<li class="card stripe-${st[0]}"><span class="head"><span class="task">${esc(a.name)}</span>${pill(st)}</span><span class="meta">${a.model ? `<span class="tag">${esc(a.model)}</span>` : ''}<span>${esc(when.filter(Boolean).join(' · '))}</span></span></li>`
+  }
+  function viewAgents() {
+    if (!S.state) return '<p class="sys">Checking the fleet…</p>'
+    const f = fleet()
+    // Only a list the mod says it read is believed: an older mod sends none, and no list is not "no sub-agents".
+    if (f.agentsListed !== true) return '<div class="notice">The engine\'s agent list is not available, so sub-agents are not shown. Consoles and Loops are unaffected.</div>'
+    const rows = f.agents ?? []
+    if (!rows.length) return '<p class="empty">No sub-agents yet. Ones this session starts for a prompt appear here while they run, and for an hour after they end.</p>'
+    const group = (title, name, list) => (list.length ? `<p class="section-label">${title}</p><ul class="agents" aria-label="${name} sub-agents">${list.map(agentRow).join('')}</ul>` : '')
+    return group('Running', 'Running', rows.filter(a => !a.endedAt)) + group('Finished in the last hour', 'Finished', rows.filter(a => a.endedAt))
+  }
+
   // An action only the founder can take, with its link; Done checks it off and tells the Controller, Dismiss closes it and tells no one.
   function todoCard(p) {
     return `<article class="gate todo">${meta(p, p.at)}<h2>${linked(p.title)}</h2><div class="btnrow two"><button class="ghost" type="button" data-a="tododismiss" data-v="${esc(p.id)}">Dismiss<span class="visually-hidden"> (${esc(p.id)})</span></button><button class="go secondary" type="button" data-a="tododone" data-v="${esc(p.id)}">Done<span class="visually-hidden"> (${esc(p.id)})</span></button></div>${report(p)}</article>`
@@ -379,7 +407,7 @@
   let restoreScroll = true
   function render() {
     try {
-      const views = { flight: viewFlight, consoles: viewConsoles, loops: viewLoops }
+      const views = { flight: viewFlight, consoles: viewConsoles, loops: viewLoops, agents: viewAgents }
       const main = $('main')
       $('title').textContent = TABS.find(t => t[0] === S.tab)?.[1] ?? 'Flight'
       main.className = `main view-${S.tab}`
