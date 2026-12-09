@@ -3003,7 +3003,7 @@ test('diff -r, fd, gzip -r, bsdtar, 7z, gln and an attached tar -C are read as t
   // Controls: the same programs over ordinary folders, and the plain forms that are not walks.
   expect(refusedAny([
     'diff a b', 'diff -u a b', 'diff -r docs docs2', 'gzip file', 'gzip -r docs', 'fd secret docs', 'fd secret', '7z a o.7z docs', 'bsdtar -cf o.tar docs', 'gln -s ../docs/x.md x.md',
-    'tar -C/w/fronts/acme/docs -cf o.tar x', 'tar -xC/w/fronts/acme/docs -f a.tar', 'cd -P /w/fronts/acme/docs && rg foo', 'pushd /w/fronts/acme/docs && find .', 'cd -P /private/tmp && cat notes.txt',
+    'tar -C/w/fronts/acme/docs -cf o.tar x', 'tar -xC/w/fronts/acme/docs -f a.tar', 'cd -P /w/fronts/acme/docs && rg foo', 'pushd /w/fronts/acme/docs && find .',
     'cd -L /w/fronts/acme/docs && fd x', 'pushd /w/fronts/acme/docs && grep -r foo .',
   ])).toEqual([])
 })
@@ -3078,4 +3078,19 @@ test('a first folder that can expand to .vol is refused in any spelling, and a b
   ])).toEqual([])
   expect(REACH_TOOL('Read', { file_path: '/.v?l/1/2/x' })).toContain(TASK_NOTICE)
   expect(refusedAny(['ls /*', 'cat /*/docs', 'ls /.nofollow/private', 'cat /.vol-notes/x', 'cat /.gitignore', 'cat /{a,b}/x'])).toEqual([])
+})
+
+test('a folder change the walk does not follow is refused when it goes to the root, a temp root or a folder above the temp folder', () => {
+  expect(notRefused([
+    'pushd /private/tmp && rg -L secret', 'cd -P /private/tmp && grep -r secret .', 'cd -L /tmp && find .', 'pushd / && rg -L secret', 'pushd /System && rg -L secret', 'cd -P /Volumes && find -L . -name x',
+    'cd -P /System/Volumes/Data && rg -L secret', 'pushd /.n* && rg -L secret', 'pushd /S*/Volumes/Data && rg -L secret', 'pushd /tmp && ls', 'cd -P /private && ls', '(cd /private/tmp; rg -L secret)',
+    'true || cd /tmp && ls', 'echo x | cd /private/tmp && ls',
+  ])).toEqual([])
+  // Controls: the same changes to other folders, a followed cd to a temp root (the walk then reads the folder it is in), and the scratchpad.
+  expect(refusedAny([
+    'pushd /w/fronts/acme/docs && rg foo', 'cd -P /w/fronts/acme/docs && grep -r foo .', 'pushd /usr/local/include', `cd -P ${SESSION}/scratchpad && ls`, 'pushd +1', 'popd', 'cd - && ls',
+    'cd /private/tmp && ls', 'cd /tmp && cat notes.txt', 'cd / && ls', '(cd src && find . -name x)', 'mkdir -p /tmp/work && cd /tmp/work && find .',
+  ])).toEqual([])
+  // A followed cd to the temp folder still refuses the walk that follows it.
+  expect(AT('cd /private/tmp && rg -L secret')).toContain(TASK_NOTICE)
 })

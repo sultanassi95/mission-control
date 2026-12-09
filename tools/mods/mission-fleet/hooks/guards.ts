@@ -2097,7 +2097,10 @@ function shellReachesTaskOutput(commands: Simple[], said: ReadonlySet<Word>, cwd
     const { head, rest } = headOf(s)
     const name = head && !head.dynamic && !head.glob ? baseName(head.text) : ''
     const cwd = cwds[j]
-    const walks = walksIntoLinks(name, rest)
+    // A folder change the walk does not follow (pushd, cd -P, cd -L, a cd after `||` or in a pipe or subshell) leaves the next
+    // commands with no folder, so where it goes is judged as a walker's root is: the temp roots and what is above them are refused.
+    const unfollowed = name === 'pushd' || (name === 'cd' && j + 1 < commands.length && cwds[j + 1] === undefined)
+    const walks = unfollowed || walksIntoLinks(name, rest)
     const links = name === 'ln' || name === 'gln'
     if (links && rest.some(w => w.dynamic)) return true
     for (const w of [...s.words, ...s.redirects]) {

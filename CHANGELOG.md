@@ -88,7 +88,9 @@ changes should never reach you silently.
   a folder change the line's reads follow, and a `cd` to a glob that can be the
   session temp folder (`cd claude-*`); `pushd`, `popd`, `cd -P` and `cd -L` are
   not followed as a `cd`, so the folder after one is unknown and a relative word
-  is read from the temp folder as well; the root, `/private`, `/tmp` and
+  is read from the temp folder as well, and such a change (or a `cd` after `||`,
+  in a pipe or in a subshell) is refused when it goes to a folder a walker may
+  not be rooted at, listed next; the root, `/private`, `/tmp` and
   `/private/tmp`, and `/System`, `/System/Volumes` and `/Volumes` (and one folder
   under it), named to one of the recursive readers, copiers and archivers listed
   here (`find`, `fd`, `rg`, `ag`, `ack`, `tree`, `grep -r`, `diff -r`,
@@ -105,8 +107,7 @@ changes should never reach you silently.
   console's folder. This is a text-and-disk guard over named spellings, not a
   sandbox: it does not cover a temp folder held in a variable or a loop, a walker
   given its folder by `xargs`, a folder a subshell moved to, a walker given an
-  alias path with a glob that is not one of the roots above, or a walker with no
-  folder after `pushd` or `cd -P`. The guard's cost is linear in command length,
+  alias path with a glob that is not one of the roots above. The guard's cost is linear in command length,
   including the comparison of each pinned call with the folder changes before it
   (MC-228, MC-218). A Controller whose command a pull newly refuses reads the
   refusal text and rewrites the line; nothing needs restaffing.
