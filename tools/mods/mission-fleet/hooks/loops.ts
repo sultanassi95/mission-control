@@ -308,6 +308,16 @@ export function askedThroughHeader(item: Pick<PollItem, 'title'>, question: stri
   return question !== undefined && askKey(question) === askKey(item.title)
 }
 
+/**
+ * What an answer matched to an item through a question does: 'refuse' when the question that carried it is not the
+ * item's own text (it stays open, nothing is delivered), 'raise' when it answers an engineering item (which Flight put
+ * to the founder, so it becomes the founder's), else 'deliver'.
+ */
+export function headerVerdict(item: Pick<PollItem, 'title' | 'audience'>, question: string | undefined): 'refuse' | 'raise' | 'deliver' {
+  if (!askedThroughHeader(item, question)) return 'refuse'
+  return routeOf(item) === 'engineering' ? 'raise' : 'deliver'
+}
+
 /** The option a typed answer names: its label first, ignoring case and spacing, then its number; 0 for an answer in words. */
 export function choiceOf(item: Partial<Pick<PollItem, 'kind' | 'options' | 'targets'>>, answer: string): number {
   const options = optionsOf(item)

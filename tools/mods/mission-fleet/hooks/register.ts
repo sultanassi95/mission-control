@@ -12,7 +12,7 @@ import type { Run as ProtectionRun } from './protection'
 import { workflowCheck } from './workflow'
 import { fleetSelfApproval, isRelayedVerb, protectedFromSpoke, leadingCd, registersWorktree, RELAY_TTL, shellAfter, splitRelayCode, spendRelayCode, toolRefusal, unpinnedGitGh } from './guards'
 import type { CloneScope, RelayCodes } from './guards'
-import { advisoryText, answerWord, askedThroughHeader, askPrompt, audienceAfterRelist, asSlots, callSignOf, choiceOf, decidePrompt, decisionAudience, decisionText, dependentsOf, freeSign, isAsked, isNothing, liveSeat, matchAnswers, migratePoll, newTodos, nextAsks, nextForFlight, optionsOf, outcomeText, parseReport, parseStatus, placeSlots, plainReason, POLL_ID, pollId, prSignature, prsIn, routeOf, sameItem, todoAudience } from './loops'
+import { advisoryText, answerWord, askPrompt, audienceAfterRelist, asSlots, callSignOf, choiceOf, decidePrompt, decisionAudience, decisionText, dependentsOf, freeSign, isAsked, headerVerdict, isNothing, liveSeat, matchAnswers, migratePoll, newTodos, nextAsks, nextForFlight, optionsOf, outcomeText, parseReport, parseStatus, placeSlots, plainReason, POLL_ID, pollId, prSignature, prsIn, routeOf, sameItem, todoAudience } from './loops'
 import { ACTIVE_STATUS, claimsSign, holdsSeat, isLive, isStaffing, listState, seatFlags, signsTaken, stoodDownOf, withoutGone } from './seats'
 import type { StoredPollItem } from './loops'
 import type { Role as GuardRole } from './guards'
@@ -1395,14 +1395,16 @@ async function deliverAnswers($: EngineInterface, questions: AskQuestion[], answ
   const matched = matchAnswers(items, questions, answers)
   const lines: string[] = []
   for (const m of matched) {
-    // An engineering item answered through a question's header was put to the founder by Flight: it is the founder's now,
-    // but only when the question asked is the item's own text. A header alone names no item Flight did not ask.
-    if (routeOf(m.item) === 'engineering') {
-      if (!askedThroughHeader(m.item, m.question)) {
-        await log($, 'ask', m.item.id, `answer not delivered: the header names an engineering item and the question asked is not its text; answer: ${m.note.slice(0, 120) || m.choice}`)
-        lines.push(`The answer under ${m.item.id} was not delivered: it is an engineering item and the question asked was not its own text. It stays open and is yours to decide: /console answer ${m.item.id} <n|text>.`)
-        continue
-      }
+    // An answer reaches an item only through that item's own question: the text of the question that carried the header
+    // must be the item's title. A match by the question's text alone passes by construction. Anything else stays open.
+    const verdict = headerVerdict(m.item, m.question)
+    if (verdict === 'refuse') {
+      await log($, 'ask', m.item.id, `answer not delivered: the question asked is not the item's own text; answer: ${m.note.slice(0, 120) || m.choice}`)
+      lines.push(`The answer under ${m.item.id} was not delivered: the question asked was not its own text. It stays open.${routeOf(m.item) === 'engineering' ? ` It is yours to decide: /console answer ${m.item.id} <n|text>.` : ''}`)
+      continue
+    }
+    // An engineering item answered through its own question was put to the founder by Flight: it is the founder's now.
+    if (verdict === 'raise') {
       await update($, poll, list => list.map(p => (p.id === m.item.id && p.at === m.item.at ? { ...p, audience: 'founder' as const } : p)))
       await log($, 'route', m.item.id, 'founder (was engineering)')
     }

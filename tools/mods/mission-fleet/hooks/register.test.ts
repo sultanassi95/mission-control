@@ -3070,7 +3070,7 @@ test('a header that names an engineering item whose question was never asked is 
   expect(sent).toEqual([])
   expect(polls.filter(l => l.some(p => p.id === 'MI7' && (p.state !== 'open' || p.audience !== 'engineering')))).toEqual([])
   expect(JSON.stringify(r)).toContain('The answer under MI7 was not delivered')
-  expect(audit.join('\n')).toContain('\task\tMI7\tanswer not delivered: the header names an engineering item and the question asked is not its text')
+  expect(audit.join('\n')).toContain('\task\tMI7\tanswer not delivered: the question asked is not the item\'s own text')
   expect(audit.join('\n')).not.toContain('\troute\tMI7')
 })
 
@@ -3113,4 +3113,26 @@ test('in a batch, each header is judged by its own question: an item whose heade
   expect(JSON.stringify(r)).toContain('The answer under MI1 was not delivered')
   expect(JSON.stringify(r)).toContain('The answer under MI2 was not delivered')
   expect(audit.join('\n')).not.toContain('\troute\tMI')
+})
+
+test('a founder item whose header does not match its title is not delivered: it stays open, nothing reaches the Controller, and Flight is told', async ($, on) => {
+  portfolio(on)
+  const audit = auditLines(on)
+  const polls = pollWrites(on)
+  seed(on, { poll: [Q7, { ...Q8, audience: 'founder' }], consoles: [MC] })
+  dialog(on, { 'Not the question?': 'Its own branch off main', [Q8.title]: 'Drop it' })
+  const sent: string[] = []
+  on('session.send', (_$, e) => {
+    sent.push(e.text)
+    return { isDelivered: true }
+  })
+  // MI7 (stored before the audience field) is named by a header over another question; MI8 is asked as its own text.
+  const r = await ask($, [{ header: 'MI7', question: 'Not the question?' }, Q8_ASKED])
+  expect(JSON.stringify(r)).toContain('The answer under MI7 was not delivered: the question asked was not its own text. It stays open.')
+  expect(JSON.stringify(r)).not.toContain('yours to decide')
+  expect(sent).toHaveLength(1)
+  expect(sent[0]).toContain('The founder answered MI8 (passed on by Flight): 2) Drop it')
+  expect(polls.at(-1)?.find(p => p.id === 'MI7')?.state).toBe('open')
+  expect(polls.at(-1)?.find(p => p.id === 'MI8')?.state).toBe('answered')
+  expect(audit.join('\n')).toContain('\task\tMI7\tanswer not delivered: the question asked is not the item\'s own text')
 })
