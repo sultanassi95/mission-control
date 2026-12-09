@@ -3477,12 +3477,20 @@ type PushedAgent = { id: string; name: string; model?: string; status: string; s
 type AgentsState = { agents: PushedAgent[]; agentsListed: boolean; consoles: { callSign: string; live: string | null }[] }
 const listedAgent = (id: string, status: string, extra: Record<string, unknown> = {}) => ({ id, status: status as 'running', description: '', type: 'Explore', ...extra })
 
-// An app run on a mocked clock whose engine agent list is whatever `world.agents` holds, and fails while `world.fail` is set.
-// Each `step` moves the clock on and reads the newest state the page was pushed.
+// An app run whose engine agent list is whatever `world.agents` holds, and fails while `world.fail` is set. The clock is the
+// case's own: `now` moves only when a `step` says so, and the push loop's wait is held until then, so a step of any length is
+// exactly one push (a mocked clock would resolve the loop's 2 s wait about 1,800 times to cross an hour).
+// Each `step` moves the time on and returns the one state the page was pushed for it.
 // deno-lint-ignore no-explicit-any
 const agentsApp = async ($: Engine, on: any, world: { agents: unknown[]; fail: boolean }, consoles: Console[], body: (step: (ms: number) => Promise<AgentsState>) => Promise<void>) => {
   portfolio(on)
-  const clock = mock.clock(on, { now: Date.parse('2026-12-09T10:00:00.000Z') })
+  let now = Date.parse('2026-12-09T10:00:00.000Z')
+  const sleepers: (() => void)[] = []
+  on('clock.now', () => ({ value: now }))
+  on('clock.sleep', async () => {
+    await new Promise<void>(resolve => sleepers.push(resolve))
+    return { value: undefined }
+  })
   seed(on, { consoles })
   const held: Record<string, unknown> = {}
   on('store.get', (_$: unknown, e: { key: string }) => ({ value: held[e.key] }))
@@ -3514,17 +3522,24 @@ const agentsApp = async ($: Engine, on: any, world: { agents: unknown[]; fail: b
   })
   try {
     expect((await person($, 'app')).text).toContain('Mission Control App')
-    await clock.settle()
+    await until(() => pushed.length > 0)
+    expect(pushed.length).toBeGreaterThan(0)
     const step = async (ms: number) => {
-      await clock.advance(ms)
+      // The loop waits once it has pushed; move the time on, then let that wait go for the next push.
+      await until(() => sleepers.length > 0)
+      const before = pushed.length
+      now += ms
+      sleepers.splice(0).forEach(release => release())
+      await until(() => pushed.length > before)
+      expect(pushed.length).toBe(before + 1)
       return JSON.parse(pushed.at(-1) as string) as AgentsState
     }
-    expect(pushed.length).toBeGreaterThan(0)
     await body(step)
   } finally {
     end()
     await person($, 'app stop')
-    await clock.advance(10_000)
+    // Nothing is left waiting on a clock that no longer moves.
+    sleepers.splice(0).forEach(release => release())
   }
 }
 
