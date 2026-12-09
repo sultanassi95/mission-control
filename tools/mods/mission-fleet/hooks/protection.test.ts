@@ -129,7 +129,7 @@ test('a process result that is not an exit code and two strings reads as failed'
 test('an origin URL is read to its exact host and owner/repo', () => {
   expect(parseOrigin('https://github.com/acme/widget.git\n')).toEqual({ host: 'github.com', repo: 'acme/widget', viaSsh: false })
   expect(parseOrigin('https://github.com/acme/widget')).toEqual({ host: 'github.com', repo: 'acme/widget', viaSsh: false })
-  expect(parseOrigin('https://user:secret@github.com/acme/widget.git')?.host).toBe('github.com')
+  expect(parseOrigin('https://user:secret@github.com/acme/widget.git')?.host).toBe('github.com') // MC-LEAK-EXEMPT: a made-up credential in an origin URL, read for its host only
   expect(parseOrigin('git@github.com:acme/widget.git')).toEqual({ host: 'github.com', repo: 'acme/widget', viaSsh: true })
   expect(parseOrigin('ssh://git@github.com/acme/widget.git')).toEqual({ host: 'github.com', repo: 'acme/widget', viaSsh: true })
   expect(parseOrigin('git@github-personal:acme/widget.git')).toEqual({ host: 'github-personal', repo: 'acme/widget', viaSsh: true })
