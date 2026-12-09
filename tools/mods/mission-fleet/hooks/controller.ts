@@ -58,6 +58,8 @@ export type StaffingOrder = {
   progress: string
   /** Where the console may clone into, as its record keeps it. */
   clone: CloneScope
+  /** One known-risk line per base branch the server does not fully protect, as protection.ts words it. */
+  risks?: string[]
 }
 
 export function staffingOrder(o: StaffingOrder): string {
@@ -73,6 +75,7 @@ export function staffingOrder(o: StaffingOrder): string {
     `Spoke(s): ${o.spokes.length ? o.spokes.join(', ') : 'none found - read the hub for where the work lives'}`,
     `Your repo directory: ${o.cwd}. Your shell may start somewhere else, so pin every git and gh call: \`cd ${o.cwd} && git ...\` or \`git -C ${o.cwd} ...\`. Unpinned git calls are refused.`,
     cloneRule(o.clone),
+    ...(o.risks ?? []),
     `Progress log: ${o.progress} (create it there if missing; never inside a repo).`,
     `Back-room budget: up to ${o.budget} sub-agents in flight without asking Flight.`,
     'First task: read the hub, the spoke(s) and progress.md, then send your first status check.',
