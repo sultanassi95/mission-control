@@ -1823,6 +1823,7 @@ async function snapshot($: EngineInterface) {
       return { ...c, ...seatFlags(c), live: agents.find(a => a.id === c.agentId)?.status ?? null, report: parseStatus(mine[mine.length - 1]?.text ?? '') }
     }),
     // What waits on the founder: each Controller's open question (which Flight asks) and to-do.
+    // A question's stoodDown is not a console's: it says no console holds a seat for the item (liveSeat), so Flight will not ask it.
     questions: items.filter(isAsked).map(p => ({ id: p.id, at: p.at, from: p.from, kind: p.kind, title: p.title, asks: optionsOf(p), ...(p.urgent ? { urgent: true } : {}), ...(p.askedAt ? { askedAt: p.askedAt } : {}), ...(liveSeat(p, fleet) ? {} : { stoodDown: true }) })),
     todos: items.filter(p => p.state === 'open' && p.kind === 'todo').map(p => ({ id: p.id, at: p.at, from: p.from, title: p.title, detail: p.detail })),
     // Each call sign's colour slot; while the store cannot be read, the live consoles still get distinct ones.

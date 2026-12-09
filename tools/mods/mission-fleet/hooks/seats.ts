@@ -21,7 +21,11 @@ export function isStaffing(c: Seated): boolean {
   return c.status === 'staffing'
 }
 
-/** Whether a console is live: staffed, or being staffed. A stood-down console is not. */
+/**
+ * Whether a console is live: staffed, or being staffed. A stood-down console is not. This is for counting and placing
+ * (colour slots, the staff call's live list); delivery, calls and the guard's approval use `holdsSeat`, never `isLive`,
+ * because a console still being staffed has no agent to reach.
+ */
 export function isLive(c: Seated): boolean {
   return holdsSeat(c) || isStaffing(c)
 }
@@ -31,7 +35,10 @@ export function isStoodDown(c: Seated): boolean {
   return c.status === 'stood-down'
 }
 
-/** What the app is told about a console's seat, so it never tests a status of its own: stood down, or still being staffed. */
+/**
+ * What the app is told about a console's seat, so it never tests a status of its own: stood down, or still being staffed.
+ * It covers console rows only. A question's own `stoodDown` is another fact: no console holds a seat for that item.
+ */
 export function seatFlags(c: Seated): { stoodDown: boolean; staffing: boolean } {
   return { stoodDown: isStoodDown(c), staffing: isStaffing(c) }
 }

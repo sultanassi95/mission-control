@@ -87,9 +87,15 @@ test('only a staffed console holds a seat: a stood-down one and one still being 
 
 test('a console is live while staffed or being staffed, and stood down only when its record says so', () => {
   const by = (status: Console['status']) => ({ ...FK, status })
-  expect([isLive(by('staffed')), isLive(by('staffing')), isLive(by('stood-down'))]).toEqual([true, true, false])
-  expect([isStaffing(by('staffed')), isStaffing(by('staffing')), isStaffing(by('stood-down'))]).toEqual([false, true, false])
-  expect([isStoodDown(by('staffed')), isStoodDown(by('staffing')), isStoodDown(by('stood-down'))]).toEqual([false, false, true])
+  expect(isLive(by('staffed'))).toBe(true)
+  expect(isLive(by('staffing'))).toBe(true)
+  expect(isLive(by('stood-down'))).toBe(false)
+  expect(isStaffing(by('staffed'))).toBe(false)
+  expect(isStaffing(by('staffing'))).toBe(true)
+  expect(isStaffing(by('stood-down'))).toBe(false)
+  expect(isStoodDown(by('staffed'))).toBe(false)
+  expect(isStoodDown(by('staffing'))).toBe(false)
+  expect(isStoodDown(by('stood-down'))).toBe(true)
 })
 
 test('the flags the snapshot carries for each console say what its status says, one status at a time', () => {
