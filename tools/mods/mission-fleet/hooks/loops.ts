@@ -26,6 +26,38 @@ export function parseStatus(answer: string): StatusCheck {
   return out
 }
 
+/** The most characters of a console's latest plain reply the card shows. */
+export const SAID_MAX = 160
+
+type Traffic = { from: string; kind: string; text: string }
+
+/**
+ * A console's latest status check: the newest of its status entries that parses to a report. A Controller also ends turns
+ * with plain replies, recorded as status entries too, so the newest entry alone often parses to nothing. One search from
+ * the newest entry backwards; {} when none of its entries is a report.
+ */
+export function latestReport(entries: Traffic[], callSign: string): StatusCheck {
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const e = entries[i]!
+    if (e.from !== callSign || e.kind !== 'status') continue
+    const report = parseStatus(e.text)
+    if (Object.values(report).some(v => v.trim() !== '')) return report
+  }
+  return {}
+}
+
+/** The first line of the console's newest status entry, trimmed to one bounded line; undefined when it has no status entry or the entry is blank. */
+export function latestSaid(entries: Traffic[], callSign: string): string | undefined {
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const e = entries[i]!
+    if (e.from !== callSign || e.kind !== 'status') continue
+    const line = e.text.split('\n').map(l => l.replace(/\s+/g, ' ').trim()).find(l => l !== '')
+    if (line === undefined) return undefined
+    return line.length > SAID_MAX ? `${line.slice(0, SAID_MAX - 1)}…` : line
+  }
+  return undefined
+}
+
 /** True for a status value that says there is nothing ("", none, nothing, n/a, -). */
 export function isNothing(value: string | undefined): boolean {
   return value === undefined || /^(|none|nothing|n\/a|-|no blockers?)( (new|open))?( (yet|for now|so far|right now|now|pending|at the moment|to report|from (me|the founder)))?[.!]?$/i.test(value.trim())

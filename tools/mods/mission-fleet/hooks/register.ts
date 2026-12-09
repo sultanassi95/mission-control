@@ -12,7 +12,7 @@ import type { Run as ProtectionRun } from './protection'
 import { workflowCheck } from './workflow'
 import { fleetSelfApproval, isRelayedVerb, protectedFromSpoke, leadingCd, registersWorktree, RELAY_TTL, shellAfter, splitRelayCode, spendRelayCode, toolRefusal, unpinnedGitGh } from './guards'
 import type { CloneScope, RelayCodes } from './guards'
-import { advisoryText, answerWord, askPrompt, audienceAfterRelist, asSlots, callSignOf, choiceOf, decidePrompt, decisionAudience, decisionText, dependentsOf, freeSign, isAsked, isNothing, liveSeat, matchAnswers, migratePoll, newTodos, nextAsks, nextForFlight, optionsOf, outcomeText, parseReport, parseStatus, placeSlots, plainReason, POLL_ID, pollId, prSignature, prsIn, routeOf, sameItem, todoAudience } from './loops'
+import { advisoryText, answerWord, askPrompt, audienceAfterRelist, asSlots, callSignOf, choiceOf, decidePrompt, decisionAudience, decisionText, dependentsOf, freeSign, isAsked, isNothing, latestReport, latestSaid, liveSeat, matchAnswers, migratePoll, newTodos, nextAsks, nextForFlight, optionsOf, outcomeText, parseReport, parseStatus, placeSlots, plainReason, POLL_ID, pollId, prSignature, prsIn, routeOf, sameItem, todoAudience } from './loops'
 import { ACTIVE_STATUS, claimsSign, holdsSeat, isLive, isStaffing, listState, seatFlags, signsTaken, stoodDownOf, withoutGone } from './seats'
 import type { StoredPollItem } from './loops'
 import type { Role as GuardRole } from './guards'
@@ -1923,10 +1923,12 @@ async function snapshot($: EngineInterface) {
           return { role: m.role, text: clean.length > 6000 ? `${clean.slice(0, 6000)}\n…` : clean }
         }),
     },
-    // Each console carries its own latest status check, parsed once here, so a quiet console never loses it to the loops window.
+    // Each console carries its own latest status check, parsed once here: the newest of its entries that is a report, so a plain
+    // reply sent after it never hides it. A console that has only replied (no report at all) carries the newest reply's first line as `said`.
     consoles: fleet.map(c => {
-      const mine = traffic.filter(l => l.from === c.callSign && l.kind === 'status')
-      return { ...c, ...seatFlags(c), live: agents.find(a => a.id === c.agentId)?.status ?? null, report: parseStatus(mine[mine.length - 1]?.text ?? '') }
+      const report = latestReport(traffic, c.callSign)
+      const said = Object.keys(report).length ? undefined : latestSaid(traffic, c.callSign)
+      return { ...c, ...seatFlags(c), live: agents.find(a => a.id === c.agentId)?.status ?? null, report, ...(said !== undefined ? { said: redact(said) } : {}) }
     }),
     // What waits on the founder: each Controller's open question (which Flight asks) and to-do.
     // A question's stoodDown is not a console's: it says no console holds a seat for the item (liveSeat), so Flight will not ask it.

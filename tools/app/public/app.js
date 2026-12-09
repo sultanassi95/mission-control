@@ -157,6 +157,8 @@
     return held.find(c => !stoodDown(c)) ?? held[0]
   }
   const reportOf = sign => recordOf(sign)?.report ?? {}
+  // The first line of the console's latest plain reply, sent while it has no status report at all.
+  const saidOf = sign => recordOf(sign)?.said
 
 
   // ---------- views ----------
@@ -214,7 +216,7 @@
       const r = reportOf(c.callSign)
       h += `<button class="card stripe-${st[0]}" type="button" data-a="open" data-v="${esc(c.callSign)}">
         <span class="head">${call(c.callSign)}${pill(st)}</span>
-        <span class="task">${esc(r.state ?? 'No status check yet.')}</span>
+        <span class="task">${esc(r.state || saidOf(c.callSign) || 'No status check yet.')}</span>
         <span class="meta"><span class="tag">${esc(c.applied ?? c.model)}</span><span>${esc(c.project ? `${c.front}/${c.project}` : c.front)}</span><span>budget ${esc(c.budget ?? '-')}</span></span>
       </button>`
     }

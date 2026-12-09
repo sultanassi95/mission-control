@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine, TestBody } from 'claude-code/testing'
 
-import type { AuditEntry, Console, Lineage, PendingAdvisory, PollItem } from '../types'
+import type { AuditEntry, Console, Lineage, LoopEntry, PendingAdvisory, PollItem } from '../types'
 import { toolRefusal } from './guards'
 import { parseArgs } from './register'
 import { adminsNotEnforced, deletionsAllowed, directPushesAllowed, forcePushesAllowed, httpError, ok, protectedBody, restrictionsNamingActors } from './protection.fixtures'
@@ -287,7 +287,7 @@ const OPEN: PollItem = { id: 'MI2', at: '2026-10-16T00:50:00.000Z', from: 'MISSI
 
 // The fleet as a live session holds it, answered beneath the plugin until the plugin writes its own.
 // deno-lint-ignore no-explicit-any
-const seed = (on: any, values: { poll?: PollItem[]; consoles?: Console[]; pending?: PendingAdvisory[]; lineage?: Lineage[] }) => {
+const seed = (on: any, values: { poll?: PollItem[]; consoles?: Console[]; pending?: PendingAdvisory[]; lineage?: Lineage[]; loops?: LoopEntry[] }) => {
   on('state.get', async (_$: unknown, e: { plugin: string; key: string }, next: (e: unknown) => Promise<{ value?: { version: number } }>) => {
     const got = await next(e)
     const held = e.plugin === 'mission-fleet' ? values[e.key as keyof typeof values] : undefined
@@ -1020,6 +1020,76 @@ test('the app is sent each call sign\'s colour with the fleet, as the store keep
     // Lets the push loop's wait and the start's timeout run out, so nothing outlives the test.
     await clock.advance(10_000)
   }
+})
+
+// The first state the app is pushed while the fleet holds one console (FIELDKIT) and the given loop traffic.
+// deno-lint-ignore no-explicit-any
+const pushedConsole = async ($: Engine, on: any, loops: LoopEntry[]) => {
+  portfolio(on)
+  const clock = mock.clock(on, { now: Date.parse('2026-12-09T10:00:00.000Z') })
+  seed(on, { consoles: [FK], loops })
+  const held: Record<string, unknown> = {}
+  on('store.get', (_$: unknown, e: { key: string }) => ({ value: held[e.key] }))
+  on('store.set', (_$: unknown, e: { key: string; value: unknown }) => {
+    held[e.key] = e.value
+    return { value: undefined }
+  })
+  on('store.delete', (_$: unknown, e: { key: string }) => {
+    delete held[e.key]
+    return { value: undefined }
+  })
+  on('session.id', () => ({ value: 'sid-1' }))
+  on('agent.list', () => ({ value: [] }))
+  on('process.run', () => ({ value: { exitCode: 0, stdout: '/p/tools/mods/mission-fleet\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  let end: () => void = () => undefined
+  const ended = new Promise<void>(resolve => (end = resolve))
+  on('process.spawn', async function* () {
+    yield { stream: 'stdout' as const, text: '{"type":"ready","port":4999,"name":"demo","profile":"demo"}\n' }
+    await ended
+    return { value: { code: 0, signal: null } }
+  })
+  const pushed: string[] = []
+  on('http.fetch', (_$: unknown, e: { url: string; init?: { body?: unknown } }) => {
+    if (e.url.endsWith('/bridge/state')) pushed.push(String(e.init?.body ?? ''))
+    return { value: { status: 204, ok: true, headers: {}, text: '' } }
+  })
+  try {
+    expect((await person($, 'app')).text).toContain('Mission Control App')
+    await clock.settle()
+    expect(pushed.length).toBeGreaterThan(0)
+    const rows = (JSON.parse(pushed[0]!) as { consoles: { callSign: string; report: Record<string, string>; said?: string }[] }).consoles
+    return rows.find(c => c.callSign === 'FIELDKIT')
+  } finally {
+    end()
+    await person($, 'app stop')
+    await clock.advance(10_000)
+  }
+}
+
+const sent = (text: string, at: string): LoopEntry => ({ at, from: 'FIELDKIT', to: 'FLIGHT', kind: 'status', text })
+
+test('a console\'s card keeps its latest report when its newest message is a plain reply', async ($, on) => {
+  const row = await pushedConsole($, on, [
+    sent('state: lane 3 under way\nshipped: PR #4\nblocked on you: nothing\nnext: wait', '2026-12-09T09:00:00.000Z'),
+    sent('MC-228 is now in the epic as child MC-218.24.', '2026-12-09T09:30:00.000Z'),
+  ])
+  expect(row?.report.state).toBe('lane 3 under way')
+  expect(row?.said).toBeUndefined()
+})
+
+test('a console that has only replied sends an empty report and its newest reply as the line to show', async ($, on) => {
+  const row = await pushedConsole($, on, [
+    sent('Read the hub.', '2026-12-09T09:00:00.000Z'),
+    sent('MC-228 is now in the epic as child MC-218.24.\nThe rest of the note.', '2026-12-09T09:30:00.000Z'),
+  ])
+  expect(row?.report).toEqual({})
+  expect(row?.said).toBe('MC-228 is now in the epic as child MC-218.24.')
+})
+
+test('a console with no status entry sends an empty report and no reply line', async ($, on) => {
+  const row = await pushedConsole($, on, [{ at: '2026-12-09T09:00:00.000Z', from: 'FLIGHT', to: 'FIELDKIT', kind: 'call', text: 'read the hub' }])
+  expect(row?.report).toEqual({})
+  expect(row?.said).toBeUndefined()
 })
 
 test('the app is sent whether each console is stood down or being staffed, one console at a time', async ($, on) => {

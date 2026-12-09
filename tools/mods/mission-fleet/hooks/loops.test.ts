@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import type { PollItem } from '../types'
-import { advisoryText, answerWord, ASK_AGAIN, ASK_BATCH, askPrompt, asSlots, choiceOf, DECIDE_BATCH, decidePrompt, decisionAudience, decisionText, dependentsOf, freeSign, GO_NOGO, isAsked, isNothing, liveSeat, matchAnswers, MAX_DECISIONS, MAX_OPTIONS, MAX_TODOS, audienceAfterRelist, founderKind, migratePoll, newTodos, nextAsks, nextForFlight, optionsOf, outcomeText, parseDecision, parseReport, parseStatus, placeSlots, plainReason, POLL_ID, pollId, prSignature, prsIn, routeOf, sameItem, SLOT_COUNT, todoAudience } from './loops'
+import { advisoryText, answerWord, ASK_AGAIN, ASK_BATCH, askPrompt, asSlots, choiceOf, DECIDE_BATCH, decidePrompt, decisionAudience, decisionText, dependentsOf, freeSign, GO_NOGO, isAsked, isNothing, latestReport, latestSaid, liveSeat, matchAnswers, MAX_DECISIONS, MAX_OPTIONS, MAX_TODOS, audienceAfterRelist, founderKind, migratePoll, newTodos, nextAsks, nextForFlight, optionsOf, outcomeText, parseDecision, parseReport, parseStatus, placeSlots, plainReason, POLL_ID, pollId, prSignature, prsIn, routeOf, sameItem, SAID_MAX, SLOT_COUNT, todoAudience } from './loops'
 import type { StoredPollItem } from './loops'
 
 // The refusal MI1's GO met on 2026-10-16, in part: written for the model, not for the founder.
@@ -19,6 +19,34 @@ test('a status check is read wherever its lines sit, bullets allowed', () => {
   const s = parseStatus('Results above.\n- state: tests green\nshipped: PR #4\nblocked on you: approve the schema change\nnext: wait\ncontract: /v1/media now returns ids')
   expect(s).toEqual({ state: 'tests green', shipped: 'PR #4', blocked: 'approve the schema change', next: 'wait', contract: '/v1/media now returns ids' })
   expect(parseStatus('dismissed')).toEqual({})
+})
+
+const REPORT_TEXT = 'Results above.\nstate: lane 3 under way\nshipped: PR #4\nblocked on you: nothing\nnext: wait'
+const entry = (from: string, text: string, kind = 'status') => ({ from, kind, text })
+
+test('a console keeps its latest report when a plain reply came after it', () => {
+  const entries = [entry('MC', REPORT_TEXT), entry('MC', 'MC-228 is now in the epic as child MC-218.24.')]
+  expect(latestReport(entries, 'MC').state).toBe('lane 3 under way')
+  // The newest report wins over an older one, and a plain reply between them changes nothing.
+  const newer = [entry('MC', 'state: old'), entry('MC', 'only prose'), entry('MC', 'state: new'), entry('MC', 'more prose')]
+  expect(latestReport(newer, 'MC').state).toBe('new')
+})
+
+test('a console with no report in its entries has an empty report, and other call signs and kinds are not read', () => {
+  expect(latestReport([entry('MC', 'only prose')], 'MC')).toEqual({})
+  expect(latestReport([], 'MC')).toEqual({})
+  expect(latestReport([entry('OTHER', REPORT_TEXT), entry('MC', REPORT_TEXT, 'call')], 'MC')).toEqual({})
+  // A line that names a field with nothing after it is not a report.
+  expect(latestReport([entry('MC', 'state:')], 'MC')).toEqual({})
+})
+
+test('the plain line a console said is the first line of its newest status entry, bounded to one line', () => {
+  expect(latestSaid([entry('MC', 'older'), entry('MC', '\n  Merged the epic.  \nSecond line.')], 'MC')).toBe('Merged the epic.')
+  const long = latestSaid([entry('MC', 'x'.repeat(SAID_MAX + 50))], 'MC')!
+  expect(long.length).toBe(SAID_MAX)
+  expect(long.endsWith('…')).toBe(true)
+  expect(latestSaid([entry('OTHER', 'hi'), entry('MC', 'ping', 'call')], 'MC')).toBeUndefined()
+  expect(latestSaid([entry('MC', '   \n ')], 'MC')).toBeUndefined()
 })
 
 test('nothing-values do not open a gate', () => {
