@@ -16,7 +16,7 @@ import { advisoryText, answerWord, askPrompt, audienceAfterRelist, asSlots, call
 import { ACTIVE_STATUS, claimsSign, holdsSeat, isLive, isStaffing, listState, placeAgent, seatFlags, signsTaken, stoodDownOf, withoutGone } from './seats'
 import type { StoredPollItem } from './loops'
 import type { Role as GuardRole } from './guards'
-import { agentName, agentRows, sameAgents, trackAgents } from './subagents'
+import { agentName, agentRows, consoleLive, sameAgents, trackAgents } from './subagents'
 import type { Spawn } from './subagents'
 
 const consoles = atom({ plugin: 'mission-fleet', key: 'consoles' } as const, [] as Console[])
@@ -32,11 +32,13 @@ const watches = atom({ plugin: 'mission-fleet', key: 'watches' } as const, [] as
 // The Agents tab reads them from the snapshot; subagents.ts holds the rules.
 const subagents = atom({ plugin: 'mission-fleet', key: 'subagents' } as const, [] as SubAgent[])
 // When each agent started and the model it ran on, noted as its spawn goes through: the engine's agent list carries neither.
-const spawned = new Map<string, Spawn>()
+const spawnNotes = new Map<string, Spawn>()
+// Each console's engine status as of the last read of the agent list, by agent id, for a push made while the list cannot be read.
+const lastLive = new Map<string, string>()
 function noteSpawn(agentId: string, model: string | undefined, at: number) {
-  spawned.delete(agentId)
-  spawned.set(agentId, { at, ...(model ? { model } : {}) })
-  while (spawned.size > 200) spawned.delete(spawned.keys().next().value as string)
+  spawnNotes.delete(agentId)
+  spawnNotes.set(agentId, { at, ...(model ? { model } : {}) })
+  while (spawnNotes.size > 200) spawnNotes.delete(spawnNotes.keys().next().value as string)
 }
 /**
  * A spawn that went through, noted for the Agents tab, and returned exactly as the chain answered it. A refused spawn has no
@@ -75,7 +77,7 @@ const SLOTS_KEY = 'callSignSlots'
 let slotChain: Promise<unknown> = Promise.resolve()
 
 // The app bridge: one server per session, started by /console app.
-type App = { port?: number; token: string; key: string; stop: () => Promise<unknown>; stateFile: string; httpOk?: boolean; name?: string; profile?: string; tokenFile?: string; ended?: Promise<void> }
+type App = { port?: number; token: string; key: string; stop: () => Promise<unknown>; stateFile: string; httpOk?: boolean; name?: string; profile?: string; tokenFile?: string; ended?: Promise<void>; looked?: boolean }
 let app: App | undefined
 // What the app shows about Flight itself: is a turn running, is it waiting on a question at the terminal.
 let flightBusy = false
@@ -1988,19 +1990,28 @@ function withSpoken(messages: { role: string; text: string }[]) {
 /**
  * The Agents tab's rows: the agents the engine lists that no Controller owns (a Controller, or anything beneath
  * one, is the Consoles tab's), tracked so an ended one stays for an hour. The tracked list is written back only
- * when it changed; a store that cannot be read costs the kept ended agents for that push, never the live list.
+ * when it changed. A store that cannot be read shows the live list alone for that push and is not written, so the kept ended
+ * agents are not lost for good. The first look of each app start is `fresh`: the stored list outlived the app (the app
+ * object is new at every start, `looked` marks its first look).
  */
-async function subAgents($: EngineInterface, agents: AgentInfo[], fleet: Console[], redact: (t: string) => string) {
+async function subAgents($: EngineInterface, current: App, agents: AgentInfo[], fleet: Console[], redact: (t: string) => string) {
   const recorded = new Map((await read($, lineage)).map(l => [l.agentId, l.parentId]))
   const own = agents.filter(a => placeAgent(agents, fleet, recorded, a.id) === undefined).map(a => ({ id: a.id, name: agentName(a, redact), status: a.status }))
-  const kept = await read($, subagents).catch(() => [] as SubAgent[])
-  const next = trackAgents(kept, own, spawned, await $.clock.now().catch(() => Date.now()))
-  if (!sameAgents(kept, next)) await update($, subagents, () => next).catch(() => undefined)
+  let kept: SubAgent[] = []
+  let readable = true
+  try {
+    kept = await read($, subagents)
+  } catch {
+    readable = false
+  }
+  const next = trackAgents(kept, own, spawnNotes, await $.clock.now().catch(() => Date.now()), !current.looked)
+  current.looked = true
+  if (readable && !sameAgents(kept, next)) await update($, subagents, () => next).catch(() => undefined)
   return agentRows(next)
 }
 
 /** What the app shows: the fleet, the poll, the loops and the commands the session can run. */
-async function snapshot($: EngineInterface) {
+async function snapshot($: EngineInterface, current: App) {
   // Placing slots here too gives a colour to a console staffed before slots were kept.
   const [fleet, items, traffic, agents, commands, messages, kept] = await Promise.all([
     read($, consoles), read($, poll), read($, loops), $.agent.list().catch(() => undefined), $.command.list().catch(() => []), $.session.messages().catch(() => []), keepSlots($).catch(() => undefined),
@@ -2013,7 +2024,9 @@ async function snapshot($: EngineInterface) {
     return out
   }
   // The engine's list not read: the page is told so, never handed an empty list that reads as "no sub-agents".
-  const subs = agents === undefined ? undefined : await subAgents($, agents, fleet, redact)
+  const subs = agents === undefined ? undefined : await subAgents($, current, agents, fleet, redact)
+  // A Controller's status while the list is unread is the last one read, so the Consoles tab keeps showing it as it was.
+  const liveOf = consoleLive(lastLive, fleet, agents)
   return {
     flight: {
       // A turn that never reported its end (an abort) stops counting as busy after 15 minutes.
@@ -2032,7 +2045,7 @@ async function snapshot($: EngineInterface) {
     // it came in, and the newest message's first line when that message is not the report, so a reply never hides the report.
     consoles: fleet.map(c => {
       const { report, reportAt, said } = latestStatus(traffic, c.callSign, { since: c.staffedAt, redact })
-      return { ...c, ...seatFlags(c), live: agents?.find(a => a.id === c.agentId)?.status ?? null, report, ...(reportAt !== undefined ? { reportAt } : {}), ...(said !== undefined ? { said } : {}) }
+      return { ...c, ...seatFlags(c), live: liveOf(c.agentId), report, ...(reportAt !== undefined ? { reportAt } : {}), ...(said !== undefined ? { said } : {}) }
     }),
     // The session's own sub-agents, apart from the Controllers (the Agents tab); agentsListed false: the engine's list was not read.
     agents: subs ?? [],
@@ -2059,7 +2072,7 @@ async function pushState($: EngineInterface, current: App) {
 }
 
 async function pushStateNow($: EngineInterface, current: App) {
-  const body = JSON.stringify(await snapshot($))
+  const body = JSON.stringify(await snapshot($, current))
   if (current.port && current.httpOk !== false) {
     try {
       const r = await $.http.fetch(`http://127.0.0.1:${current.port}/bridge/state`, { method: 'POST', headers: { 'x-bridge-key': current.key, 'Content-Type': 'application/json' }, body })

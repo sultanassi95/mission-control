@@ -168,7 +168,7 @@ The six states at 390 px (light and dark use the same tokens; a row is a `.card`
 | |# probe batch 2         Running  | | |# [haiku] ran 12 min · ended 10:54|
 | |# research agent        Idle     | | |# reader                Failed   |
 | FINISHED IN THE LAST HOUR         | | |# scout                 Ended    |
-| |# probe batch 1         Done     | | |# (left the list; outcome unknown)|
+| |# probe batch 1         Done     | | |# ran 20 min · ended 10:30        |
 +-----------------------------------+ +-----------------------------------+
 
 5 LONG NAME                           6 NO ENGINE LIST
@@ -181,7 +181,7 @@ The six states at 390 px (light and dark use the same tokens; a row is a `.card`
 +-----------------------------------+
 ```
 
-`|#` is the row's state stripe. Nothing new is drawn: `--raised`, `--line`, `--r-card`, `--s2` to `--s4`, `--t-sm` and `--t-xs` with their `--lh-*`, the state colours of the table above, and the existing `.card` and its stripe, `.pill`, `.tag`, `.section-label`, `.empty`, `.notice` and `.sys`. The tab icon is a parent node over two child nodes, stroke only like the other three, `aria-hidden`; the tab's own text names it "Agents". Each group is a list labelled "Running sub-agents" or "Finished sub-agents", under its visible group label; a row is not a control, so it takes no focus.
+`|#` is the row's state stripe. A row that left the engine's list reads Ended with the same "ran ... · ended ..." line as any finished one; the page draws no further line about the outcome being unknown, so the pill word is all it says. The model tag shows whatever model id the engine reports, an alias or a full id, as given. Nothing new is drawn: `--raised`, `--line`, `--r-card`, `--s2` to `--s4`, `--t-sm` and `--t-xs` with their `--lh-*`, the state colours of the table above, and the existing `.card` and its stripe, `.pill`, `.tag`, `.section-label`, `.empty`, `.notice` and `.sys`. The tab icon is a parent node over two child nodes, stroke only like the other three, `aria-hidden`; the tab's own text names it "Agents". Each group is a list labelled "Running sub-agents" or "Finished sub-agents", under its visible group label; a row is not a control, so it takes no focus.
 
 ## Desktop (1024 px and wider)
 

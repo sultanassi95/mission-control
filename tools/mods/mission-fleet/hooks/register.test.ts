@@ -3485,10 +3485,13 @@ const listedAgent = (id: string, status: string, extra: Record<string, unknown> 
 const agentsApp = async ($: Engine, on: any, world: { agents: unknown[]; fail: boolean }, consoles: Console[], body: (step: (ms: number) => Promise<AgentsState>) => Promise<void>) => {
   portfolio(on)
   let now = Date.parse('2026-12-09T10:00:00.000Z')
+  // The push loop's own wait (2 s) is held for a step to release; every other wait (the app start's 8 s race, a long watch
+  // wait) is held until the case ends, so it can neither fire early nor stand in for the push loop's.
   const sleepers: (() => void)[] = []
+  const others: (() => void)[] = []
   on('clock.now', () => ({ value: now }))
-  on('clock.sleep', async () => {
-    await new Promise<void>(resolve => sleepers.push(resolve))
+  on('clock.sleep', async (_$: unknown, e: { ms: number }) => {
+    await new Promise<void>(resolve => (e.ms === 2000 ? sleepers : others).push(resolve))
     return { value: undefined }
   })
   seed(on, { consoles })
@@ -3539,7 +3542,7 @@ const agentsApp = async ($: Engine, on: any, world: { agents: unknown[]; fail: b
     end()
     await person($, 'app stop')
     // Nothing is left waiting on a clock that no longer moves.
-    sleepers.splice(0).forEach(release => release())
+    for (const held of [sleepers, others]) held.splice(0).forEach(release => release())
   }
 }
 
@@ -3576,8 +3579,8 @@ test('when the engine\'s agent list cannot be read the snapshot says so and carr
     const down = await step(2000)
     expect(down.agentsListed).toBe(false)
     expect(down.agents).toEqual([])
-    // The Consoles tab's own rows are still pushed, with no live status for want of the list.
-    expect(down.consoles.find(c => c.callSign === 'FIELDKIT')?.live).toBeNull()
+    // The Consoles tab's own rows are still pushed, and the Controller keeps the status it had at the last read.
+    expect(down.consoles.find(c => c.callSign === 'FIELDKIT')?.live).toBe('running')
     world.fail = false
     const back = await step(2000)
     expect(back.agentsListed).toBe(true)

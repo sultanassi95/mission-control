@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import type { SubAgent } from '../types'
-import { agentName, agentRows, ENDED_UNKNOWN, KEEP_ENDED, KEEP_MS, sameAgents, trackAgents } from './subagents'
+import { agentName, agentRows, consoleLive, ENDED_UNKNOWN, KEEP_ENDED, KEEP_MS, sameAgents, trackAgents } from './subagents'
 import type { ListedAgent, Spawn } from './subagents'
 
 const T0 = Date.parse('2026-12-09T10:00:00.000Z')
@@ -103,4 +103,33 @@ test('the rows list live agents first, the latest to start first, then ended one
   expect(agentRows(kept).map(r => r.id)).toEqual(['b', 'a', 'recent', 'old'])
   expect(agentRows(kept)[2]).toEqual({ id: 'recent', name: 'recent', model: 'sonnet', status: 'failed', startedAt: '2026-12-09T09:51:00.000Z', endedAt: '2026-12-09T09:58:00.000Z' })
   expect('endedAt' in agentRows(kept)[0]!).toBe(false)
+})
+
+test('the first look after the app started drops a live entry the engine no longer lists, instead of ending it at the restart, and keeps the rest', () => {
+  const before = trackAgents([], [live('a1'), live('a2'), live('a3', 'completed')], none, T0)
+  // Four hours later the app starts again: a1 left the list while the app was off, a2 is still listed, a3 ended long ago.
+  const later = T0 + 4 * 60 * MIN
+  const first = trackAgents(frozen(before), [live('a2')], none, later, true)
+  expect(first.map(a => a.id)).toEqual(['a2'])
+  expect(first[0]).toEqual({ id: 'a2', name: 'agent a2', status: 'running', startedAt: T0 })
+  // Without `fresh` the same look ends it at the look, as a running app's would.
+  expect(trackAgents(frozen(before), [live('a2')], none, T0 + 2000).find(a => a.id === 'a1')).toMatchObject({ status: ENDED_UNKNOWN, endedAt: T0 + 2000 })
+  // An ended entry still inside its hour survives a fresh look.
+  const recent = trackAgents(frozen(before), [live('a2')], none, T0 + 5 * MIN, true)
+  expect(recent.map(a => a.id).sort()).toEqual(['a2', 'a3'])
+})
+
+test('a console keeps its last known status while the engine list is unread, and has none once a read says its agent is not listed', () => {
+  const memory = new Map<string, string>()
+  const consoles = [{ agentId: 'f1' }, { agentId: 'f2' }]
+  const read = consoleLive(memory, consoles, [{ id: 'f1', status: 'running' }, { id: 'f2', status: 'idle' }])
+  expect([read('f1'), read('f2'), read('zz')]).toEqual(['running', 'idle', null])
+  const unread = consoleLive(memory, consoles, undefined)
+  expect([unread('f1'), unread('f2')]).toEqual(['running', 'idle'])
+  // A console never read has none, and a console that left the fleet is forgotten.
+  expect(consoleLive(memory, [{ agentId: 'f1' }, { agentId: 'f3' }], undefined)('f3')).toBeNull()
+  expect(memory.has('f2')).toBe(false)
+  // A read that does not list a console's agent clears what was remembered for it.
+  expect(consoleLive(memory, consoles, [{ id: 'f2', status: 'idle' }])('f1')).toBeNull()
+  expect(consoleLive(memory, consoles, undefined)('f1')).toBeNull()
 })

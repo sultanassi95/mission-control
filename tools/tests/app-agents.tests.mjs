@@ -179,3 +179,10 @@ test('the Consoles tab is the same with and without sub-agents in the state', as
   assert.match(without, /FIELDKIT/)
   assert.equal(withAgents, without)
 })
+
+test('a Controller the snapshot says is running is still drawn Running on its Consoles card while the engine list is unread', async () => {
+  const console = { callSign: 'FIELDKIT', front: 'fieldkit', name: 'console-fieldkit', agentId: 'f1', cwd: '/p', budget: 4, model: 'opus', staffedAt: '2026-12-08T09:00:00.000Z', status: 'staffed', live: 'running', report: { state: 'going' } }
+  const html = await boot('consoles').show(fleet({ consoles: [console], agents: [], agentsListed: false }))
+  assert.match(html, /class="pill st-running">Running</)
+  assert.doesNotMatch(html, /st-idle/)
+})

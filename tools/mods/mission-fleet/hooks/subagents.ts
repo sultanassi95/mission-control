@@ -49,9 +49,11 @@ const entry = (e: { id: string; name: string; model?: string; status: string; st
  * same id, which makes it live again). An ended one is kept for KEEP_MS, and at most KEEP_ENDED of them, the latest
  * first; every live one is kept. `prev` may be a frozen value from the store, so nothing in it is changed. The engine
  * gives no start time or model, so they come from the spawn hook's note (`spawned`) when it saw the agent start,
- * else the first look is the start and the model is left out.
+ * else the first look is the start and the model is left out. `fresh` is the first look after the app started: the tracked
+ * list outlived the app, so a live entry the engine no longer lists is not known to have ended just now, and is dropped
+ * rather than shown as ended at the restart.
  */
-export function trackAgents(prev: readonly SubAgent[], listed: readonly ListedAgent[], spawned: ReadonlyMap<string, Spawn>, now: number): SubAgent[] {
+export function trackAgents(prev: readonly SubAgent[], listed: readonly ListedAgent[], spawned: ReadonlyMap<string, Spawn>, now: number, fresh = false): SubAgent[] {
   const byId = new Map(listed.map(a => [a.id, a]))
   const known = new Set(prev.map(p => p.id))
   const next: SubAgent[] = []
@@ -61,6 +63,7 @@ export function trackAgents(prev: readonly SubAgent[], listed: readonly ListedAg
     if (l) {
       next.push(entry({ ...p, name: l.name, model, status: l.status, endedAt: ENDED_STATUS.has(l.status) ? (p.endedAt ?? now) : undefined }))
     } else if (p.endedAt === undefined) {
+      if (fresh) continue
       next.push(entry({ ...p, model, status: isEnded(p.status) ? p.status : ENDED_UNKNOWN, endedAt: now }))
     } else next.push(p)
   }
@@ -98,4 +101,23 @@ export function agentRows(kept: readonly SubAgent[]): AgentRow[] {
     startedAt: iso(a.startedAt),
     ...(a.endedAt !== undefined ? { endedAt: iso(a.endedAt) } : {}),
   }))
+}
+
+/**
+ * Each console's engine status for the app, by its agent id. A listed console's status is read and remembered; a console the
+ * list does not name has none; while the list is unread (`agents` undefined) the last status known stands, so a Controller
+ * that was running does not turn idle in the app for want of a read. `memory` is the caller's own map and only ids in
+ * `consoles` stay in it.
+ */
+export function consoleLive(memory: Map<string, string>, consoles: readonly { agentId: string }[], agents: readonly { id: string; status: string }[] | undefined): (agentId: string) => string | null {
+  const ids = new Set(consoles.map(c => c.agentId))
+  for (const id of [...memory.keys()]) if (!ids.has(id)) memory.delete(id)
+  if (agents !== undefined) {
+    for (const id of ids) {
+      const status = agents.find(a => a.id === id)?.status
+      if (status !== undefined) memory.set(id, status)
+      else memory.delete(id)
+    }
+  }
+  return id => (agents === undefined ? memory.get(id) : agents.find(a => a.id === id)?.status) ?? null
 }
