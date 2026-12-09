@@ -1180,13 +1180,14 @@ test('the app is sent whether each console is stood down or being staffed, one c
 // ---- One app per named session (MC-187) ----
 
 const DAY = 24 * 3_600_000
+// The folder every app case's session runs in: the one portfolio() answers session.root with.
+const ROOT = '/p/fronts/somewhere'
 // The world an app test runs in: the plugin's store, the session's id, and each server the plugin
 // spawns, ready at once under the name it was given (else its profile's) and running until ended.
 // deno-lint-ignore no-explicit-any
 const appWorld = (on: any, initial: Record<string, unknown> = {}) => {
   const w = { held: { ...initial } as Record<string, unknown>, id: 'sid-1', spawns: [] as Record<string, string>[], ends: [] as (() => void)[] }
   on('session.id', () => ({ value: w.id }))
-  on('session.root', () => ({ value: '/p' }))
   on('store.get', (_$: unknown, e: { key: string }) => ({ value: w.held[e.key] }))
   on('store.set', (_$: unknown, e: { key: string; value: unknown }) => {
     w.held[e.key] = e.value
@@ -1342,7 +1343,7 @@ test('session.end: an intended end forgets the name, a clear or a resume keeps i
     await ends('clear')
     expect(w.held['app:sid-1']).toBeDefined()
     // A clear leaves the old id and the folder behind, for a reload before the next turn to find.
-    expect(w.held['appCleared:sid-1']).toEqual({ at: expect.any(String), root: '/p' })
+    expect(w.held['appCleared:sid-1']).toEqual({ at: expect.any(String), root: ROOT })
     await ends('resume')
     expect(w.held['app:sid-1']).toBeDefined()
     await ends('prompt_input_exit')
@@ -1395,7 +1396,7 @@ test('a plugin reload after a clear and before Flight\'s next turn: session star
   portfolio(on)
   const w = appWorld(on, {
     'app:sid-1': { name: 'alpha', at: new Date(Date.now() - DAY).toISOString(), sid: 'sid-1' },
-    'appCleared:sid-1': { at: new Date().toISOString(), root: '/p' },
+    'appCleared:sid-1': { at: new Date().toISOString(), root: ROOT },
   })
   // The clear gave the process a new id; the reload dropped the module's own record of the old one.
   w.id = 'sid-2'
@@ -1439,9 +1440,9 @@ test('two clears\' markers for one folder are ambiguous: neither name is taken a
   const now = new Date().toISOString()
   const w = appWorld(on, {
     'app:sid-3': { name: 'gamma', at: now, sid: 'sid-3' },
-    'appCleared:sid-3': { at: now, root: '/p' },
+    'appCleared:sid-3': { at: now, root: ROOT },
     'app:sid-4': { name: 'delta', at: now, sid: 'sid-4' },
-    'appCleared:sid-4': { at: now, root: '/p' },
+    'appCleared:sid-4': { at: now, root: ROOT },
   })
   w.id = 'sid-2'
   await sessionStarts($, on)
