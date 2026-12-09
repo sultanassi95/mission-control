@@ -84,6 +84,9 @@ export type PrWatch = { callSign: string; agentId: string; cwd: string; pr: numb
 
 export type PendingAdvisory = { id: string; front: string; text: string; at: string }
 
+/** The session this process cleared and the nonce its clear wrote into the store's marker (see adoptCleared). */
+export type ClearedSession = { from: string; nonce: string }
+
 export type AuditEntry = { at: string; op: string; target: string; result: string }
 
 /**
@@ -95,6 +98,6 @@ export type Slots = Record<string, number>
 
 declare module 'claude-code' {
   interface PluginState {
-    'mission-fleet': { consoles: Console[]; audit: AuditEntry[]; reserving: Reservation[]; lineage: Lineage[]; loops: LoopEntry[]; poll: PollItem[]; pending: PendingAdvisory[]; pollSeq: number; watches: PrWatch[] }
+    'mission-fleet': { consoles: Console[]; audit: AuditEntry[]; reserving: Reservation[]; lineage: Lineage[]; loops: LoopEntry[]; poll: PollItem[]; pending: PendingAdvisory[]; pollSeq: number; watches: PrWatch[]; appCleared: ClearedSession | null }
   }
 }

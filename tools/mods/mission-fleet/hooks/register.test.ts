@@ -1180,6 +1180,8 @@ test('the app is sent whether each console is stood down or being staffed, one c
 // ---- One app per named session (MC-187) ----
 
 const DAY = 24 * 3_600_000
+// The folder every app case's session runs in: the one portfolio() answers session.root with.
+const ROOT = '/p/fronts/somewhere'
 // The world an app test runs in: the plugin's store, the session's id, and each server the plugin
 // spawns, ready at once under the name it was given (else its profile's) and running until ended.
 // deno-lint-ignore no-explicit-any
@@ -1222,15 +1224,22 @@ const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, m
 const until = async (done: () => boolean) => {
   for (let i = 0; i < 30 && !done(); i++) await pause(10)
 }
-// A session start as the engine runs one, with the registrations it makes answered.
+// The registrations a session start makes, answered: they are hooks, so a case that calls $ before its
+// start (to clear the app, say) registers them first.
 // deno-lint-ignore no-explicit-any
-const sessionStarts = async ($: Engine, on: any) => {
+const answerStart = (on: any) => {
   on('command.register', (_$: unknown, e: { name: string }) => ({ value: { command: e.name } }))
   on('agent.register', (_$: unknown, e: { name: string }) => ({ value: { agent: e.name } }))
   on('tool.register', (_$: unknown, e: { name: string }) => ({ value: { tool: e.name } }))
   on('session.start', () => ({ cwd: '/p' }))
   on('fs.write', () => ({ value: undefined }))
-  await $.session.start({ cwd: '/p' } as Parameters<Engine['session']['start']>[0])
+}
+const startSession = ($: Engine) => $.session.start({ cwd: '/p' } as Parameters<Engine['session']['start']>[0])
+// A session start as the engine runs one, with the registrations it makes answered.
+// deno-lint-ignore no-explicit-any
+const sessionStarts = async ($: Engine, on: any) => {
+  answerStart(on)
+  await startSession($)
 }
 
 test('/console app <name> starts the server under that name and keeps the name for this session', async ($, on) => {
@@ -1340,10 +1349,13 @@ test('session.end: an intended end forgets the name, a clear or a resume keeps i
     }
     await ends('clear')
     expect(w.held['app:sid-1']).toBeDefined()
+    // A clear leaves the old id and the folder behind, for a reload before the next turn to find.
+    expect(w.held['appCleared:sid-1']).toEqual({ at: ASKED_AT, clearedAt: Date.parse(ASKED_AT), root: ROOT, nonce: expect.stringMatching(/^[0-9a-f]{32}$/) })
     await ends('resume')
     expect(w.held['app:sid-1']).toBeDefined()
     await ends('prompt_input_exit')
     expect(w.held['app:sid-1']).toBeUndefined()
+    expect(w.held['appCleared:sid-1']).toBeUndefined()
     // Its server ends with the session; nothing starts it again.
     w.ends.forEach(end => end())
     await clock.settle()
@@ -1385,6 +1397,199 @@ test('after a clear the name follows the new session id at Flight\'s next turn',
     await appDone($, w, clock)
   }
   expect(w.held['app:sid-2']).toBeUndefined()
+})
+
+// The moment a clear happened, and what a session reports as its start: a /clear resets startedAt at that
+// moment (SessionUsage), so the session that cleared began when the clear did.
+const CLEARED = Date.parse('2026-12-09T10:00:00.000Z')
+// The app world of a clear case. Every hook a case needs is registered here, before the case first calls $
+// (the kit refuses a hook registered after that); the values that change during a case are fields read
+// when a hook runs: `now` (the clock), `began` (the session's startedAt) and `id` (the session's id).
+// deno-lint-ignore no-explicit-any
+const clearWorld = (on: any, { clock = true } = {}) => {
+  const w = Object.assign(appWorld(on), { now: CLEARED, began: CLEARED })
+  if (clock) {
+    on('clock.now', () => ({ value: w.now }))
+    on('clock.sleep', async (_$: unknown, e: { ms: number }) => {
+      if (e.ms > 60_000) return { deny: 'no long waits in this test' }
+      await pause(Math.min(e.ms, 1000) / 10)
+      return { value: undefined }
+    })
+  }
+  on('session.usage', () => ({ value: { startedAt: w.began } }))
+  on('session.end', (_$: unknown, e: { sessionId: string }) => ({ sessionId: e.sessionId }))
+  answerStart(on)
+  return w
+}
+// Clears the module's own record of the session's id, which an earlier case can leave behind and which
+// would name the wish this case seeds; then seeds the store.
+const seeded = async ($: Engine, w: { held: Record<string, unknown> }, initial: Record<string, unknown>) => {
+  await person($, 'app stop')
+  Object.assign(w.held, initial)
+}
+const clears = ($: Engine, sessionId: string) => $.session.end({ reason: 'clear', sessionId, resume: { id: sessionId } } as Parameters<Engine['session']['end']>[0])
+const wish = (sid = 'sid-1') => ({ name: 'alpha', at: new Date().toISOString(), sid })
+
+test('a clear writes its marker and nonce, and the cleared session\'s start after a reload moves the name to the new id', async ($, on) => {
+  portfolio(on)
+  const w = clearWorld(on)
+  await seeded($, w, { 'app:sid-1': { name: 'alpha', at: new Date(Date.now() - DAY).toISOString(), sid: 'sid-0' } })
+  try {
+    // The real end hook writes the marker (this module has no id of its own for the session, as after a reload).
+    await clears($, 'sid-1')
+    expect(w.held['appCleared:sid-1']).toEqual({ at: new Date(CLEARED).toISOString(), clearedAt: CLEARED, root: ROOT, nonce: expect.stringMatching(/^[0-9a-f]{32}$/) })
+    // The clear gave the process a new id and reset its start; the reload's session start follows.
+    w.id = 'sid-2'
+    w.began = CLEARED + 800
+    await startSession($)
+    await until(() => w.spawns.length > 0)
+    expect(w.spawns).toHaveLength(1)
+    expect(w.spawns[0]?.MCAPP_SESSION).toBe('alpha')
+    // The id the server was first spawned with is kept across the move.
+    expect(w.spawns[0]?.MCAPP_SESSION_ID).toBe('sid-0')
+    expect(w.held['app:sid-1']).toBeUndefined()
+    expect(w.held['app:sid-2']).toEqual({ name: 'alpha', at: expect.any(String), sid: 'sid-0' })
+    expect(w.held['appCleared:sid-1']).toBeUndefined()
+  } finally {
+    await $.session.end({ reason: 'prompt_input_exit', sessionId: 'sid-2', resume: { id: 'sid-2' } } as Parameters<Engine['session']['end']>[0])
+    w.ends.forEach(end => end())
+    await pause(50)
+  }
+  expect(w.held['app:sid-2']).toBeUndefined()
+  await person($, 'app stop')
+})
+
+// Each refusal case below clears for real (so this process holds the nonce and the marker is whole), then
+// changes the one thing under test; the chain case above is the same run without that change.
+
+test('a session whose start is far from the clear\'s moment does not take the name', async ($, on) => {
+  portfolio(on)
+  const w = clearWorld(on)
+  await seeded($, w, { 'app:sid-1': wish() })
+  await clears($, 'sid-1')
+  w.id = 'sid-2'
+  w.began = CLEARED + 60_000
+  await startSession($)
+  await until(() => w.spawns.length > 0)
+  expect(w.spawns).toHaveLength(0)
+  expect(w.held['app:sid-1']).toBeDefined()
+  expect(w.held['app:sid-2']).toBeUndefined()
+  await person($, 'app stop')
+})
+
+test('a clear\'s marker for another folder is not taken at session start', async ($, on) => {
+  portfolio(on)
+  const w = clearWorld(on)
+  await seeded($, w, { 'app:sid-1': wish() })
+  await clears($, 'sid-1')
+  // The kit hands the store a frozen value: the marker is replaced, not edited.
+  w.held['appCleared:sid-1'] = { ...(w.held['appCleared:sid-1'] as object), root: '/elsewhere' }
+  w.id = 'sid-2'
+  await startSession($)
+  await until(() => w.spawns.length > 0)
+  expect(w.spawns).toHaveLength(0)
+  expect(w.held['app:sid-1']).toBeDefined()
+  expect(w.held['app:sid-2']).toBeUndefined()
+  await person($, 'app stop')
+})
+
+test('a marker whose nonce is not the one this process holds is not taken', async ($, on) => {
+  portfolio(on)
+  const w = clearWorld(on)
+  await seeded($, w, { 'app:sid-1': wish() })
+  await clears($, 'sid-1')
+  w.held['appCleared:sid-1'] = { ...(w.held['appCleared:sid-1'] as object), nonce: 'f'.repeat(32) }
+  w.id = 'sid-2'
+  await startSession($)
+  await until(() => w.spawns.length > 0)
+  expect(w.spawns).toHaveLength(0)
+  expect(w.held['app:sid-1']).toBeDefined()
+  expect(w.held['app:sid-2']).toBeUndefined()
+  await person($, 'app stop')
+})
+
+test('a session started in the window that did not clear (it holds no nonce) never takes the name', async ($, on) => {
+  portfolio(on)
+  const w = clearWorld(on)
+  // Another session's clear: a whole marker in the shared store, and nothing in this process's atom.
+  await seeded($, w, { 'app:sid-1': wish(), 'appCleared:sid-1': { at: new Date(CLEARED).toISOString(), clearedAt: CLEARED, root: ROOT, nonce: 'a'.repeat(32) } })
+  w.id = 'sid-2'
+  w.began = CLEARED + 300
+  await startSession($)
+  await until(() => w.spawns.length > 0)
+  expect(w.spawns).toHaveLength(0)
+  expect(w.held['app:sid-1']).toBeDefined()
+  expect(w.held['app:sid-2']).toBeUndefined()
+  await person($, 'app stop')
+})
+
+test('a turn of a session with no name never takes a cleared session\'s name', async ($, on) => {
+  portfolio(on)
+  const clock = mock.clock(on, { now: Date.parse(ASKED_AT) })
+  const w = clearWorld(on, { clock: false })
+  on('turn.start', (_$, e) => ({ turnId: e.turnId }))
+  await seeded($, w, { 'app:sid-1': wish() })
+  try {
+    await clears($, 'sid-1')
+    w.id = 'sid-2'
+    // Everything the start would check holds, so only the turn's own path is under test.
+    w.began = Date.parse(ASKED_AT)
+    await $.turn.start({ text: 'hi', turnId: 'flight-1' } as Parameters<Engine['turn']['start']>[0])
+    await clock.settle()
+    expect(w.spawns).toHaveLength(0)
+    expect(w.held['app:sid-1']).toBeDefined()
+    expect(w.held['app:sid-2']).toBeUndefined()
+  } finally {
+    await appDone($, w, clock)
+  }
+})
+
+test('a clear with no name kept writes no marker', async ($, on) => {
+  portfolio(on)
+  const w = clearWorld(on)
+  await seeded($, w, {})
+  await clears($, 'sid-1')
+  expect(Object.keys(w.held).filter(k => k.startsWith('app'))).toEqual([])
+  await person($, 'app stop')
+})
+
+test('a marker that is old, or whose name is gone, is pruned at session start; a live pair stays', async ($, on) => {
+  portfolio(on)
+  const w = clearWorld(on)
+  const fresh = new Date().toISOString()
+  const old = new Date(Date.now() - 15 * DAY).toISOString()
+  await seeded($, w, {
+    'app:sid-1': { name: 'alpha', at: fresh, sid: 'sid-1' },
+    'appCleared:sid-1': { at: old, clearedAt: CLEARED, root: ROOT, nonce: 'a'.repeat(32) },
+    'appCleared:sid-9': { at: fresh, clearedAt: CLEARED, root: ROOT, nonce: 'b'.repeat(32) },
+    'app:sid-5': { name: 'epsilon', at: fresh, sid: 'sid-5' },
+    'appCleared:sid-5': { at: fresh, clearedAt: CLEARED, root: ROOT, nonce: 'c'.repeat(32) },
+  })
+  w.id = 'sid-2'
+  w.began = CLEARED + 60_000
+  await startSession($)
+  await until(() => w.spawns.length > 0)
+  expect(Object.keys(w.held).filter(k => k.startsWith('appCleared:'))).toEqual(['appCleared:sid-5'])
+  await person($, 'app stop')
+})
+
+test('an exit after a clear with no turn between forgets the name under the old id and the new', async ($, on) => {
+  portfolio(on)
+  const clock = mock.clock(on, { now: Date.parse(ASKED_AT) })
+  const w = appWorld(on)
+  on('session.end', (_$, e) => ({ sessionId: e.sessionId }))
+  try {
+    await person($, 'app alpha')
+    await clears($, 'sid-1')
+    expect(w.held['app:sid-1']).toBeDefined()
+    expect(w.held['appCleared:sid-1']).toBeDefined()
+    w.id = 'sid-2'
+    await $.session.end({ reason: 'prompt_input_exit', sessionId: 'sid-2', resume: { id: 'sid-2' } } as Parameters<Engine['session']['end']>[0])
+    expect(w.held['app:sid-1']).toBeUndefined()
+    expect(w.held['appCleared:sid-1']).toBeUndefined()
+  } finally {
+    await appDone($, w, clock)
+  }
 })
 
 test('a turn of Flight\'s with a name kept and no server running starts it again, as after a reload', async ($, on) => {
