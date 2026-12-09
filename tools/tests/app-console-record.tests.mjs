@@ -105,3 +105,46 @@ test('a card for a shared call sign shows the live console\'s report, never the 
   assert.match(html, /LIVE-CONSOLE-REPORT/)
   assert.doesNotMatch(html, /ENDED-AGENT-REPORT/)
 })
+
+// Whether a console is stood down is the mod's word, sent on each console of the snapshot (stoodDown, staffing). The page tests no
+// status of its own while the field is there; a snapshot from an older mod carries neither field and the record's status decides.
+test('a console the snapshot says is stood down is drawn stood down, whatever its status field reads', async () => {
+  const flagged = fleet([record('staffed', 'FLAGGED-REPORT', { live: 'running', stoodDown: true, staffing: false })])
+  const sheet = await (async () => {
+    const page = boot()
+    await page.show(flagged)
+    return page.press('open', 'FIELDKIT')
+  })()
+  assert.match(sheet, /This console is stood down/)
+  assert.doesNotMatch(sheet, /data-a="standdown"/)
+})
+
+test('a console the snapshot says is live keeps its controls, whatever its status field reads', async () => {
+  const page = boot()
+  await page.show(fleet([record('stood-down', 'FLAGGED-REPORT', { live: 'running', stoodDown: false, staffing: false })]))
+  const sheet = await page.press('open', 'FIELDKIT')
+  assert.match(sheet, /data-a="standdown"/)
+  assert.doesNotMatch(sheet, /This console is stood down/)
+})
+
+test('a snapshot from an older mod, with no stoodDown or staffing field, falls back to the record status', async () => {
+  const old = record('stood-down', 'ENDED-AGENT-REPORT', { live: 'completed' })
+  assert.equal('stoodDown' in old, false)
+  const page = boot()
+  await page.show(fleet([old]))
+  assert.match(await page.press('open', 'FIELDKIT'), /This console is stood down/)
+  const live = boot()
+  await live.show(fleet([record('staffed', 'LIVE-CONSOLE-REPORT', { live: 'running' })]))
+  const sheet = await live.press('open', 'FIELDKIT')
+  assert.match(sheet, /data-a="standdown"/)
+  assert.doesNotMatch(sheet, /This console is stood down/)
+})
+
+test('a console the snapshot says is being staffed shows Starting, and an older mod\'s staffing record does too', async () => {
+  const flagged = await boot('consoles').show(fleet([record('staffed', 'R', { staffing: true, stoodDown: false })]))
+  assert.match(flagged, /Starting/)
+  const older = await boot('consoles').show(fleet([record('staffing', 'R')]))
+  assert.match(older, /Starting/)
+  const plain = await boot('consoles').show(fleet([record('staffed', 'R', { staffing: false, stoodDown: false, live: 'running' })]))
+  assert.doesNotMatch(plain, /Starting/)
+})

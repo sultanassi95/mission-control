@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import type { Console } from '../types'
-import { ACTIVE_STATUS, agentListed, agentRuns, claimsSign, ENDED_STATUS, listState, signsTaken, stoodDownOf, withoutGone } from './seats'
+import { ACTIVE_STATUS, agentListed, agentRuns, claimsSign, ENDED_STATUS, holdsSeat, isLive, isStaffing, isStoodDown, listState, seatFlags, signsTaken, stoodDownOf, withoutGone } from './seats'
 
 const FK: Console = {
   callSign: 'FIELDKIT', front: 'fieldkit', name: 'console-fieldkit', agentId: 'f1', cwd: '/p/fronts/fieldkit', budget: 4, protectedBranches: [],
@@ -76,4 +76,24 @@ test('/console list shows a stood-down record whose agent still runs as such', (
   expect(listState({ ...FK, status: 'staffed' }, seen('running'))).toBe('running')
   expect(listState({ ...FK, status: 'staffed' }, [])).toBe('unknown')
   expect(listState({ ...FK, status: 'staffing', agentId: '' }, seen('running'))).toBe('staffing')
+})
+
+test('only a staffed console holds a seat: a stood-down one and one still being staffed hold none', () => {
+  expect(holdsSeat({ ...FK, status: 'staffed' })).toBe(true)
+  expect(holdsSeat({ ...FK, status: 'staffing' })).toBe(false)
+  expect(holdsSeat(FK)).toBe(false)
+  expect(holdsSeat({ status: 'unknown' })).toBe(false)
+})
+
+test('a console is live while staffed or being staffed, and stood down only when its record says so', () => {
+  const by = (status: Console['status']) => ({ ...FK, status })
+  expect([isLive(by('staffed')), isLive(by('staffing')), isLive(by('stood-down'))]).toEqual([true, true, false])
+  expect([isStaffing(by('staffed')), isStaffing(by('staffing')), isStaffing(by('stood-down'))]).toEqual([false, true, false])
+  expect([isStoodDown(by('staffed')), isStoodDown(by('staffing')), isStoodDown(by('stood-down'))]).toEqual([false, false, true])
+})
+
+test('the flags the snapshot carries for each console say what its status says, one status at a time', () => {
+  expect(seatFlags({ ...FK, status: 'staffed' })).toEqual({ stoodDown: false, staffing: false })
+  expect(seatFlags({ ...FK, status: 'staffing' })).toEqual({ stoodDown: false, staffing: true })
+  expect(seatFlags({ ...FK, status: 'stood-down' })).toEqual({ stoodDown: true, staffing: false })
 })

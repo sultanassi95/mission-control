@@ -12,7 +12,7 @@ import { workflowCheck } from './workflow'
 import { fleetSelfApproval, isRelayedVerb, protectedFromSpoke, leadingCd, registersWorktree, RELAY_TTL, shellAfter, splitRelayCode, spendRelayCode, toolRefusal, unpinnedGitGh } from './guards'
 import type { CloneScope, RelayCodes } from './guards'
 import { advisoryText, answerWord, askPrompt, asSlots, callSignOf, choiceOf, decisionText, dependentsOf, freeSign, isAsked, isNothing, liveSeat, matchAnswers, migratePoll, newTodos, nextAsks, optionsOf, outcomeText, parseReport, parseStatus, placeSlots, plainReason, POLL_ID, pollId, prSignature, prsIn, sameItem } from './loops'
-import { ACTIVE_STATUS, claimsSign, listState, signsTaken, stoodDownOf, withoutGone } from './seats'
+import { ACTIVE_STATUS, claimsSign, holdsSeat, isLive, isStaffing, listState, seatFlags, signsTaken, stoodDownOf, withoutGone } from './seats'
 import type { StoredPollItem } from './loops'
 import type { Role as GuardRole } from './guards'
 
@@ -634,7 +634,7 @@ async function runConsole($: EngineInterface, args: string, fromPerson: boolean)
   if (verb === 'call') {
     const [sign, ...words] = rest
     const text = free ? free.text : words.join(' ')
-    const c = fleet.find(x => x.callSign === callSignOf(sign ?? '') && x.status === 'staffed')
+    const c = fleet.find(x => x.callSign === callSignOf(sign ?? '') && holdsSeat(x))
     if (!c) return `No staffed console ${sign ?? ''}. /console list shows the fleet.`
     if (text === '') return USAGE
     const sent = await $.session.send({ to: { agentId: c.agentId }, text })
@@ -646,7 +646,7 @@ async function runConsole($: EngineInterface, args: string, fromPerson: boolean)
 
   if (verb === 'retune') {
     const [sign, model, effort] = rest
-    const c = fleet.find(x => x.callSign === callSignOf(sign ?? '') && x.status === 'staffed')
+    const c = fleet.find(x => x.callSign === callSignOf(sign ?? '') && holdsSeat(x))
     if (!c) return `No staffed console ${sign ?? ''}. /console list shows the fleet.`
     if (!model || (model !== '-' && !(model in MODEL_IDS))) return `retune needs a model (${MODEL_LIST}, or - to keep it) and optionally an effort.\n${USAGE}`
     if (effort !== undefined && !(EFFORTS as readonly string[]).includes(effort)) return `effort must be one of ${EFFORTS.join(', ')}.`
@@ -730,7 +730,7 @@ async function runConsole($: EngineInterface, args: string, fromPerson: boolean)
   }
 
   if (verb === 'stand-down' || verb === 'dismiss') {
-    const c = fleet.find(x => x.callSign === callSignOf(rest[0] ?? '') && x.status === 'staffed')
+    const c = fleet.find(x => x.callSign === callSignOf(rest[0] ?? '') && holdsSeat(x))
     if (!c) return `No staffed console ${rest[0] ?? ''}.`
     const text = verb === 'dismiss'
       ? 'Dismissed by Flight: stop now. Write nothing to any file, make no git calls, and reply with one line: dismissed.'
@@ -864,7 +864,7 @@ async function roleOf($: EngineInterface, agentId: string): Promise<Role | undef
     if (byAgent) return byAgent
     // While staffing, before its id is written: only an agent Flight's own loop started, under the reserved name.
     const a = byId.get(id)
-    return a && a.parentId === undefined && a.name ? fleet.find(c => c.status === 'staffing' && c.agentId === '' && c.name === a.name) : undefined
+    return a && a.parentId === undefined && a.name ? fleet.find(c => isStaffing(c) && c.agentId === '' && c.name === a.name) : undefined
   }
   let cursor: string | undefined = agentId
   for (let depth = 0; cursor !== undefined && depth < 32; depth++) {
@@ -893,7 +893,7 @@ function liveBackRoom(agents: { id: string; parentId?: string; name?: string; st
 }
 
 async function tunedConsole($: EngineInterface, agentId: string): Promise<Console | undefined> {
-  return (await read($, consoles)).find(c => c.agentId === agentId && c.status === 'staffed')
+  return (await read($, consoles)).find(c => c.agentId === agentId && holdsSeat(c))
 }
 
 async function markApplied($: EngineInterface, c: Console, applied: string) {
@@ -1025,7 +1025,7 @@ async function staff($: EngineInterface, front: string | undefined, flags: Recor
   let running: Console | undefined
   await update($, consoles, list => {
     const kept = withoutGone(list, front, project, agentsSeen)
-    const live = kept.filter(c => c.status === 'staffed' || c.status === 'staffing')
+    const live = kept.filter(isLive)
     const elsewhere = new Set(kept.filter(c => c.front !== front || c.project !== project).map(c => c.callSign))
     callSign = freeSign(scope, label, signsTaken(kept, front, project, agentsSeen))
     foreign = elsewhere.has(callSign)
@@ -1050,7 +1050,7 @@ async function staff($: EngineInterface, front: string | undefined, flags: Recor
   // Its colour in the app: the one it had before, unless a console staffed earlier holds it.
   await keepSlots($).catch((err: unknown) => log($, 'slots', callSign, `not kept: ${String(err).slice(0, 120)}`))
 
-  const release = () => update($, consoles, list => list.filter(c => !(c.callSign === callSign && c.status === 'staffing')))
+  const release = () => update($, consoles, list => list.filter(c => !(c.callSign === callSign && isStaffing(c))))
   let spawned: Awaited<ReturnType<EngineInterface['agent']['spawn']>>
   try {
     spawned = await $.agent.spawn({
@@ -1074,7 +1074,7 @@ async function staff($: EngineInterface, front: string | undefined, flags: Recor
 
   const agentId = spawned.agentId
   await update($, consoles, list =>
-    list.map(c => (c.callSign === callSign && c.status === 'staffing' ? { ...c, agentId, model: spawned.model, status: 'staffed' as const } : c)),
+    list.map(c => (c.callSign === callSign && isStaffing(c) ? { ...c, agentId, model: spawned.model, status: 'staffed' as const } : c)),
   )
   // Its shell starts in the console's directory.
   rememberShell(agentId, cwd)
@@ -1368,7 +1368,7 @@ async function dropWatch($: EngineInterface, w: PrWatch, why: string) {
 
 async function checkWatch($: EngineInterface, w: PrWatch, fleet: Console[]) {
   const c = fleet.find(x => x.agentId === w.agentId)
-  if (!c || c.status !== 'staffed') return dropWatch($, w, 'console not staffed')
+  if (!c || !holdsSeat(c)) return dropWatch($, w, 'console not staffed')
   if (Date.now() - Date.parse(w.since) > 14 * 24 * 60 * 60_000) return dropWatch($, w, 'watched for 14 days')
   const r = await $.process.run(['gh', 'pr', 'view', String(w.pr), '--json', 'state,reviewDecision,comments,reviews,statusCheckRollup'], { cwd: w.cwd, timeoutMs: 30_000 }).catch((err: unknown) => ({ exitCode: -1, stdout: '', stderr: String(err) }))
   let view: { state?: string } & Parameters<typeof prSignature>[0]
@@ -1508,7 +1508,7 @@ async function deliver($: EngineInterface, item: PollItem, choice: number, note:
     const text = `Advisory from Flight: ${item.from} reports a ${item.title}. Check what your front consumes from it before your next change.`
     for (const front of item.targets ?? []) {
       let reached = false
-      for (const target of fleet.filter(c => c.front === front && c.status === 'staffed')) {
+      for (const target of fleet.filter(c => c.front === front && holdsSeat(c))) {
         if (!(await sendTo($, target.agentId, text)).isDelivered) continue
         reached = true
         told.push(target.callSign)
@@ -1820,7 +1820,7 @@ async function snapshot($: EngineInterface) {
     // Each console carries its own latest status check, parsed once here, so a quiet console never loses it to the loops window.
     consoles: fleet.map(c => {
       const mine = traffic.filter(l => l.from === c.callSign && l.kind === 'status')
-      return { ...c, live: agents.find(a => a.id === c.agentId)?.status ?? null, report: parseStatus(mine[mine.length - 1]?.text ?? '') }
+      return { ...c, ...seatFlags(c), live: agents.find(a => a.id === c.agentId)?.status ?? null, report: parseStatus(mine[mine.length - 1]?.text ?? '') }
     }),
     // What waits on the founder: each Controller's open question (which Flight asks) and to-do.
     questions: items.filter(isAsked).map(p => ({ id: p.id, at: p.at, from: p.from, kind: p.kind, title: p.title, asks: optionsOf(p), ...(p.urgent ? { urgent: true } : {}), ...(p.askedAt ? { askedAt: p.askedAt } : {}), ...(liveSeat(p, fleet) ? {} : { stoodDown: true }) })),
