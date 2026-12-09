@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import type { PollItem } from '../types'
-import { advisoryText, answerWord, ASK_AGAIN, ASK_BATCH, askPrompt, asSlots, choiceOf, DECIDE_BATCH, decidePrompt, decisionAudience, decisionText, dependentsOf, freeSign, GO_NOGO, isAsked, isNothing, liveSeat, matchAnswers, MAX_DECISIONS, MAX_OPTIONS, MAX_TODOS, askedThroughHeader, audienceAfterRelist, founderKind, migratePoll, newTodos, nextAsks, nextForFlight, optionsOf, outcomeText, parseDecision, parseReport, parseStatus, placeSlots, plainReason, POLL_ID, pollId, prSignature, prsIn, routeOf, sameItem, SLOT_COUNT, todoAudience } from './loops'
+import { advisoryText, answerWord, ASK_AGAIN, ASK_BATCH, askPrompt, asSlots, choiceOf, DECIDE_BATCH, decidePrompt, decisionAudience, decisionText, dependentsOf, freeSign, GO_NOGO, isAsked, isNothing, liveSeat, matchAnswers, MAX_DECISIONS, MAX_OPTIONS, MAX_TODOS, askedThroughHeader, headerVerdict, audienceAfterRelist, founderKind, migratePoll, newTodos, nextAsks, nextForFlight, optionsOf, outcomeText, parseDecision, parseReport, parseStatus, placeSlots, plainReason, POLL_ID, pollId, prSignature, prsIn, routeOf, sameItem, SLOT_COUNT, todoAudience } from './loops'
 import type { StoredPollItem } from './loops'
 
 // The refusal MI1's GO met on 2026-10-16, in part: written for the model, not for the founder.
@@ -676,4 +676,27 @@ test('the broad words route to the founder, and only the benign cases are carved
 test('a flight: to-do that names a merge, a push to base, a deploy, a deletion, a credential, production, a release or a third party is the founder\'s, so Flight may not close it', () => {
   for (const line of ['flight: merge the epic PR', 'flight: push the fix to main', 'flight: deploy the engine', 'flight: delete the old bucket', 'flight: rotate the token', 'flight: run it on production', 'flight: cut the v1.2 release', 'flight: email the vendor']) expect(todoAudience(line).audience).toBe('founder')
   expect(todoAudience('flight: rebuild the index').audience).toBe('engineering')
+})
+
+test('an answer reaches an item only through that item\'s own question: a founder item whose header does not match its title is refused, whatever its audience', () => {
+  const founder: PollItem = { ...QUESTION, id: 'MI1', audience: 'founder', title: 'Which branch should it build on?' }
+  const legacy: PollItem = { ...founder, id: 'MI2', audience: undefined }
+  const eng: PollItem = { ...founder, id: 'MI3', audience: 'engineering' }
+  const gate = item({ id: 'MI4', kind: 'gate', state: 'open', title: 'merge the fix' })
+  expect(headerVerdict(founder, 'Which port?')).toBe('refuse')
+  expect(headerVerdict(legacy, 'Which port?')).toBe('refuse')
+  expect(headerVerdict(eng, 'Which port?')).toBe('refuse')
+  expect(headerVerdict(gate, 'Which port?')).toBe('refuse')
+  expect(headerVerdict(founder, undefined)).toBe('refuse')
+  // Its own question, in any case and spacing, delivers; an engineering item's own question raises it to the founder.
+  expect(headerVerdict(founder, '  which branch  should it build on? ')).toBe('deliver')
+  expect(headerVerdict(legacy, 'Which branch should it build on?')).toBe('deliver')
+  expect(headerVerdict(gate, 'merge  the FIX')).toBe('deliver')
+  expect(headerVerdict(eng, 'Which branch should it build on?')).toBe('raise')
+  // A match by the question's text alone (the header names nothing) passes by construction: its text is the title.
+  const byText = matchAnswers([founder], [{ header: 'Other', question: 'which branch should it build on?' }], { 'which branch should it build on?': '1' })
+  expect(byText.map(m => `${m.item.id} ${headerVerdict(m.item, m.question)}`)).toEqual(['MI1 deliver'])
+  // By header, a question that is not the item's text is refused.
+  const byHeader = matchAnswers([founder], [{ header: 'MI1', question: 'Which port?' }], { 'Which port?': '1' })
+  expect(byHeader.map(m => `${m.item.id} ${headerVerdict(m.item, m.question)}`)).toEqual(['MI1 refuse'])
 })
