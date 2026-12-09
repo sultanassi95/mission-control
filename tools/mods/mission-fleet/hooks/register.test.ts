@@ -3572,9 +3572,13 @@ test('the snapshot lists the session\'s own sub-agents in the declared shape, re
 })
 
 test('when the engine\'s agent list cannot be read the snapshot says so and carries no rows, and the next push that reads it lists them again', async ($, on) => {
-  const world = { agents: [listedAgent('s1', 'running', { name: 'reader' })], fail: false }
+  // f1 is FIELDKIT's own agent: listed by the engine, never a row of the Agents tab.
+  const world = { agents: [listedAgent('s1', 'running', { name: 'reader' }), listedAgent('f1', 'running', { name: 'console-fieldkit' })], fail: false }
   await agentsApp($, on, world, [FK], async step => {
-    expect((await step(2000)).agentsListed).toBe(true)
+    const read = await step(2000)
+    expect(read.agentsListed).toBe(true)
+    expect(read.agents.map(a => a.id)).toEqual(['s1'])
+    expect(read.consoles.find(c => c.callSign === 'FIELDKIT')?.live).toBe('running')
     world.fail = true
     const down = await step(2000)
     expect(down.agentsListed).toBe(false)
@@ -3585,6 +3589,9 @@ test('when the engine\'s agent list cannot be read the snapshot says so and carr
     const back = await step(2000)
     expect(back.agentsListed).toBe(true)
     expect(back.agents.map(a => a.id)).toEqual(['s1'])
+    // A read that no longer lists the Controller's agent clears the status it had.
+    world.agents = [listedAgent('s1', 'running', { name: 'reader' })]
+    expect((await step(2000)).consoles.find(c => c.callSign === 'FIELDKIT')?.live).toBeNull()
   })
 })
 
