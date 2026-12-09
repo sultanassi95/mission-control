@@ -695,7 +695,7 @@ test('a decision with fewer than two options is scanned on its raw line, so its 
 })
 
 test('landing, shipping, releasing, rotating, a plan upgrade, a client, a message to a person, a live system, an apply, and a non-dollar amount are founder-kind', () => {
-  for (const text of ['Land PR #54 on main?', 'Ship it to users?', 'Cut the v1.2 release?', 'Rotate the key in .env?', 'Upgrade the Railway plan?', 'Message the client?', 'Reply to Samet on the PR?', 'Run the migration on the live database?', 'Terraform apply the infra change?', 'Spend 40 EUR a month?', 'Is 25 GBP too much?', 'Pay 1,200 TRY?', 'Budget 900 EGP?', 'About 30 € a month?']) expect(founderKind(text)).toBeDefined()
+  for (const text of ['Land PR #54 on main?', 'Ship it to users?', 'Cut the v1.2 release?', 'Rotate the key in .env?', 'Upgrade the Railway plan?', 'Message the client?', 'Reply to Dana on the PR?', 'Run the migration on the live database?', 'Terraform apply the infra change?', 'Spend 40 EUR a month?', 'Is 25 GBP too much?', 'Pay 1,200 TRY?', 'Budget 900 EGP?', 'About 30 € a month?']) expect(founderKind(text)).toBeDefined()
   // A word that only sounds like one stays engineering: a branch's lands-with text, a plain land, a commit message.
   for (const text of ['The epic branch lands with the next PR', 'Which error message should it show?', 'Which shipping label size?']) expect(founderKind(text)).toBeUndefined()
 })
