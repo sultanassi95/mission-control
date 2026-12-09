@@ -16,6 +16,7 @@
  * folder read later) is outside it; only an OS-level boundary closes that.
  */
 
+import { holdsSeat, isStaffing } from './seats'
 import { workflowCheck } from './workflow'
 
 /** Branches no Controller pushes to, whatever its spoke says. */
@@ -2046,11 +2047,11 @@ export function fleetSelfApproval(tool: string, input: unknown, seats: FleetSeat
   if (tool === 'SendMessage') {
     const to = i.to
     if (typeof to !== 'string' || to === '') return undefined
-    return seats.find(s => s.agentId !== '' && s.agentId === to && s.status === 'staffed')?.callSign
+    return seats.find(s => s.agentId !== '' && s.agentId === to && holdsSeat(s))?.callSign
   }
   if (tool === 'Agent') {
     if (i.subagent_type !== 'mission-fleet:controller' || typeof i.name !== 'string') return undefined
-    return seats.find(s => s.status === 'staffing' && s.agentId === '' && s.name === i.name)?.callSign
+    return seats.find(s => isStaffing(s) && s.agentId === '' && s.name === i.name)?.callSign
   }
   return undefined
 }

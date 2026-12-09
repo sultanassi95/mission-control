@@ -912,6 +912,57 @@ test('the app is sent each call sign\'s colour with the fleet, as the store keep
   }
 })
 
+test('the app is sent whether each console is stood down or being staffed, one console at a time', async ($, on) => {
+  portfolio(on)
+  const clock = mock.clock(on, { now: Date.parse('2026-10-16T10:00:00.000Z') })
+  // One console per status: FIELDKIT staffed, SHELF still being staffed (no agent yet), KILN stood down.
+  const staffing: Console = { ...SH, status: 'staffing', agentId: '' }
+  const standing: Console = { ...FK, callSign: 'KILN', front: 'kiln', name: 'console-kiln', agentId: 'k1', cwd: '/p/fronts/kiln', status: 'stood-down' }
+  seed(on, { consoles: [FK, staffing, standing] })
+  const held: Record<string, unknown> = {}
+  on('store.get', (_$, e) => ({ value: held[e.key] }))
+  on('store.set', (_$, e) => {
+    held[e.key] = e.value
+    return { value: undefined }
+  })
+  on('store.delete', (_$, e) => {
+    delete held[e.key]
+    return { value: undefined }
+  })
+  on('session.id', () => ({ value: 'sid-1' }))
+  on('agent.list', () => ({ value: [] }))
+  on('process.run', () => ({ value: { exitCode: 0, stdout: '/p/tools/mods/mission-fleet\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  let end: () => void = () => undefined
+  const ended = new Promise<void>(resolve => (end = resolve))
+  on('process.spawn', async function* () {
+    yield { stream: 'stdout' as const, text: '{"type":"ready","port":4999,"name":"demo","profile":"demo"}\n' }
+    await ended
+    return { value: { code: 0, signal: null } }
+  })
+  const pushed: string[] = []
+  on('http.fetch', (_$, e) => {
+    if (e.url.endsWith('/bridge/state')) pushed.push(String(e.init?.body ?? ''))
+    return { value: { status: 204, ok: true, headers: {}, text: '' } }
+  })
+  try {
+    expect((await person($, 'app')).text).toContain('Mission Control App')
+    await clock.settle()
+    expect(pushed.length).toBeGreaterThan(0)
+    const rows = (JSON.parse(pushed[0]!) as { consoles: { callSign: string; stoodDown: boolean; staffing: boolean }[] }).consoles
+    const flags = (sign: string) => {
+      const row = rows.find(c => c.callSign === sign)
+      return { stoodDown: row?.stoodDown, staffing: row?.staffing }
+    }
+    expect(flags('FIELDKIT')).toEqual({ stoodDown: false, staffing: false })
+    expect(flags('SHELF')).toEqual({ stoodDown: false, staffing: true })
+    expect(flags('KILN')).toEqual({ stoodDown: true, staffing: false })
+  } finally {
+    end()
+    await person($, 'app stop')
+    await clock.advance(10_000)
+  }
+})
+
 // ---- One app per named session (MC-187) ----
 
 const DAY = 24 * 3_600_000

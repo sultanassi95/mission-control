@@ -126,10 +126,15 @@
   const meta = (p, at) => `<div class="kind">${call(p.from)}<span>· ${stamp(p, at)}</span></div>`
   const report = (p, key = p.id) => (p.detail ? `<details data-id="${esc(key)}"${S.details.has(key) ? ' open' : ''}><summary>The report it came from</summary><pre>${esc(p.detail)}</pre></details>` : '')
 
+  // Whether a console is stood down, or still being started. The mod's snapshot says so on each console (stoodDown, staffing);
+  // a snapshot from an older mod carries neither, and then the record's status decides, as it did before the fields existed.
+  const stoodDown = c => (typeof c.stoodDown === 'boolean' ? c.stoodDown : c.status === 'stood-down')
+  const starting = c => (typeof c.staffing === 'boolean' ? c.staffing : c.status === 'staffing')
+
   function statusOf(c) {
-    if (c.status === 'stood-down') return ['idle', 'Stood down']
+    if (stoodDown(c)) return ['idle', 'Stood down']
     if (onYou().some(p => p.from === c.callSign)) return ['waiting', 'Waiting on you']
-    if (c.status === 'staffing') return ['running', 'Starting']
+    if (starting(c)) return ['running', 'Starting']
     if (c.live === 'failed' || c.live === 'killed') return ['failed', 'Stopped']
     if (c.live === 'running' || c.live === 'pending' || c.live === 'waiting') return ['running', 'Running']
     return ['idle', 'Idle']
@@ -147,7 +152,7 @@
   // console staffed after it, and sits first in the list, so the live record wins and a stood-down one is reached only when none is.
   const recordOf = sign => {
     const held = consoles().filter(c => c.callSign === sign)
-    return held.find(c => c.status !== 'stood-down') ?? held[0]
+    return held.find(c => !stoodDown(c)) ?? held[0]
   }
   const reportOf = sign => recordOf(sign)?.report ?? {}
 
@@ -200,7 +205,7 @@
     let h = `<div class="summary"><div><b>${n('running')}</b><span>running</span></div><div><b>${n('waiting')}</b><span>waiting</span></div><div><b>${n('idle')}</b><span>idle</span></div><div><b>${n('failed')}</b><span>stopped</span></div></div>`
     if (!list.length) h += '<p class="empty">No consoles staffed. Ask Flight to staff one, or type <code>/console staff &lt;front&gt;</code>.</p>'
     // What needs the founder first: waiting, then stopped, running, idle; stood-down last.
-    const rank = c => (c.status === 'stood-down' ? 5 : { waiting: 0, failed: 1, running: 2, idle: 3 }[statusOf(c)[0]] ?? 4)
+    const rank = c => (stoodDown(c) ? 5 : { waiting: 0, failed: 1, running: 2, idle: 3 }[statusOf(c)[0]] ?? 4)
     const ordered = [...list].reverse().sort((a, b) => rank(a) - rank(b))
     for (const c of ordered) {
       const st = statusOf(c)
@@ -262,7 +267,7 @@
       head = `${call(c.callSign)} ${pill(statusOf(c))}`
       body = `<dl class="report"><dt>State</dt><dd>${esc(r.state ?? '—')}</dd><dt>Shipped</dt><dd>${esc(r.shipped ?? '—')}</dd><dt>Blocked</dt><dd>${esc(r.blocked ?? '—')}</dd><dt>Next</dt><dd>${esc(r.next ?? '—')}</dd></dl>
         <p class="hint">${esc(c.front)}${c.project ? `/${esc(c.project)}` : ''} · ${esc(c.applied ?? c.model)} · budget ${esc(c.budget)} · ${esc(c.cwd)}</p>
-        ${c.status === 'stood-down' ? '<p class="hint">This console is stood down. Staff it again from Flight.</p>' : `<div class="btnrow"><button class="ghost" type="button" data-a="callc">Call</button><button class="ghost" type="button" data-a="retune">Retune</button><button class="danger" type="button" data-a="standdown">Stand down</button></div>`}`
+        ${stoodDown(c) ? '<p class="hint">This console is stood down. Staff it again from Flight.</p>' : `<div class="btnrow"><button class="ghost" type="button" data-a="callc">Call</button><button class="ghost" type="button" data-a="retune">Retune</button><button class="danger" type="button" data-a="standdown">Stand down</button></div>`}`
     } else if (S.sheet === 'retune') {
       const c = recordOf(S.sel)
       if (!c) return ''
@@ -285,7 +290,7 @@
           <p class="hint">A session appears here while it runs /console app &lt;name&gt;.</p>`
         : '<p class="empty">No session is running. Type /console app &lt;name&gt; in a Claude session.</p>'
     } else if (S.sheet === 'menu') {
-      const live = consoles().filter(c => c.status !== 'stood-down')
+      const live = consoles().filter(c => !stoodDown(c))
       head = 'Fleet'
       body = `<dl class="report"><dt>Link</dt><dd>${S.live ? 'Live' : 'Reconnecting'} · ${esc(location.host)}</dd><dt>Consoles</dt><dd>${live.length} staffed</dd><dt>Updated</dt><dd>${esc(time(S.state?.at))}</dd></dl>
         <p class="section-label">Theme</p><div class="seg" role="group" aria-label="Theme">${['system', 'light', 'dark'].map(t => `<button type="button" data-a="theme" data-v="${t}" aria-pressed="${themeChoice() === t}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div>
@@ -518,7 +523,7 @@
         let sent = 0
         let why = ''
         const failed = []
-        for (const c of consoles().filter(x => x.status !== 'stood-down')) {
+        for (const c of consoles().filter(x => !stoodDown(x))) {
           const r = await post('console', `dismiss ${c.callSign}`)
           if (r.error) {
             failed.push(c.callSign)

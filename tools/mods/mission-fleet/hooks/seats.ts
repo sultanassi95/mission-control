@@ -3,6 +3,46 @@ import type { Console } from '../types'
 /** The part of an engine agent record a seat is judged by. */
 export type AgentSeen = { id: string; status: string }
 
+/** The part of a console record the seat tests read: its status. */
+export type Seated = { status: string }
+
+/**
+ * Whether a console holds a seat: its record is `staffed`, so its Controller runs under its call sign and may be
+ * called, retuned, told a decision or stood down. A console still being staffed (`staffing`, no agent yet) and a
+ * stood-down one hold none. Every place that asks this asks here, so the answer cannot drift between the guard,
+ * the loops, the fleet and the snapshot the app reads.
+ */
+export function holdsSeat(c: Seated): boolean {
+  return c.status === 'staffed'
+}
+
+/** Whether a console is being staffed: its record is written, its agent is not spawned yet (`staffing`). */
+export function isStaffing(c: Seated): boolean {
+  return c.status === 'staffing'
+}
+
+/**
+ * Whether a console is live: staffed, or being staffed. A stood-down console is not. This is for counting and placing
+ * (colour slots, the staff call's live list); delivery, calls and the guard's approval use `holdsSeat`, never `isLive`,
+ * because a console still being staffed has no agent to reach.
+ */
+export function isLive(c: Seated): boolean {
+  return holdsSeat(c) || isStaffing(c)
+}
+
+/** Whether a console was stood down: its record is kept, but it holds no seat. */
+export function isStoodDown(c: Seated): boolean {
+  return c.status === 'stood-down'
+}
+
+/**
+ * What the app is told about a console's seat, so it never tests a status of its own: stood down, or still being staffed.
+ * It covers console rows only. A question's own `stoodDown` is another fact: no console holds a seat for that item.
+ */
+export function seatFlags(c: Seated): { stoodDown: boolean; staffing: boolean } {
+  return { stoodDown: isStoodDown(c), staffing: isStaffing(c) }
+}
+
 /**
  * Where a loop has ended. The engine says a message may yet resume an ended agent under the same id
  * (AgentStatus, completed, failed and killed alike), so an ended agent that is still listed stays guarded,
@@ -29,7 +69,7 @@ export function agentRuns(agents: AgentSeen[], agentId: string): boolean {
 
 /** A stood-down record of one scope, the front and the project a staff call names (a project undefined for a front's own console). */
 export function stoodDownOf(c: Console, front: string, project: string | undefined): boolean {
-  return c.status === 'stood-down' && c.front === front && c.project === project
+  return isStoodDown(c) && c.front === front && c.project === project
 }
 
 /**
@@ -48,7 +88,7 @@ export function withoutGone(list: Console[], front: string, project: string | un
  * guard stays, its sign is free. With the list unread, every record holds its sign.
  */
 export function claimsSign(c: Console, agents: AgentSeen[] | undefined): boolean {
-  return c.status !== 'stood-down' || agents === undefined || agentRuns(agents, c.agentId)
+  return !isStoodDown(c) || agents === undefined || agentRuns(agents, c.agentId)
 }
 
 /** The call signs a staff of `front` and `project` may not take: a record of another scope holds its sign for good, one of this scope while it claims it. */
@@ -58,6 +98,6 @@ export function signsTaken(list: Console[], front: string, project: string | und
 
 /** What `/console list` shows for a record: a staffed one by its agent's state, a stood-down one that still runs as such. */
 export function listState(c: Console, agents: AgentSeen[]): string {
-  if (c.status === 'staffed') return agents.find(a => a.id === c.agentId)?.status ?? 'unknown'
-  return c.status === 'stood-down' && agentRuns(agents, c.agentId) ? 'stood-down (running)' : c.status
+  if (holdsSeat(c)) return agents.find(a => a.id === c.agentId)?.status ?? 'unknown'
+  return isStoodDown(c) && agentRuns(agents, c.agentId) ? 'stood-down (running)' : c.status
 }

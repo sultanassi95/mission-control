@@ -17,7 +17,7 @@ function boot(tab = 'flight') {
   const stub = () => {
     const own = {}
     const el = new Proxy(function () {}, {
-      get: (_t, k) => (k in own ? own[k] : k === 'classList' ? { add() {}, remove() {}, toggle() {}, contains: () => false } : k === 'dataset' ? {} : k === 'style' ? {} : () => el),
+      get: (_t, k) => (k in own ? own[k] : k === 'classList' ? { add() {}, remove() {}, toggle() {}, contains: () => false } : k === 'dataset' ? {} : k === 'style' ? { setProperty() {} } : () => el),
       set: (_t, k, v) => ((own[k] = v), true),
       apply: () => el,
     })
@@ -26,6 +26,8 @@ function boot(tab = 'flight') {
   const byId = id => (els.has(id) ? els.get(id) : (els.set(id, stub()), els.get(id)))
   const streams = []
   const clicks = []
+  const menuClicks = []
+  const posts = []
   const window = { addEventListener() {} }
   const sandbox = {
     window,
@@ -49,15 +51,28 @@ function boot(tab = 'flight') {
       }
       close() {}
     },
-    fetch: async () => ({ ok: true, json: async () => [{ name: 'work', self: true }] }),
+    fetch: async (url, init) => {
+      if (String(url).endsWith('/op')) posts.push(JSON.parse(init.body))
+      return { ok: true, json: async () => [{ name: 'work', self: true }] }
+    },
     setInterval() {},
     setTimeout() {},
+    clearTimeout() {},
     console,
   }
   sandbox.globalThis = sandbox
+  // The fleet menu button is wired directly, not through the click handler: keep its listener so a test can tap it.
+  byId('menu').addEventListener = (type, fn) => type === 'click' && menuClicks.push(fn)
   for (const f of ['transcript.js', 'badge.js', 'md.js']) runInNewContext(read(f), sandbox)
   runInNewContext(read('app.js'), sandbox)
   return {
+    posts,
+    // Taps the fleet menu button and returns the sheet the page painted.
+    async openMenu() {
+      assert.ok(menuClicks.length, 'the page wired the fleet menu button')
+      await menuClicks[0]()
+      return byId('sheet-root').innerHTML
+    },
     async show(fleet) {
       for (let i = 0; i < 20 && !streams.length; i++) await new Promise(r => setTimeout(r, 5))
       assert.ok(streams.length, 'the page opened its state stream')
@@ -104,4 +119,92 @@ test('a card for a shared call sign shows the live console\'s report, never the 
   const html = await boot('consoles').show(SHARED)
   assert.match(html, /LIVE-CONSOLE-REPORT/)
   assert.doesNotMatch(html, /ENDED-AGENT-REPORT/)
+})
+
+// Whether a console is stood down is the mod's word, sent on each console of the snapshot (stoodDown, staffing). The page tests no
+// status of its own while the field is there; a snapshot from an older mod carries neither field and the record's status decides.
+test('a console the snapshot says is stood down is drawn stood down, whatever its status field reads', async () => {
+  const flagged = fleet([record('staffed', 'FLAGGED-REPORT', { live: 'running', stoodDown: true, staffing: false })])
+  const sheet = await (async () => {
+    const page = boot()
+    await page.show(flagged)
+    return page.press('open', 'FIELDKIT')
+  })()
+  assert.match(sheet, /This console is stood down/)
+  assert.doesNotMatch(sheet, /data-a="standdown"/)
+})
+
+test('a console the snapshot says is live keeps its controls, whatever its status field reads', async () => {
+  const page = boot()
+  await page.show(fleet([record('stood-down', 'FLAGGED-REPORT', { live: 'running', stoodDown: false, staffing: false })]))
+  const sheet = await page.press('open', 'FIELDKIT')
+  assert.match(sheet, /data-a="standdown"/)
+  assert.doesNotMatch(sheet, /This console is stood down/)
+})
+
+test('a snapshot from an older mod, with no stoodDown or staffing field, falls back to the record status', async () => {
+  const old = record('stood-down', 'ENDED-AGENT-REPORT', { live: 'completed' })
+  assert.equal('stoodDown' in old, false)
+  const page = boot()
+  await page.show(fleet([old]))
+  assert.match(await page.press('open', 'FIELDKIT'), /This console is stood down/)
+  const live = boot()
+  await live.show(fleet([record('staffed', 'LIVE-CONSOLE-REPORT', { live: 'running' })]))
+  const sheet = await live.press('open', 'FIELDKIT')
+  assert.match(sheet, /data-a="standdown"/)
+  assert.doesNotMatch(sheet, /This console is stood down/)
+})
+
+test('a console the snapshot says is being staffed shows Starting, and an older mod\'s staffing record does too', async () => {
+  const flagged = await boot('consoles').show(fleet([record('staffed', 'R', { staffing: true, stoodDown: false })]))
+  assert.match(flagged, /Starting/)
+  const older = await boot('consoles').show(fleet([record('staffing', 'R')]))
+  assert.match(older, /Starting/)
+  const plain = await boot('consoles').show(fleet([record('staffed', 'R', { staffing: false, stoodDown: false, live: 'running' })]))
+  assert.doesNotMatch(plain, /Starting/)
+})
+
+// Flags that contradict the status: the page must follow the flags, so each site that resolves a console reads the field and not the
+// record's status. Each case below is built so a site that tests the status instead gives a different answer.
+const contradicting = (sign, status, stoodDown, extra = {}) => record(status, `${sign}-REPORT`, { callSign: sign, name: `console-${sign.toLowerCase()}`, stoodDown, staffing: false, ...extra })
+
+test('a shared call sign whose flags contradict the status opens the console the flags call live', async () => {
+  const page = boot()
+  // First, as the fleet keeps it: the kept record, its status staffed but the mod says stood down; then the live one, its status stood-down but the mod says live.
+  await page.show(fleet([record('staffed', 'KEPT-REPORT', { stoodDown: true, staffing: false, live: 'completed' }), record('stood-down', 'LIVE-REPORT', { stoodDown: false, staffing: false, live: 'running' })]))
+  const sheet = await page.press('open', 'FIELDKIT')
+  assert.match(sheet, /LIVE-REPORT/)
+  assert.doesNotMatch(sheet, /KEPT-REPORT/)
+  assert.match(sheet, /data-a="standdown"/)
+  assert.doesNotMatch(sheet, /This console is stood down/)
+})
+
+test('the consoles tab puts a console the flags call stood down last, whatever its status reads', async () => {
+  const downByFlag = contradicting('DOWNFLAG', 'staffed', true, { live: 'running' })
+  const liveByFlag = contradicting('LIVEFLAG', 'stood-down', false, { live: 'running' })
+  const html = await boot('consoles').show(fleet([downByFlag, liveByFlag]))
+  assert.ok(html.indexOf('data-v="LIVEFLAG"') >= 0 && html.indexOf('data-v="DOWNFLAG"') >= 0, 'both cards are painted')
+  assert.ok(html.indexOf('data-v="LIVEFLAG"') < html.indexOf('data-v="DOWNFLAG"'), 'the live console comes before the stood-down one')
+})
+
+// Two consoles the flags call stood down though their status reads staffed, one the flags call live though its status reads stood-down.
+const FLAGGED = fleet([contradicting('DOWNONE', 'staffed', true), contradicting('DOWNTWO', 'staffed', true), contradicting('LIVEONE', 'stood-down', false)])
+
+test('the fleet menu counts the consoles the flags call live, and dismiss-all disables only when none is', async () => {
+  const page = boot()
+  await page.show(FLAGGED)
+  const sheet = await page.openMenu()
+  assert.match(sheet, /<dd>1 staffed<\/dd>/)
+  assert.doesNotMatch(sheet, /data-a="stopask" disabled/)
+  const none = boot()
+  await none.show(fleet([contradicting('DOWNONE', 'staffed', true)]))
+  assert.match(await none.openMenu(), /<dd>0 staffed<\/dd>/)
+  assert.match(await none.openMenu(), /data-a="stopask" disabled/)
+})
+
+test('dismiss-all sends a dismissal to each console the flags call live, and to none the flags call stood down', async () => {
+  const page = boot()
+  await page.show(FLAGGED)
+  await page.press('stopyes')
+  assert.deepEqual(page.posts.map(p => p.text), ['dismiss LIVEONE'])
 })

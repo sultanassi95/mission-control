@@ -1,5 +1,7 @@
 import type { DecisionOption, PendingAdvisory, PollItem, Slots } from '../types'
 
+import { holdsSeat, isLive } from './seats'
+
 export type StatusCheck = {
   state?: string
   shipped?: string
@@ -119,13 +121,13 @@ export type Seat = { callSign: string; agentId: string; status: string }
 
 /**
  * The console whose Controller may hear an item's answer now: the agent that raised it, while its
- * console is staffed, and never a later console under the same call sign. An item opened before
- * agent ids were recorded falls back to the console staffed under its call sign.
+ * console holds a seat, and never a later console under the same call sign. An item opened before
+ * agent ids were recorded falls back to the console holding a seat under its call sign.
  */
 export function liveSeat<S extends Seat>(item: Pick<PollItem, 'agentId' | 'from'>, seats: readonly S[]): S | undefined {
   return item.agentId
-    ? seats.find(s => s.agentId === item.agentId && s.status === 'staffed')
-    : seats.find(s => s.callSign === item.from && s.status === 'staffed')
+    ? seats.find(s => s.agentId === item.agentId && holdsSeat(s))
+    : seats.find(s => s.callSign === item.from && holdsSeat(s))
 }
 
 /** A decision the founder made that is sent to a Controller: a go, a no-go or an answered question. */
@@ -267,7 +269,7 @@ export type Staffed = { callSign: string; status: string; staffedAt?: string }
 export function placeSlots(map: Slots, seats: readonly Staffed[]): Slots {
   // One seat per call sign, as staffing writes them; a second record under one call sign is ignored.
   const live: Staffed[] = []
-  for (const s of seats) if ((s.status === 'staffed' || s.status === 'staffing') && !live.some(l => l.callSign === s.callSign)) live.push(s)
+  for (const s of seats) if (isLive(s) && !live.some(l => l.callSign === s.callSign)) live.push(s)
   live.sort((a, b) => (a.staffedAt ?? '').localeCompare(b.staffedAt ?? ''))
   const held = new Set<number>()
   const unplaced: string[] = []

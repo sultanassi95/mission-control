@@ -620,6 +620,18 @@ test('the fleet never approves its own send to a console that is stood down', ()
   expect(fleetSelfApproval('SendMessage', { to: 'k1', message: 'go' }, seats)).toBe('ACME')
 })
 
+test('the fleet never approves its own send to a stood-down Controller whose agent still runs, only to the console holding the seat', () => {
+  // The guard sees records, not the engine's agent list: a stood-down record keeps its agent id while that agent runs
+  // (it still counts as a Controller to the guard), and a message must not wake it. Only the staffed record under the
+  // same call sign, a later agent, is approved.
+  const seats = [
+    { callSign: 'MISSION-CONTROL', agentId: 'a1', name: 'console-mission-control', status: 'stood-down' },
+    { callSign: 'MISSION-CONTROL', agentId: 'a9', name: 'console-mission-control', status: 'staffed' },
+  ]
+  expect(fleetSelfApproval('SendMessage', { to: 'a1', message: 'go' }, seats)).toBeUndefined()
+  expect(fleetSelfApproval('SendMessage', { to: 'a9', message: 'go' }, seats)).toBe('MISSION-CONTROL')
+})
+
 test('the fleet approves its own spawn only of a Controller under a reserved console name', () => {
   const seats = [{ callSign: 'ACME', agentId: '', name: 'console-acme', status: 'staffing' }]
   expect(fleetSelfApproval('Agent', { subagent_type: 'mission-fleet:controller', name: 'console-acme' }, seats)).toBe('ACME')
