@@ -570,3 +570,17 @@ test('a founder marker anywhere in the leading markers makes the line the founde
   expect(parseDecision('urgent: flight: engineering: founder: Pick one?')).toEqual({ question: 'Pick one?', options: [], urgent: true, audience: 'founder' })
   expect(todoAudience('flight: engineering: founder: approve the access request')).toEqual({ audience: 'founder', text: 'approve the access request' })
 })
+
+test('a first clause that names the founder makes the decision or to-do the founder\'s, however it is written, and a founder word later in the text does not', () => {
+  const lines = ['Founder - pick the plan? | 1) A: a | 2) B: b', 'for the founder: which plan? | 1) A: a | 2) B: b', 'FOUNDER DECISION which plan? | 1) A: a | 2) B: b', 'engineering: Founder - pick the plan? | 1) A: a | 2) B: b']
+  for (const line of lines) expect(decisionAudience(parseDecision(line))).toBe('founder')
+  // A to-do marked for Flight whose first clause names the founder is the founder's.
+  expect(todoAudience('flight: for the founder: approve the plan')).toEqual({ audience: 'founder', text: 'for the founder: approve the plan' })
+  // The founder named after the first clause (a question mark, a colon, a separator or six words in) is only text.
+  expect(decisionAudience(parseDecision('Which branch should it build on? The founder already chose the plan. | 1) A: a | 2) B: b'))).toBe('engineering')
+  expect(decisionAudience(parseDecision('Which branch should it build on - the founder chose a plan | 1) A: a | 2) B: b'))).toBe('engineering')
+  expect(decisionAudience(parseDecision('Which of these two branches should it build on for the founder | 1) A: a | 2) B: b'))).toBe('engineering')
+  expect(todoAudience('flight: rebuild the search index for the engine, the founder asked for it')).toEqual({ audience: 'engineering', text: 'rebuild the search index for the engine, the founder asked for it' })
+  // The marker shape is still read as before: a marker word later in a question is part of the question.
+  expect(parseDecision('Ask the founder: which one?').audience).toBeUndefined()
+})

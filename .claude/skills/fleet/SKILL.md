@@ -101,7 +101,9 @@ block, a `notes:` line and a `for you to do:` block:
   goes to the founder whatever its marker, as does a to-do naming one. A head
   carrying a founder marker among any number of engineering ones is the
   founder's, at most one `urgent:` is read, markers may be wrapped in bold or
-  backticks, and the rest is the question. Flight's prompt puts the founder's
+  backticks, and the rest is the question. A question or to-do whose first clause
+  (up to the first colon, ` - `, question mark, period or `|`, at most six
+  words) names the founder is the founder's, marked or not. Flight's prompt puts the founder's
   questions first and says to close every engineering question with
   `/console answer`. A
   question the founder reads is never lowered to Flight by a later line. Each routed item writes `route <id> engineering|founder` to

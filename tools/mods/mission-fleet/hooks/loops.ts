@@ -409,18 +409,31 @@ function readMarks(line: string, marks: RegExp): { rest: string; urgent: boolean
 }
 
 /**
- * The audience a decision is recorded with. The founder's when its marker says so, or when its question or an option's
- * label or description names an irreversible or outward-facing action (founderKind), whatever the marker; otherwise its marker,
+ * The first clause of a line once its markers are off: its text up to the first colon, " - " separator, question
+ * mark, period or "|", and at most its first six words when none of those comes sooner.
+ */
+export function firstClause(text: string): string {
+  const end = text.search(/:|\s-\s|\?|\.|\|/)
+  return (end >= 0 ? text.slice(0, end) : text).split(/\s+/).filter(Boolean).slice(0, 6).join(' ')
+}
+
+/** True when the first clause names the founder as a whole word, in any case ("Founder - ...", "for the founder: ...", "FOUNDER DECISION ..."). */
+const namesFounder = (text: string): boolean => /\bfounder\b/i.test(firstClause(text))
+
+/**
+ * The audience a decision is recorded with. The founder's when its marker says so, when its first clause names the founder
+ * (firstClause), or when its question or an option's label or description names an irreversible or outward-facing action (founderKind), whatever the marker; otherwise its marker,
  * else UNMARKED_AUDIENCE.
  */
 export function decisionAudience(d: Pick<Decision, 'question' | 'options' | 'audience'>): Audience {
-  if (d.audience === 'founder' || founderKind([d.question, ...d.options.flatMap(o => [o.label, o.does ?? ''])].join(' '))) return 'founder'
+  if (d.audience === 'founder' || namesFounder(d.question) || founderKind([d.question, ...d.options.flatMap(o => [o.label, o.does ?? ''])].join(' '))) return 'founder'
   return d.audience ?? UNMARKED_AUDIENCE
 }
 
 /**
  * A to-do line with its markers taken off. A to-do is the founder's unless its line opens with `flight:` or
- * `engineering:` and names no irreversible or outward-facing action (founderKind): a line that only mentions Flight
+ * `engineering:`, names no irreversible or outward-facing action (founderKind) and does not name the founder in its
+ * first clause (firstClause): a line that only mentions Flight
  * stays the founder's, so a to-do is never taken from the founder by a word in its middle. (A question with no marker
  * is the Controller's engineering question; a to-do with none stays the founder's, since a to-do is by its own
  * definition a step only the founder can take.)
@@ -428,7 +441,7 @@ export function decisionAudience(d: Pick<Decision, 'question' | 'options' | 'aud
 export function todoAudience(text: string): { audience: Audience; text: string } {
   const { rest, audience } = readMarks(text, AUDIENCE_MARK)
   if (audience === undefined) return { audience: 'founder', text }
-  return { audience: audience === 'engineering' && !founderKind(rest) ? 'engineering' : 'founder', text: rest }
+  return { audience: audience === 'engineering' && !namesFounder(rest) && !founderKind(rest) ? 'engineering' : 'founder', text: rest }
 }
 
 /** The audience of a stored item once a report lists its line again: the founder's stays the founder's, and a founder line raises an engineering item. */
