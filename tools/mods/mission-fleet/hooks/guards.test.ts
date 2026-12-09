@@ -1571,7 +1571,7 @@ test('workflow: every name the script reads is its own or on the allowlist; a fu
 
 test('an Atlassian issue link and read pass; every other Atlassian write and any destructive operation is refused', () => {
   const W = 'mcp__plugin_atlassian_atlassian__executeWrite'
-  const link = { name: 'createJiraIssueLink', cloudId: 'c1', inputs: { linkType: 'Relates', inwardIssue: 'VEN-263', outwardIssue: 'VEN-209' } }
+  const link = { name: 'createJiraIssueLink', cloudId: 'c1', inputs: { linkType: 'Relates', inwardIssue: 'PRJ-263', outwardIssue: 'PRJ-209' } }
   expect(toolRefusal('controller', W, link, [])).toBeUndefined()
   expect(toolRefusal('controller', 'mcp__claude_ai_Atlassian_Rovo__executeWrite', link, [])).toBeUndefined()
   expect(toolRefusal('controller', 'mcp__plugin_atlassian_atlassian__executeRead', { name: 'listJiraIssueLinkTypes', cloudId: 'c1', inputs: {} }, [])).toBeUndefined()

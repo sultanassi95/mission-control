@@ -419,7 +419,7 @@ test('a to-do with the same words and links as an open one is not new, however i
     'Merge web-app #225 "https://github.com/o/web-app/pull/225".',
   ])).toEqual([false, false, false, true, true, false, false, false])
   // A tracker key is a link: the same words with another issue key are a different to-do.
-  expect(newTodos(['Link VEN-263 to VEN-209'], ['Link VEN-263 to VEN-209.', 'Link VEN-267 to VEN-211'])).toEqual([false, true])
+  expect(newTodos(['Link PRJ-263 to PRJ-209'], ['Link PRJ-263 to PRJ-209.', 'Link PRJ-267 to PRJ-211'])).toEqual([false, true])
 })
 
 test('a to-do repeated inside one report opens once; with nothing open, the first of each opens', () => {
