@@ -1482,7 +1482,8 @@ test('a clear\'s marker for another folder is not taken at session start', async
   const w = clearWorld(on)
   await seeded($, w, { 'app:sid-1': wish() })
   await clears($, 'sid-1')
-  ;(w.held['appCleared:sid-1'] as { root: string }).root = '/elsewhere'
+  // The kit hands the store a frozen value: the marker is replaced, not edited.
+  w.held['appCleared:sid-1'] = { ...(w.held['appCleared:sid-1'] as object), root: '/elsewhere' }
   w.id = 'sid-2'
   await startSession($)
   await until(() => w.spawns.length > 0)
@@ -1497,7 +1498,7 @@ test('a marker whose nonce is not the one this process holds is not taken', asyn
   const w = clearWorld(on)
   await seeded($, w, { 'app:sid-1': wish() })
   await clears($, 'sid-1')
-  ;(w.held['appCleared:sid-1'] as { nonce: string }).nonce = 'f'.repeat(32)
+  w.held['appCleared:sid-1'] = { ...(w.held['appCleared:sid-1'] as object), nonce: 'f'.repeat(32) }
   w.id = 'sid-2'
   await startSession($)
   await until(() => w.spawns.length > 0)
