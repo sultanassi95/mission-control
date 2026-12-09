@@ -93,8 +93,8 @@ moves under `prefers-reduced-motion: reduce`.
 | Tab bar | default, selected, badge, focus | iOS tab bar / Material navigation bar (4 destinations: Flight, Consoles, Loops, Agents) | bottom, thumb zone; the tab list sits inside a `nav` named "Views"; the Flight tab's badge (its number hidden from screen readers, which read ", 3 waiting" with the tab's name) = what waits on the founder: the Controllers' open questions (Flight asks them) and open to-dos |
 | Composer | empty, typing, with attachments, sending, queued, refused | messaging composer | `/` opens the command sheet; the paperclip attaches files (Attachments); Enter sends on desktop. A queued message shows as the founder's bubble until Flight's transcript holds it, or until the fleet answers its op itself (a console command such as list); a slash command reads back as typed, never as the engine's command tags |
 | Command sheet | open, filtered, empty result | bottom sheet + search | grouped by source; "at the Mac" mark for terminal menus |
-| Console card | running, waiting, idle, stood down, failed, focus | list card with a state stripe | stripe + pill, never colour alone |
-| Agent row | running, starting, waiting, idle, finished (done, failed, stopped), ended, long name | `.card` with a state stripe, in the Agents tab | one row per sub-agent the session itself started, never a Controller or a Controller's back room (those are the Consoles tab's). The head is the name, or the first line of its task when it has none, in `.task` (three lines, then an ellipsis; an unbroken word wraps anywhere), then a state pill; the meta line is the model in a `.tag` (left out when the engine never said), then "started 10:42 · 3 min" while it runs and "ran 12 min · ended 10:54" once it ended. Not a button: nothing is steered from here. Stripe and pill carry the state, the label always says it: Starting and Running use `--run`, Waiting (held on work it owns, never on the founder), Idle and Ended (left the engine's list, outcome unknown) use `--idle`, Done `--done`, Failed and Stopped `--fail` |
+| Console card | running, waiting, idle, stood down, stopped, focus | list card with a state stripe | stripe + pill, never colour alone; the words are in Words for a state, below. The line under the call sign is the console's state with how long ago that report came in ("Lane 3 under way · 2 h"); with no report it is the console's newest reply, marked "Reply:" and followed by its age when the snapshot carries one (`saidAt`), so a reply never reads as an aged report; with neither, "No status check yet.". A card opens a sheet, so it is a button and answers a hover and a press with an `--accent` border |
+| Agent row | running, starting, waiting on its work, idle, finished (done, stopped), ended, long name | `.card` with a state stripe, in the Agents tab | one row per sub-agent the session itself started, never a Controller or a Controller's back room (those are the Consoles tab's). The head is the name, or the first line of its task when it has none, in `.task` (three lines, then an ellipsis; an unbroken word wraps anywhere), then a state pill; the meta line is the model in a `.tag` (left out when the engine never said), then "started 10:42 · 3 min" while it runs and "ran 12 min · ended 10:54" once it ended. Not a button: nothing is steered from here, so the row sits flat on `--surface` with no border, where a console card is `--raised` with a `--line` border and answers a hover and a press. Stripe and pill carry the state, the label always says it (Words for a state, below): Starting and Running use `--run`, Waiting on its work (held on work it owns, never on the founder), Idle and Ended (left the engine's list, outcome unknown) use `--idle`, Done `--done`, Stopped `--fail` |
 | Console sheet | default, retuning, confirming stand-down | bottom sheet | Call, Retune, Stand down; destructive action confirms in-page |
 | To-do card | open, sending Done | action card in the Flight tab, beneath the messages, oldest first | `.gate.todo`: an action only the founder can take. The meta line is the call-sign chip, then `· id · time`; the title in regular weight with its links live; Done (`.go.secondary`) checks it off and tells the Controller that left it, and the card leaves; the report it came from sits behind a details row, "The report it came from" |
 | Waiting questions | one, several, urgent | `.notice` in the Flight tab, above Flight's question | a named section, not a live region (a new question never re-reads the rest): the Controllers' open questions Flight has not asked yet, a list item each: the call-sign chip, "asks" ("asks (urgent)"), the question; then "Flight asks it here when its turn ends." A question on the Question card below is not listed again |
@@ -124,6 +124,24 @@ is free.", and when an op is not sent the toast is an error naming each console
 left out, with the reason. The fleet's toast for each op that summary covers is
 not shown over it.
 
+## Words for a state
+
+One word per state in every view, so the same red never carries two names and a word never changes its meaning between tabs.
+
+| State | Word | Colour | Where |
+|---|---|---|---|
+| About to run | Starting | `--run` | Consoles, Agents |
+| Doing its work | Running | `--run` | Consoles, Agents |
+| Needs the founder | Waiting on you | `--wait` | Consoles only: an open question or to-do names the Controller |
+| Held on work it owns | Waiting on its work | `--idle` | Agents only; never the founder, so never the waiting colour |
+| Nothing in flight | Idle | `--idle` | Consoles, Agents |
+| Finished without a failure | Done | `--done` | Agents |
+| Ended without finishing, whether it crashed or was killed | Stopped | `--fail` | Consoles (the "stopped" tile counts it), Agents |
+| Left the engine's list, outcome unknown | Ended | `--idle` | Agents |
+| Retired on purpose | Stood down | `--idle` | Consoles |
+
+A span of time reads the same wherever it appears: "under 1 min", "5 min", "3 h", "2 d". An age on a card's meta line keeps its case when the line is upper case (the `.age` span), so "3 h" never reads "3 H". The group heading over rows that have not ended is "Active", because it holds Starting, Running, Waiting on its work and Idle rows alike.
+
 ## State matrix
 
 | View | Empty | Loading | Error | Long content | Direction | Narrow |
@@ -132,7 +150,7 @@ not shown over it.
 | Attachment tray | hidden | the items lock (remove buttons, the paperclip and the draft disabled) and the hint reads "Sending 2 of 3…" | a refused pick names each file and why in one toast; a failed upload names the file and the server's reason and keeps the tray for a retry, which does not send a stored file twice | names end in an ellipsis, the full name kept in the remove button's name; ten items scroll in their own row | LTR | 320 px: the row scrolls sideways with no page scroll |
 | Consoles | "No consoles staffed." + the `/console staff` hint | four grey summary tiles | as Flight; a call sign with no slot gets the idle chip | task text wraps to 3 lines; the sheet shows all | LTR | 320 px |
 | Loops | "No loop traffic yet." | none (data arrives with state) | as Flight | first line only; tap expands; a row's route names each known Controller with its chip | LTR | 320 px, filter chips scroll sideways in their own row |
-| Agents | "No sub-agents yet. Ones this session starts for a prompt appear here while they run, and for an hour after they end." | before the first state: "Checking the fleet…" (data arrives with state) | the engine's agent list could not be read: a `.notice`, "The engine's agent list is not available, so sub-agents are not shown. Consoles and Loops are unaffected.", and no rows; a snapshot from a mod that sends no list reads the same | a name wraps to 3 lines then ends in an ellipsis, an unbroken word wraps anywhere; running rows first (newest first), then a "Finished in the last hour" group (newest first, at most 40); a model the engine never named is left out | LTR | 320 px, one column; from 1024 px the rows sit in one column at `--read` like Loops |
+| Agents | "No sub-agents yet. Flight starts them for a prompt; they show here while they run and for an hour after they end." (plain, as the Consoles one) | before the first state: "Checking the fleet…" (data arrives with state) | the engine's agent list could not be read: plain `.sys` text, not the amber `.notice` that means the founder must act, "The engine's agent list can't be read, so sub-agents are not shown. They appear again by themselves once the engine answers. Consoles and Loops are unaffected.", and no rows; a snapshot from a mod that sends no list reads the same | a name wraps to 3 lines then ends in an ellipsis, an unbroken word wraps anywhere; "Active" rows first (newest first), then a "Finished in the last hour" group (newest first, at most 40); a model the engine never named is left out | LTR | 320 px, one column; from 1024 px the rows sit in one column at `--read` like Loops |
 | Header and sessions sheet | no session listed: the front door's own Flight is shown unnamed, switcher hidden, the remembered session kept and nothing said about it, and the next listing that names a session decides as on open; a sheet left open reads "No session is running. Type /console app <name> in a Claude session." | before the first listing: no session named, switcher hidden, link line "Connecting to Flight…"; a send waits with "Still connecting to Flight. Try again in a moment." | Mac unreachable: link line "Not connected: sign in to Tailscale, or open the link /console app printed", switcher hidden; an open sessions sheet reads "Can't reach the Mac to list sessions; trying again."; the Mac reached but the current session's Flight not answering: link line "Flight not answering; retrying", the cause first so a narrow header still shows it; a remembered or current session that stopped: one line, "Engine is not running; showing Work." | many sessions: the sheet lists every one and scrolls; a long name ends in an ellipsis in the header button and wraps in its row | LTR | 320 px: title, switcher and menu stay on one line |
 
 ## Agents tab comp
@@ -155,33 +173,35 @@ The six states at 390 px (light and dark use the same tokens; a row is a `.card`
 ```
 1 EMPTY                               2 ONE LIVE
 +-----------------------------------+ +-----------------------------------+
-| No sub-agents yet. Ones this      | | RUNNING                           |
-| session starts for a prompt       | | |# Read the transcript   Running  |
-| appear here while they run, and   | | |# [sonnet] started 10:42 · 3 min |
-| for an hour after they end.       | +-----------------------------------+
+| No sub-agents yet. Flight starts  | | ACTIVE                            |
+| them for a prompt; they show here | | |# Read the transcript   Running  |
+| while they run and for an hour    | | |# [sonnet] started 10:42 · 3 min |
+| after they end.                   | +-----------------------------------+
 +-----------------------------------+
 
 3 MANY                                4 FINISHED
 +-----------------------------------+ +-----------------------------------+
-| RUNNING                           | | FINISHED IN THE LAST HOUR         |
+| ACTIVE                            | | FINISHED IN THE LAST HOUR         |
 | |# probe batch 3         Running  | | |# probe batch 1         Done     |
-| |# probe batch 2         Running  | | |# [haiku] ran 12 min · ended 10:54|
-| |# research agent        Idle     | | |# reader                Failed   |
-| FINISHED IN THE LAST HOUR         | | |# scout                 Ended    |
-| |# probe batch 1         Done     | | |# ran 20 min · ended 10:30        |
-+-----------------------------------+ +-----------------------------------+
+| |# probe batch 2         Starting | | |# [haiku] ran 12 min · ended 10:54|
+| |# research agent  Waiting on its  | | |# reader                Stopped  |
+| |#                 work            | | |# scout                 Ended    |
+| FINISHED IN THE LAST HOUR         | | |# ran 20 min · ended 10:30        |
+| |# probe batch 1         Done     | +-----------------------------------+
++-----------------------------------+
 
 5 LONG NAME                           6 NO ENGINE LIST
 +-----------------------------------+ +-----------------------------------+
-| RUNNING                           | | The engine's agent list is not    |
-| |# Compare every row of the       | | available, so sub-agents are not  |
-| |# quarterly export against the   | | shown. Consoles and Loops are     |
-| |# ledger and report each ...     | | unaffected.                       |
-| |# [opus] started 09:12 · 1 h     | +-----------------------------------+
-+-----------------------------------+
+| ACTIVE                            | | The engine's agent list can't be  |
+| |# Compare every row of the       | | read, so sub-agents are not       |
+| |# quarterly export against the   | | shown. They appear again by       |
+| |# ledger and report each ...     | | themselves once the engine        |
+| |# [opus] started 09:12 · 1 h     | | answers. Consoles and Loops are   |
++-----------------------------------+ | unaffected.                       |
+                                      +-----------------------------------+
 ```
 
-`|#` is the row's state stripe. A row that left the engine's list reads Ended with the same "ran ... · ended ..." line as any finished one; the page draws no further line about the outcome being unknown, so the pill word is all it says. The model tag shows whatever model id the engine reports, an alias or a full id, as given. Nothing new is drawn: `--raised`, `--line`, `--r-card`, `--s2` to `--s4`, `--t-sm` and `--t-xs` with their `--lh-*`, the state colours of the table above, and the existing `.card` and its stripe, `.pill`, `.tag`, `.section-label`, `.empty`, `.notice` and `.sys`. The tab icon is a parent node over two child nodes, stroke only like the other three, `aria-hidden`; the tab's own text names it "Agents". Each group is a list labelled "Running sub-agents" or "Finished sub-agents", under its visible group label; a row is not a control, so it takes no focus.
+`|#` is the row's state stripe. A row that left the engine's list reads Ended with the same "ran ... · ended ..." line as any finished one; the page draws no further line about the outcome being unknown, so the pill word is all it says. The model tag shows whatever model id the engine reports, an alias or a full id, as given. Nothing new is drawn: `--raised`, `--line`, `--r-card`, `--s2` to `--s4`, `--t-sm` and `--t-xs` with their `--lh-*`, the state colours of the table above, and the existing `.card` and its stripe, `.pill`, `.tag`, `.section-label`, `.empty`, `.notice` and `.sys`. The tab icon is a parent node over two child nodes, stroke only like the other three, `aria-hidden`; the tab's own text names it "Agents". Each group is a list labelled "Active sub-agents" or "Finished sub-agents", under its visible group label. A row is not a control, so it takes no focus; the list is scrolled by the page itself, so while rows show the page (`main`, named "Sub-agents") is one Tab stop and the arrow and page keys scroll it, its focus ring drawn inside its edge. The no-list note is `.sys` text, the plain voice for an outage, never `.notice`, which is the colour of what waits on the founder.
 
 ## Desktop (1024 px and wider)
 
@@ -206,5 +226,5 @@ discoverable).
 - Shipping sizes: 320, 390 and 1280 px wide.
 - Themes: light and dark, following the system setting unless the founder picks Light or Dark in the menu (Theme choice).
 - Offline: no http(s) load other than the app's own origin (CSP `default-src 'self'`).
-- Accessibility: every control reachable by keyboard with a visible focus; every icon-only control (tab icons, the `/` button, sheet close) carries an accessible name; live regions for toasts and the link line; the composer is a `section` named "Composer" and the tab list sits in a `nav` named "Views", so no control sits outside a landmark; the gate is axe-core with no violations, run on a view when it changes with the best-practice rules on (`axeTags` in `verify/web/verify.config.json`), which is what reports a control outside every landmark.
+- Accessibility: every control reachable by keyboard with a visible focus, and every region that scrolls without a control in it (the Agents list) a Tab stop of its own, since axe's `scrollable-region-focusable` fails it otherwise; every icon-only control (tab icons, the `/` button, sheet close) carries an accessible name; live regions for toasts and the link line; the composer is a `section` named "Composer" and the tab list sits in a `nav` named "Views", so no control sits outside a landmark; the gate is axe-core with no violations, run on a view when it changes with the best-practice rules on (`axeTags` in `verify/web/verify.config.json`), which is what reports a control outside every landmark.
 - Visual baselines: screenshots at 390 px, light and dark, taken when a view changes and kept with that change's evidence, not in this repo.
