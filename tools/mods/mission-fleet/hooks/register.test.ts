@@ -3040,9 +3040,14 @@ test('an engineering question Flight asks the founder through a header is the fo
   const polls = pollWrites(on)
   seed(on, { poll: [ENG7], consoles: [MC] })
   dialog(on, { [Q7.title]: 'Its own branch off main' })
-  on('session.send', () => ({ isDelivered: true }))
+  const sent: string[] = []
+  on('session.send', (_$, e) => {
+    sent.push(e.text)
+    return { isDelivered: true }
+  })
   await ask($, [Q7_ASKED])
-  expect(polls.at(-1)?.find(p => p.id === 'MI7')).toMatchObject({ state: 'answered', audience: 'founder', decidedBy: 'founder' })
+  expect(polls.at(-1)?.find(p => p.id === 'MI7')).toMatchObject({ state: 'answered', audience: 'founder', decidedBy: 'relayed' })
+  expect(sent[0]).toContain('The founder answered MI7 (passed on by Flight): 2) Its own branch off main')
   const lines = audit.map(l => l.split('\t').slice(1, 4).join(' '))
   const route = lines.indexOf('route MI7 founder (was engineering)')
   const answered = lines.findIndex(l => l.startsWith('answered MI7'))
@@ -3086,4 +3091,26 @@ test('a flight: to-do that names a merge is the founder\'s: Flight\'s tool done 
   expect(JSON.stringify(await tool('done MI1'))).toContain('A to-do is the founder\'s to check off unless its Controller addressed it to Flight')
   expect(sent).toEqual([])
   expect((polls.at(-1) ?? []).find(p => p.id === 'MI1')?.state).toBe('open')
+})
+
+test('in a batch, each header is judged by its own question: an item whose header carried another item\'s title is not rewritten, though the batch holds its title', async ($, on) => {
+  portfolio(on)
+  const audit = auditLines(on)
+  const polls = pollWrites(on)
+  const A: PollItem = { ...ENG7, id: 'MI1', title: 'Which branch should it build on?' }
+  const B: PollItem = { ...ENG8, id: 'MI2', title: 'Keep the old Poll for a week?' }
+  seed(on, { poll: [A, B], consoles: [MC] })
+  // Question 1's header names A but carries B's title; question 2's header names B and carries A's title.
+  dialog(on, { [B.title]: 'Keep it', [A.title]: 'The epic branch' })
+  const sent: string[] = []
+  on('session.send', (_$, e) => {
+    sent.push(e.text)
+    return { isDelivered: true }
+  })
+  const r = await ask($, [{ header: 'MI1', question: B.title, options: [{ label: 'Keep it' }, { label: 'Drop it' }] }, { header: 'MI2', question: A.title, options: [{ label: 'The epic branch' }, { label: 'Its own branch off main' }] }])
+  expect(sent).toEqual([])
+  expect(polls.filter(l => l.some(p => p.state !== 'open' || p.audience !== 'engineering'))).toEqual([])
+  expect(JSON.stringify(r)).toContain('The answer under MI1 was not delivered')
+  expect(JSON.stringify(r)).toContain('The answer under MI2 was not delivered')
+  expect(audit.join('\n')).not.toContain('\troute\tMI')
 })

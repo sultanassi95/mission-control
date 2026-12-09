@@ -653,13 +653,19 @@ test('an answer Flight types on a founder item reads as Flight reporting the fou
   expect(outcomeText({ ...byFlight, decidedBy: 'relayed' })).toContain('The founder answered MI7 (passed on by Flight): 2)')
 })
 
-test('a header names an engineering item only when the question asked is its own text; a header naming an item never asked is not matched for escalation', () => {
-  const eng: PollItem = { ...QUESTION, audience: 'engineering' }
-  expect(askedThroughHeader(eng, [{ header: 'MI7', question: 'Which branch should MC-136 build on?' }])).toBe(true)
-  expect(askedThroughHeader(eng, [{ header: 'MI7', question: '  which branch should  MC-136 build on?  ' }])).toBe(true)
-  expect(askedThroughHeader(eng, [{ header: 'MI7', question: 'Something else the founder was asked?' }])).toBe(false)
-  expect(askedThroughHeader(eng, [{ header: 'MI7' }])).toBe(false)
-  expect(askedThroughHeader(eng, [])).toBe(false)
+test('a header names an engineering item only when the question that carried the header is its own text, however the rest of the batch reads', () => {
+  const A: PollItem = { ...QUESTION, id: 'MI1', audience: 'engineering', title: 'Which branch should it build on?' }
+  const B: PollItem = { ...QUESTION, id: 'MI2', audience: 'engineering', title: 'Which port?' }
+  expect(askedThroughHeader(A, 'Which branch should it build on?')).toBe(true)
+  expect(askedThroughHeader(A, '  which branch  should it build on?  ')).toBe(true)
+  expect(askedThroughHeader(A, 'Which port?')).toBe(false)
+  expect(askedThroughHeader(A, undefined)).toBe(false)
+  // Question 1's header names A but carries B's title, and question 2's header names B with B's title: A is not asked.
+  const same = matchAnswers([A, B], [{ header: 'MI1', question: 'Which port?' }, { header: 'MI2', question: 'Which port?' }], { 'Which port?': '1' })
+  expect(same.map(m => `${m.item.id} ${askedThroughHeader(m.item, m.question)}`)).toEqual(['MI1 false', 'MI2 true'])
+  // Each header carries the other item's title: no item is asked, though the batch holds both titles.
+  const crossed = matchAnswers([A, B], [{ header: 'MI1', question: 'Which port?' }, { header: 'MI2', question: 'Which branch should it build on?' }], { 'Which port?': '1', 'Which branch should it build on?': '1' })
+  expect(crossed.map(m => `${m.item.id} ${askedThroughHeader(m.item, m.question)}`)).toEqual(['MI1 false', 'MI2 false'])
 })
 
 test('the broad words route to the founder, and only the benign cases are carved out: a design token, a token file, a primary key, an email field or column, paying attention, a partner API', () => {

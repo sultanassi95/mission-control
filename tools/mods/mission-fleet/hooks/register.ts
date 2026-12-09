@@ -1398,7 +1398,7 @@ async function deliverAnswers($: EngineInterface, questions: AskQuestion[], answ
     // An engineering item answered through a question's header was put to the founder by Flight: it is the founder's now,
     // but only when the question asked is the item's own text. A header alone names no item Flight did not ask.
     if (routeOf(m.item) === 'engineering') {
-      if (!askedThroughHeader(m.item, questions)) {
+      if (!askedThroughHeader(m.item, m.question)) {
         await log($, 'ask', m.item.id, `answer not delivered: the header names an engineering item and the question asked is not its text; answer: ${m.note.slice(0, 120) || m.choice}`)
         lines.push(`The answer under ${m.item.id} was not delivered: it is an engineering item and the question asked was not its own text. It stays open and is yours to decide: /console answer ${m.item.id} <n|text>.`)
         continue

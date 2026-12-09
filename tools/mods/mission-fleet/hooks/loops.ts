@@ -289,22 +289,23 @@ export type AskedQuestion = { question?: string; header?: string }
  * question's text. Each answer is an option's label (choice counts from 1), its number, or the
  * founder's own words (choice 0, the words as the note).
  */
-export function matchAnswers(items: readonly PollItem[], questions: readonly AskedQuestion[], answers: Record<string, string>): { item: PollItem; choice: number; note: string }[] {
-  const out: { item: PollItem; choice: number; note: string }[] = []
+export function matchAnswers(items: readonly PollItem[], questions: readonly AskedQuestion[], answers: Record<string, string>): { item: PollItem; choice: number; note: string; question?: string }[] {
+  const out: { item: PollItem; choice: number; note: string; question?: string }[] = []
   for (const q of questions) {
     const answer = (answers[q.question ?? ''] ?? '').trim()
     if (!answer) continue
     const item = items.find(p => isAsked(p) && p.id.toLowerCase() === askKey(q.header ?? '')) ?? items.find(p => isAsked(p) && askKey(p.title) === askKey(q.question ?? ''))
     if (!item || out.some(o => o.item.id === item.id)) continue
     const choice = choiceOf(item, answer)
-    out.push({ item, choice, note: choice ? '' : answer })
+    // The question that matched is kept with the item, so a caller judges each item by its own question, never the batch's.
+    out.push({ item, choice, note: choice ? '' : answer, ...(q.question !== undefined ? { question: q.question } : {}) })
   }
   return out
 }
 
-/** Whether a question put to Flight is this item's own question. */
-export function askedThroughHeader(item: Pick<PollItem, 'title'>, questions: readonly AskedQuestion[]): boolean {
-  return questions.some(q => q.question !== undefined && askKey(q.question) === askKey(item.title))
+/** Whether the question that carried an item's header is that item's own question: its text equals the item's title, ignoring case and spacing. */
+export function askedThroughHeader(item: Pick<PollItem, 'title'>, question: string | undefined): boolean {
+  return question !== undefined && askKey(question) === askKey(item.title)
 }
 
 /** The option a typed answer names: its label first, ignoring case and spacing, then its number; 0 for an answer in words. */
