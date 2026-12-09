@@ -3,10 +3,9 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { AuditEntry, Console, Lineage, LoopEntry, PendingAdvisory, PollItem, PrWatch, Reservation, Slots } from '../types'
 
-import { commonDir, CONTROLLER_PROMPT, CONTROLLER_TYPE, DEFAULT_BUDGET, EFFORTS, isInsideRelative, MODEL_IDS, spokeField, spokePath, staffingOrder } from './controller'
+import { commonDir, CONTROLLER_PROMPT, CONTROLLER_TYPE, DEFAULT_BUDGET, EFFORTS, isInsideRelative, MODEL_IDS, modelForms, resolveModel, spokeField, spokePath, staffingOrder } from './controller'
 
 const APP_PORT = 4777
-const MODEL_LIST = Object.keys(MODEL_IDS).join(', ')
 import { judgedOnDisk } from './landing'
 import { CHECK_FAILED_LINE, checkBases, replyOf, riskLines, riskReply, usableDirs } from './protection'
 import type { Run as ProtectionRun } from './protection'
@@ -117,8 +116,8 @@ const FRONT = /^[a-z0-9][a-z0-9_-]{0,63}$/i
 
 const USAGE = [
   'Usage:',
-  '  /console staff <front> [--project <p>] [--name <label>] [--model haiku|sonnet|opus|fable] [--effort low|medium|high|xhigh|max] [--budget <n>] [--cwd <dir>]',
-  '  /console retune <call-sign> <model|-> [<effort>]',
+  '  /console staff <front> [--project <p>] [--name <label>] [--model <alias|alias@generation|full id>] [--effort low|medium|high|xhigh|max] [--budget <n>] [--cwd <dir>]',
+  '  /console retune <call-sign> <alias|alias@generation|full id|-> [<effort>]    (a model: opus, opus@5, or a full id; - keeps it)',
   '  /console list',
   '  /console call <call-sign> <message>',
   '  /console app [name|stop]            (start this session\'s Mission Control App on 127.0.0.1 under a name, or stop it)',
@@ -650,10 +649,12 @@ async function runConsole($: EngineInterface, args: string, fromPerson: boolean)
     const [sign, model, effort] = rest
     const c = fleet.find(x => x.callSign === callSignOf(sign ?? '') && holdsSeat(x))
     if (!c) return `No staffed console ${sign ?? ''}. /console list shows the fleet.`
-    if (!model || (model !== '-' && !(model in MODEL_IDS))) return `retune needs a model (${MODEL_LIST}, or - to keep it) and optionally an effort.\n${USAGE}`
+    if (!model) return `retune needs a model, or - to keep it. Allowed: ${modelForms()}.\n${USAGE}`
+    const picked = model === '-' ? undefined : resolveModel(model)
+    if (picked && 'error' in picked) return picked.error
     if (effort !== undefined && !(EFFORTS as readonly string[]).includes(effort)) return `effort must be one of ${EFFORTS.join(', ')}.`
     const tune = {
-      ...(model === '-' ? (c.tune?.model ? { model: c.tune.model } : {}) : { model: MODEL_IDS[model] }),
+      ...(picked ? { model: picked.id } : c.tune?.model ? { model: c.tune.model } : {}),
       ...(effort ? { effort } : c.tune?.effort ? { effort: c.tune.effort } : {}),
     }
     await update($, consoles, list => list.map(x => (x.agentId === c.agentId && x.callSign === c.callSign ? { ...x, tune } : x)))
@@ -990,7 +991,8 @@ async function staff($: EngineInterface, front: string | undefined, flags: Recor
   if (!front) return USAGE
   const project = flags.project
   if (!FRONT.test(front) || (project !== undefined && !FRONT.test(project))) return `"${project ?? front}" is not a front or project name (letters, digits, - and _ only).`
-  if (flags.model && !(flags.model in MODEL_IDS)) return `--model must be one of ${MODEL_LIST}.`
+  const picked = flags.model ? resolveModel(flags.model) : undefined
+  if (picked && 'error' in picked) return `--model: ${picked.error}`
   if (flags.effort && !(EFFORTS as readonly string[]).includes(flags.effort)) return `--effort must be one of ${EFFORTS.join(', ')}.`
   const budget = flags.budget === undefined ? DEFAULT_BUDGET : /^\d{1,2}$/.test(flags.budget) ? Number(flags.budget) : NaN
   if (!(budget >= 0 && budget <= 20)) return '--budget must be a whole number from 0 to 20.'
@@ -1051,7 +1053,7 @@ async function staff($: EngineInterface, front: string | undefined, flags: Recor
     const reserved: Console = {
       callSign, front, ...(project ? { project } : {}), name, agentId: '', cwd, budget,
       protectedBranches: [...new Set(spokes.flatMap(x => protectedFromSpoke(x.base)))], cloneHome, cloneFronts,
-      model: flags.model ?? 'default', ...(flags.effort ? { tune: { effort: flags.effort } } : {}), staffedAt: new Date().toISOString(), status: 'staffing',
+      model: picked && !picked.bare ? picked.id : flags.model ?? 'default', ...(flags.effort ? { tune: { effort: flags.effort } } : {}), staffedAt: new Date().toISOString(), status: 'staffing',
     }
     // A stood-down record of an ended agent that is still listed stays beside it under the same call sign, for its guard.
     return [...kept, reserved]
@@ -1089,7 +1091,8 @@ async function staff($: EngineInterface, front: string | undefined, flags: Recor
       subagentType: `mission-fleet:${CONTROLLER_TYPE}`,
       name,
       cwd,
-      ...(flags.model ? { model: flags.model } : {}),
+      // A bare alias goes to the engine as the alias, which picks its own id; every other form goes as the resolved id.
+      ...(picked ? { model: picked.bare ? flags.model : picked.id } : {}),
     })
   } catch (err) {
     await release()

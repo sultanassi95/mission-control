@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { commonDir, CONTROLLER_PROMPT, isInsideRelative, MODEL_IDS, spokePath, staffingOrder } from './controller'
+import { commonDir, CONTROLLER_PROMPT, DEFAULT_GENERATION, isInsideRelative, KNOWN_MODELS, MODEL_IDS, modelForms, resolveModel, spokePath, staffingOrder } from './controller'
 
 test('the controller prompt carries the status format and the hard limits', () => {
   for (const line of ['state:', 'shipped:', 'blocked on you:', 'next:']) expect(CONTROLLER_PROMPT).toContain(line)
@@ -87,7 +87,71 @@ test('only relative spoke paths with no parent segment are trusted', () => {
   expect(isInsideRelative('fronts/../../x')).toBe(false)
 })
 
-test('every console model alias maps to a request id', () => {
+test('every console model alias maps to a request id in the known table', () => {
   expect(Object.keys(MODEL_IDS).sort()).toEqual(['fable', 'haiku', 'opus', 'sonnet'])
-  for (const id of Object.values(MODEL_IDS)) expect(id).toMatch(/^claude-[a-z]+-\d+-\d+$/)
+  for (const id of Object.values(MODEL_IDS)) {
+    expect(id).toMatch(/^claude-[a-z]+-\d+-\d+$/)
+    expect(KNOWN_MODELS).toContain(id)
+  }
+})
+
+test('a bare alias keeps the default generation it has always meant', () => {
+  expect(MODEL_IDS.haiku).toBe('claude-haiku-5-5') // MC-LEAK-EXEMPT: an API model id
+  expect(MODEL_IDS.sonnet).toBe('claude-sonnet-5-5') // MC-LEAK-EXEMPT: an API model id
+  expect(MODEL_IDS.opus).toBe('claude-opus-5-5') // MC-LEAK-EXEMPT: an API model id
+  expect(MODEL_IDS.fable).toBe('claude-fable-5-1') // MC-LEAK-EXEMPT: an API model id
+  for (const alias of Object.keys(DEFAULT_GENERATION)) expect(resolveModel(alias)).toEqual({ id: MODEL_IDS[alias], bare: true })
+})
+
+test('every table row reads as an alias the console takes and a generation', () => {
+  for (const id of KNOWN_MODELS) {
+    const m = /^claude-([a-z]+)-(\d+(?:-\d+)?)$/.exec(id)
+    expect(m).not.toBe(null)
+    expect(Object.keys(DEFAULT_GENERATION)).toContain(m?.[1])
+  }
+})
+
+test('alias@generation names a generation: a bare number is that generation\'s own id, and a minor is exact', () => {
+  expect(resolveModel('opus@5')).toEqual({ id: 'claude-opus-5' }) // MC-LEAK-EXEMPT: an API model id
+  expect(resolveModel('opus@5-5')).toEqual({ id: 'claude-opus-5-5' }) // MC-LEAK-EXEMPT: an API model id
+  expect(resolveModel('sonnet@5')).toEqual({ id: 'claude-sonnet-5' }) // MC-LEAK-EXEMPT: an API model id
+  expect(resolveModel('fable@5-1')).toEqual({ id: 'claude-fable-5-1' }) // MC-LEAK-EXEMPT: an API model id
+  expect(resolveModel('fable@5-2')).toEqual({ id: 'claude-fable-5-2' }) // MC-LEAK-EXEMPT: an API model id
+})
+
+test('a bare number with no id of its own means the newest known id of that generation', () => {
+  expect(resolveModel('fable@5')).toEqual({ id: 'claude-fable-5-2' }) // MC-LEAK-EXEMPT: an API model id
+  expect(resolveModel('haiku@5')).toEqual({ id: 'claude-haiku-5-5' }) // MC-LEAK-EXEMPT: an API model id
+})
+
+test('only a bare alias is marked bare, so the engine can keep picking its id', () => {
+  expect(resolveModel('opus')).toHaveProperty('bare', true)
+  for (const form of ['opus@5', 'opus@5-5', 'fable@5', 'claude-opus-5', 'claude-fable-5-2']) expect(resolveModel(form)).not.toHaveProperty('bare') // MC-LEAK-EXEMPT: an API model id
+})
+
+test('a full known id resolves to itself', () => {
+  for (const id of KNOWN_MODELS) expect(resolveModel(id)).toEqual({ id })
+})
+
+test('an unknown generation is refused by name, with the allowed forms', () => {
+  const r = resolveModel('opus@9')
+  expect('error' in r ? r.error : '').toContain('opus has no known generation 9')
+  expect('error' in r ? r.error : '').toContain('known: 5, 5-5')
+  expect('error' in r ? r.error : '').toContain('Allowed: an alias (haiku, sonnet, opus, fable)')
+  expect('error' in r ? r.error : '').toContain('opus@5-5')
+  expect(resolveModel('opus@5-9')).toHaveProperty('error')
+  expect(resolveModel('opus@5-5-5')).toHaveProperty('error')
+})
+
+test('an unknown alias, an unknown full id and a word that is none of the forms are each refused with the forms', () => {
+  for (const bad of ['gpt', 'gpt@5', 'claude-opus-9', 'claude-opus-5-5-20260101', 'claude-', 'opus@', '@5', 'opus@x', '', 'OPUS', 'constructor', '__proto__', 'toString']) { // MC-LEAK-EXEMPT: an API model id
+    const r = resolveModel(bad)
+    expect(r).toHaveProperty('error')
+    expect('error' in r ? r.error : '').toContain(`Allowed: ${modelForms()}`)
+  }
+})
+
+test('a generation no record shows a request on is not in the table', () => {
+  expect(KNOWN_MODELS).not.toContain('claude-haiku-5') // MC-LEAK-EXEMPT: an API model id
+  expect(resolveModel('claude-haiku-5')).toHaveProperty('error') // MC-LEAK-EXEMPT: an API model id
 })
