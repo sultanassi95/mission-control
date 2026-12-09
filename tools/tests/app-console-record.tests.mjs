@@ -215,13 +215,17 @@ const taskOf = html => /<span class="task">(.*?)<\/span>(?:<\/span>)?\s*<span cl
 const textOf = html => taskOf(html)?.replace(/<[^>]*>/g, '')
 const HOURS3 = new Date(Date.now() - 3 * 3600_000).toISOString()
 
-test('a card shows the console\'s plain reply when it has no report, and its state with the report\'s age when it has one', async () => {
+test('a card shows the console\'s state with the report\'s age, and with no report its plain reply marked as a reply, with the reply\'s age', async () => {
   const replied = fleet([record('staffed', undefined, { live: 'running', report: {}, said: 'The merge order is settled and the suite is running.' })])
-  assert.equal(textOf(await boot('consoles').show(replied)), 'The merge order is settled and the suite is running.')
+  // No time for the reply: marked as a reply, no age.
+  assert.equal(textOf(await boot('consoles').show(replied)), 'Reply: The merge order is settled and the suite is running.')
+  const aged = fleet([record('staffed', undefined, { live: 'running', report: {}, said: 'The merge order is settled.', saidAt: HOURS3 })])
+  assert.equal(textOf(await boot('consoles').show(aged)), 'Reply: The merge order is settled. · 3 h')
   const both = fleet([record('staffed', 'lane 3 under way', { live: 'running', reportAt: HOURS3, said: 'a newer reply the card leaves to the sheet' })])
   const html = await boot('consoles').show(both)
   assert.equal(textOf(html), 'lane 3 under way · 3 h')
   assert.doesNotMatch(html, /a newer reply the card leaves to the sheet/)
+  assert.doesNotMatch(html, /Reply:/)
 })
 
 test('a card with a report but no time for it shows the state alone', async () => {
@@ -242,7 +246,10 @@ test('the console sheet still reads its four fields from the report and shows th
   await page.show(fleet([record('staffed', 'lane 3 under way', { live: 'running', report: { state: 'lane 3 under way', shipped: 'PR #4', blocked: 'nothing', next: 'wait' }, said: 'Merged into the epic.' })]))
   const sheet = await page.press('open', 'FIELDKIT')
   assert.match(sheet, /<dt>State<\/dt><dd>lane 3 under way<\/dd><dt>Shipped<\/dt><dd>PR #4<\/dd><dt>Blocked<\/dt><dd>nothing<\/dd><dt>Next<\/dt><dd>wait<\/dd>/)
-  assert.match(sheet, /Latest reply: Merged into the epic\./)
+  assert.match(sheet, /Latest reply: Merged into the epic\.</)
+  const aged = boot()
+  await aged.show(fleet([record('staffed', 'lane 3 under way', { live: 'running', said: 'Merged into the epic.', saidAt: HOURS3 })]))
+  assert.match(await aged.press('open', 'FIELDKIT'), /Latest reply: Merged into the epic\. · 3 h</)
   const quiet = boot()
   await quiet.show(fleet([record('staffed', 'lane 3 under way', { live: 'running' })]))
   assert.doesNotMatch(await quiet.press('open', 'FIELDKIT'), /Latest reply/)

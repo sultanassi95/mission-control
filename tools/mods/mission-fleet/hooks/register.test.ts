@@ -59,7 +59,7 @@ const DIRS: Record<string, { name: string; kind: 'file' | 'dir'; size: number }[
 // other path is not there and rejects ENOENT, as the engine's does. A path lands as itself with `.` and `..` folded, except
 // a `links` path, which lands where it leads, and a `missing` one beneath a folder of the world, which is not there.
 const WORLD = ['/p/fronts/fieldkit', '/p/fronts/kiln', '/p/fronts/shelf', '/p/fronts/globex', '/p/fronts/mission-control', '/p/fronts/field kit']
-type Disk = { links?: Record<string, string>; missing?: string[]; present?: string[] }
+type Disk = { links?: Record<string, string>; missing?: string[]; present?: string[]; fail?: string[]; notdir?: string[]; withheld?: string[] }
 // deno-lint-ignore no-explicit-any
 const diskOn = (on: any, disk: Disk = {}) => {
   on('fs.stat', (_$: unknown, e: { path: string; resolve: boolean }) => {
@@ -72,6 +72,11 @@ const diskOn = (on: any, disk: Disk = {}) => {
     for (const [from, to] of Object.entries(disk.links ?? {})) {
       if (real === from || real.startsWith(`${from}/`)) real = `${to}${real.slice(from.length)}`
     }
+    const under = (list: string[] | undefined) => (list ?? []).some(m => real === m || real.startsWith(`${m}/`))
+    // An OS refusal answers with its errno, a file where a folder should be with ENOTDIR, and a path a hook above withheld resolves with no realPath.
+    if (under(disk.fail)) return { deny: `EACCES ${e.path}` }
+    if (under(disk.notdir)) return { deny: `ENOTDIR ${e.path}` }
+    if (under(disk.withheld)) return { value: { kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false } }
     const there = real === '/p' || real === '/p/fronts' || [...WORLD, ...(disk.present ?? [])].some(w => real === w || real.startsWith(`${w}/`))
     if (!there || (disk.missing ?? []).some(m => real === m || real.startsWith(`${m}/`))) return { deny: `ENOENT ${e.path}` }
     return { value: { kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false, ...(e.resolve ? { realPath: real } : {}) } }
@@ -1057,7 +1062,7 @@ const pushedConsole = async ($: Engine, on: any, loops: LoopEntry[], console: Co
     expect((await person($, 'app')).text).toContain('Mission Control App')
     await clock.settle()
     expect(pushed.length).toBeGreaterThan(0)
-    const rows = (JSON.parse(pushed[0]!) as { consoles: { callSign: string; report: Record<string, string>; reportAt?: string; said?: string }[] }).consoles
+    const rows = (JSON.parse(pushed[0]!) as { consoles: { callSign: string; report: Record<string, string>; reportAt?: string; said?: string; saidAt?: string }[] }).consoles
     return rows.find(c => c.callSign === console.callSign)
   } finally {
     end()
@@ -1076,6 +1081,7 @@ test('a console\'s card keeps its latest report when its newest message is a pla
   expect(row?.report.state).toBe('lane 3 under way')
   expect(row?.reportAt).toBe('2026-12-09T09:00:00.000Z')
   expect(row?.said).toBe('The merge order is settled and the suite is running.')
+  expect(row?.saidAt).toBe('2026-12-09T09:30:00.000Z')
 })
 
 test('a console whose newest message is its report sends no reply line', async ($, on) => {
@@ -1085,6 +1091,7 @@ test('a console whose newest message is its report sends no reply line', async (
   ])
   expect(row?.report.state).toBe('lane 3 under way')
   expect(row?.said).toBeUndefined()
+  expect(row?.saidAt).toBeUndefined()
 })
 
 test('a note with one field line after a report leaves the report on the card', async ($, on) => {
@@ -2386,6 +2393,74 @@ test('the tool.check hook judges a pin by where it lands on disk, asked of fs.st
   const ghost = await bashBy($, 'git -C /p/fronts/fieldkit/ghost status')
   expect(ghost.decision).toBe('deny')
   expect(ghost.reason).toContain('/p/fronts/fieldkit/ghost cannot be resolved on disk')
+})
+
+test('the tool.check hook asks fs.stat where a path lands, and refuses a task output link reached through a link in the Controller\'s folder (MC-218)', async ($, on) => {
+  // `t` is a link in the Controller's folder to the system temp folder, which the disk holds with everything beneath it.
+  portfolio(on, false, { links: { '/p/fronts/fieldkit/t': '/private/tmp' }, present: ['/private/tmp'] })
+  seed(on, { consoles: [FK] })
+  on('agent.list', () => ({ value: [] }))
+  on('tool.check', () => ({ decision: 'allow' as const }))
+  const uid = ['claude', '501'].join('-')
+  const NOTICE = 'arrive by notification'
+  const read = (file_path: string) => $.tool.check({ tool: 'Read', input: { file_path }, agentId: 'f1' } as Parameters<Engine['tool']['check']>[0])
+  // The instrument: a file in the temp folder that is not a task output link, by the link and by its own name, is allowed.
+  expect((await bashBy($, 'cat /p/fronts/fieldkit/t/notes.txt')).decision).toBe('allow')
+  expect((await read('/p/fronts/fieldkit/t/notes.txt')).decision).toBe('allow')
+  // The link's folder, a glob under it and a Read of a name under it are refused: only where the path lands shows it.
+  for (const command of [`cat /p/fronts/fieldkit/t/${uid}/*/*/tasks/*`, `cd /p/fronts/fieldkit/t && cat ${uid}/*/*/tasks/*`, `cd /private/tmp && cat ${uid}/*/*/tasks/*`]) {
+    const refused = await bashBy($, command)
+    expect(`${command} ${refused.decision}`).toBe(`${command} deny`)
+    expect(refused.reason).toContain(NOTICE)
+  }
+  const viaRead = await read(`/p/fronts/fieldkit/t/${uid}/proj/sess/tasks/a.txt`)
+  expect(viaRead.decision).toBe('deny')
+  expect(viaRead.reason).toContain(NOTICE)
+})
+
+test('a relative word on a Bash line is read from the folder the fleet follows the shell to, not from the console\'s folder (MC-218)', async ($, on) => {
+  portfolio(on, false, { present: ['/private/tmp'] })
+  seed(on, { consoles: [FK] })
+  on('agent.list', () => ({ value: [] }))
+  on('tool.check', () => ({ decision: 'allow' as const }))
+  on('classic.CwdChanged', () => ({}))
+  const uid = ['claude', '501'].join('-')
+  const links = `cat ${uid}/*/*/tasks/*`
+  // The instrument: from the console's own folder the word names nothing in the temp folder, and a plain read in the temp folder is allowed.
+  await moved($, 'f1', '/p/fronts/fieldkit')
+  expect((await bashBy($, links)).decision).toBe('allow')
+  await moved($, 'f1', '/private/tmp')
+  expect((await bashBy($, 'cat notes.txt')).decision).toBe('allow')
+  // An earlier call cd'd to the temp folder: this call has no cd of its own, and the word is the links' from there.
+  const refused = await bashBy($, links)
+  expect(refused.decision).toBe('deny')
+  expect(refused.reason).toContain('arrive by notification')
+  // Another agent's move is not this one's, and a bare repo call is still refused unless the fleet pins it.
+  await moved($, 'other', '/private/tmp')
+  await moved($, 'f1', '/p/fronts/fieldkit')
+  expect((await bashBy($, links)).decision).toBe('allow')
+  await moved($, 'f1', '/private/tmp')
+  expect((await bashBy($, 'git status')).reason).toContain('Pin the repo')
+})
+
+test('an engine error that is not "not there" is refused as unanswered, and ENOENT, ENOTDIR and a link to nowhere keep the parent fallback (MC-218)', async ($, on) => {
+  portfolio(on, false, { fail: ['/p/fronts/fieldkit/locked', '/p/fronts/fieldkit/ENOENT'], notdir: ['/p/fronts/fieldkit/file.txt'], withheld: ['/p/fronts/fieldkit/withheld'] })
+  seed(on, { consoles: [FK] })
+  on('agent.list', () => ({ value: [] }))
+  on('tool.check', () => ({ decision: 'allow' as const }))
+  const NOTICE = 'arrive by notification'
+  // Answered as not there (ENOENT for a path under a folder of the world, ENOTDIR for a name under a file): judged from the folder that holds it.
+  expect((await bashBy($, 'cat /p/fronts/fieldkit/ghost/x.md')).decision).toBe('allow')
+  expect((await bashBy($, 'cat /p/fronts/fieldkit/file.txt/x.md')).decision).toBe('allow')
+  // Not answered: an OS refusal (EACCES), and an answer that places nothing for a path that is there.
+  // A folder named ENOENT whose stat is refused: the message names the path, but it opens with EACCES, so it is not "not there".
+  for (const command of ['cat /p/fronts/fieldkit/locked/x.md', 'cat /p/fronts/fieldkit/withheld/x.md', 'cat /p/fronts/fieldkit/ENOENT/x.md']) {
+    const refused = await bashBy($, command)
+    expect(`${command} ${refused.decision}`).toBe(`${command} deny`)
+    expect(refused.reason).toContain(NOTICE)
+  }
+  const viaRead = await $.tool.check({ tool: 'Read', input: { file_path: '/p/fronts/fieldkit/locked/x.md' }, agentId: 'f1' } as Parameters<Engine['tool']['check']>[0])
+  expect(viaRead.decision).toBe('deny')
 })
 
 test('a Controller on a front with no folder of its own under fronts/ is not refused an in-scope pin (MC-149)', async ($, on) => {

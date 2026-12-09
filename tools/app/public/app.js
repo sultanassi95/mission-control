@@ -108,10 +108,9 @@
   const fleet = () => S.state?.fleet ?? {}
   const consoles = () => fleet().consoles ?? []
   // What waits on the founder, as the fleet sends it: each Controller's open question (Flight asks it) and to-do.
-  // The snapshot sends no engineering item (Flight's own); this filter is defence in depth, so one that arrives anyway is never drawn. A state with no audience field is the founder's, as before.
-  const forFounder = p => p.audience !== 'engineering'
-  const questions = () => (fleet().questions ?? []).filter(forFounder)
-  const todos = () => (fleet().todos ?? []).filter(forFounder)
+  // The mod sends only the founder's items; one for Flight alone never reaches the snapshot.
+  const questions = () => fleet().questions ?? []
+  const todos = () => fleet().todos ?? []
   const onYou = () => [...questions(), ...todos()]
   // Each call sign's colour slot, 0 to 7, as the fleet keeps it (placeSlots in the mod's hooks/loops.ts).
   const slots = () => fleet().slots ?? {}
@@ -124,7 +123,8 @@
   // A to-do's text with its links live; escaped first, so only an http(s) link becomes markup.
   const linked = t => esc(t).replace(/https?:\/\/[^\s<]+/g, u => `<a href="${u}" target="_blank" rel="noopener">${u}</a>`)
   // A card's id, the time it was raised and how long it has waited; each state push repaints the age.
-  const stamp = (p, at = p.at) => `${esc(p.id)}${time(at) ? ` · ${esc(time(at))} · ${esc(age(at))}` : ''}`
+  // The age sits in its own span: the card's meta line is upper case, and "3 H" must not read differently from "3 h" elsewhere.
+  const stamp = (p, at = p.at) => `${esc(p.id)}${time(at) ? ` · ${esc(time(at))} · <span class="age">${esc(age(at))}</span>` : ''}`
   // A to-do card's meta line: the call sign, then id, time and age.
   const meta = (p, at) => `<div class="kind">${call(p.from)}<span>· ${stamp(p, at)}</span></div>`
   const report = (p, key = p.id) => (p.detail ? `<details data-id="${esc(key)}"${S.details.has(key) ? ' open' : ''}><summary>The report it came from</summary><pre>${esc(p.detail)}</pre></details>` : '')
@@ -144,12 +144,14 @@
   }
   const pill = ([cls, label]) => `<span class="pill st-${cls}">${esc(label)}</span>`
   const time = iso => (iso && !Number.isNaN(Date.parse(iso)) ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '')
-  const age = iso => {
-    const min = Math.floor((Date.now() - Date.parse(iso)) / 60000)
-    if (!(min >= 1)) return 'just now'
+  // One wording for a span of time, to the minute: under 1 min, 5 min, 3 h, 2 d (an age and a length of time read the same).
+  const spanOf = ms => {
+    const min = Math.floor(ms / 60000)
+    if (!(min >= 1)) return 'under 1 min'
     if (min < 60) return `${min} min`
     return min < 1440 ? `${Math.floor(min / 60)} h` : `${Math.floor(min / 1440)} d`
   }
+  const age = iso => spanOf(Date.now() - Date.parse(iso))
 
   // The record a call sign names. A kept stood-down record (an ended agent that may still be resumed) can share its sign with the
   // console staffed after it, and sits first in the list, so the live record wins and a stood-down one is reached only when none is.
@@ -161,6 +163,10 @@
   // The first line of the console's newest message when that message is not its report: the card shows it only while there is no report.
   const saidOf = sign => recordOf(sign)?.said
   const reportAtOf = sign => recordOf(sign)?.reportAt
+  const saidAtOf = sign => recordOf(sign)?.saidAt
+  // How long ago, as the card and the sheet word it: " · 3 h" after a line, or nothing when the snapshot carries no usable time.
+  const agoOf = at => (time(at) ? ` · ${age(at)}` : '')
+  const hintOf = t => (t ? `<span class="hint">${esc(t)}</span>` : '')
 
 
   // ---------- views ----------
@@ -204,6 +210,14 @@
     return parts.join('')
   }
 
+  // A card's line: the console's state with the report's age; with no report, its newest reply marked as a reply, with its age when the
+  // snapshot has one, so a reply never reads as an aged report; with neither, that no status check has come in.
+  const taskText = (sign, r) => {
+    if (r.state) return `${esc(r.state)}${hintOf(agoOf(reportAtOf(sign)))}`
+    const said = saidOf(sign)
+    return said ? `${hintOf('Reply: ')}${esc(said)}${hintOf(agoOf(saidAtOf(sign)))}` : 'No status check yet.'
+  }
+
   function viewConsoles() {
     if (!S.state) return '<div class="summary loading" aria-label="Checking the fleet"><div><b>–</b><span>running</span></div><div><b>–</b><span>waiting</span></div><div><b>–</b><span>idle</span></div><div><b>–</b><span>stopped</span></div></div><p class="sys">Checking the fleet…</p>'
     const list = consoles()
@@ -218,38 +232,34 @@
       const r = reportOf(c.callSign)
       h += `<button class="card stripe-${st[0]}" type="button" data-a="open" data-v="${esc(c.callSign)}">
         <span class="head">${call(c.callSign)}${pill(st)}</span>
-        <span class="task">${esc(r.state || saidOf(c.callSign) || 'No status check yet.')}${r.state && time(reportAtOf(c.callSign)) ? `<span class="hint"> · ${esc(age(reportAtOf(c.callSign)))}</span>` : ''}</span>
+        <span class="task">${taskText(c.callSign, r)}</span>
         <span class="meta"><span class="tag">${esc(c.applied ?? c.model)}</span><span>${esc(c.project ? `${c.front}/${c.project}` : c.front)}</span><span>budget ${esc(c.budget ?? '-')}</span></span>
       </button>`
     }
     return h
   }
 
-  // The sub-agents this session started itself (the snapshot's agents), never a Controller. The pill's colour and word per status:
-  // an agent waiting is held on work it owns, not on the founder, so it takes the idle colour, never the waiting one.
-  const AGENT_STATE = { pending: ['running', 'Starting'], running: ['running', 'Running'], waiting: ['idle', 'Waiting'], idle: ['idle', 'Idle'], completed: ['done', 'Done'], failed: ['failed', 'Failed'], killed: ['failed', 'Stopped'], ended: ['idle', 'Ended'] }
-  // How long a span ran, to the minute.
-  const lasted = (from, to) => {
-    const min = Math.floor((Date.parse(to) - Date.parse(from)) / 60000)
-    if (!(min >= 1)) return 'under 1 min'
-    return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h`
-  }
+  // The sub-agents this session started itself (the snapshot's agents), never a Controller. The pill's colour and word per status.
+  // Failed and killed are one state in the app, "Stopped", as on a Consoles card (DESIGN.md, Words for a state). An agent waiting is held on
+  // work it owns, not on the founder, so it takes the idle colour and says what it waits on, never the "Waiting on you" of a Consoles card.
+  const AGENT_STATE = { pending: ['running', 'Starting'], running: ['running', 'Running'], waiting: ['idle', 'Waiting on its work'], idle: ['idle', 'Idle'], completed: ['done', 'Done'], failed: ['failed', 'Stopped'], killed: ['failed', 'Stopped'], ended: ['idle', 'Ended'] }
   const agentRow = a => {
     const st = AGENT_STATE[a.status] ?? ['idle', label(a.status)]
     const when = a.endedAt
-      ? ['ran ' + lasted(a.startedAt, a.endedAt), time(a.endedAt) && `ended ${time(a.endedAt)}`]
+      ? ['ran ' + spanOf(Date.parse(a.endedAt) - Date.parse(a.startedAt)), time(a.endedAt) && `ended ${time(a.endedAt)}`]
       : [time(a.startedAt) && `started ${time(a.startedAt)}`, age(a.startedAt)]
     return `<li class="card stripe-${st[0]}"><span class="head"><span class="task">${esc(a.name)}</span>${pill(st)}</span><span class="meta">${a.model ? `<span class="tag">${esc(a.model)}</span>` : ''}<span>${esc(when.filter(Boolean).join(' · '))}</span></span></li>`
   }
+  // The rows the Agents tab shows, or none: only a list the mod says it read is believed (an older mod sends none, and no list is not "no sub-agents").
+  const agentRows = () => (fleet().agentsListed === true ? fleet().agents ?? [] : [])
   function viewAgents() {
     if (!S.state) return '<p class="sys">Checking the fleet…</p>'
-    const f = fleet()
-    // Only a list the mod says it read is believed: an older mod sends none, and no list is not "no sub-agents".
-    if (f.agentsListed !== true) return '<div class="notice">The engine\'s agent list is not available, so sub-agents are not shown. Consoles and Loops are unaffected.</div>'
-    const rows = f.agents ?? []
-    if (!rows.length) return '<p class="empty">No sub-agents yet. Ones this session starts for a prompt appear here while they run, and for an hour after they end.</p>'
+    if (fleet().agentsListed !== true) return '<p class="sys">The engine\'s agent list can\'t be read, so sub-agents are not shown. They appear again by themselves once the engine answers. Consoles and Loops are unaffected.</p>'
+    const rows = agentRows()
+    if (!rows.length) return '<p class="empty">No sub-agents yet. Flight starts them for a prompt; they show here while they run and for an hour after they end.</p>'
+    // Active holds every row not ended (Starting, Running, Waiting, Idle), so its heading never says more than that.
     const group = (title, name, list) => (list.length ? `<p class="section-label">${title}</p><ul class="agents" aria-label="${name} sub-agents">${list.map(agentRow).join('')}</ul>` : '')
-    return group('Running', 'Running', rows.filter(a => !a.endedAt)) + group('Finished in the last hour', 'Finished', rows.filter(a => a.endedAt))
+    return group('Active', 'Active', rows.filter(a => !a.endedAt)) + group('Finished in the last hour', 'Finished', rows.filter(a => a.endedAt))
   }
 
   // An action only the founder can take, with its link; Done checks it off and tells the Controller, Dismiss closes it and tells no one.
@@ -299,7 +309,7 @@
       const r = reportOf(c.callSign)
       head = `${call(c.callSign)} ${pill(statusOf(c))}`
       body = `<dl class="report"><dt>State</dt><dd>${esc(r.state ?? '—')}</dd><dt>Shipped</dt><dd>${esc(r.shipped ?? '—')}</dd><dt>Blocked</dt><dd>${esc(r.blocked ?? '—')}</dd><dt>Next</dt><dd>${esc(r.next ?? '—')}</dd></dl>
-        ${saidOf(c.callSign) ? `<p class="hint">Latest reply: ${esc(saidOf(c.callSign))}</p>` : ''}
+        ${saidOf(c.callSign) ? `<p class="hint">Latest reply: ${esc(saidOf(c.callSign))}${esc(agoOf(saidAtOf(c.callSign)))}</p>` : ''}
         <p class="hint">${esc(c.front)}${c.project ? `/${esc(c.project)}` : ''} · ${esc(c.applied ?? c.model)} · budget ${esc(c.budget)} · ${esc(c.cwd)}</p>
         ${stoodDown(c) ? '<p class="hint">This console is stood down. Staff it again from Flight.</p>' : `<div class="btnrow"><button class="ghost" type="button" data-a="callc">Call</button><button class="ghost" type="button" data-a="retune">Retune</button><button class="danger" type="button" data-a="standdown">Stand down</button></div>`}`
     } else if (S.sheet === 'retune') {
@@ -412,6 +422,11 @@
       $('title').textContent = TABS.find(t => t[0] === S.tab)?.[1] ?? 'Flight'
       main.className = `main view-${S.tab}`
       paint(main, 'main', views[S.tab]())
+      // The list of sub-agents has no control in it, so the page that scrolls it is the one to reach by keyboard (WCAG 2.1.1); every other view holds buttons.
+      const listShown = S.tab === 'agents' && agentRows().length > 0
+      main.tabIndex = listShown ? 0 : -1
+      if (listShown) main.setAttribute('aria-label', 'Sub-agents')
+      else main.removeAttribute('aria-label')
       const busy = fleet().flight?.busy
       // No listing means the Mac is out of reach; a listing with no stream means only this session's Flight is not answering.
       const down = S.listFailed ? 'Not connected: sign in to Tailscale, or open the link /console app printed' : S.streamFailed ? 'Flight not answering; retrying' : 'Connecting to Flight…'

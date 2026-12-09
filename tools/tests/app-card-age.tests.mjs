@@ -80,7 +80,7 @@ const fleet = extra => ({ flight: { messages: [] }, consoles: [], slots: {}, que
 const todo = (id, at) => ({ id, at, from: 'MISSION-CONTROL', title: `do ${id}`, detail: '' })
 const question = (id, at) => ({ id, at, from: 'MISSION-CONTROL', kind: 'question', title: `which way for ${id}`, asks: [] })
 // The meta line of one card, from its id to the end of its line.
-const metaOf = (html, id) => new RegExp(`<span>· ${id}([^<]*)</span>`).exec(html)?.[1]
+const metaOf = (html, id) => new RegExp(`<span>· ${id}((?:[^<]|<span class="age">[^<]*</span>)*)</span>`).exec(html)?.[1]?.replace(/<[^>]*>/g, '')
 
 test('a to-do card shows its id, the time it was raised and its age', async () => {
   const at = ago(3 * HOUR)
@@ -88,11 +88,11 @@ test('a to-do card shows its id, the time it was raised and its age', async () =
   assert.equal(metaOf(html, 'TA1'), ` · ${clockTime(at)} · 3 h`)
 })
 
-test('the age reads just now, minutes, hours or days by how long the item has waited', async () => {
+test('the age reads under 1 min, minutes, hours or days by how long the item has waited', async () => {
   const page = boot()
   const cases = [
-    ['TA1', 20 * SEC, 'just now'],
-    ['TA2', 59 * SEC + 999, 'just now'],
+    ['TA1', 20 * SEC, 'under 1 min'],
+    ['TA2', 59 * SEC + 999, 'under 1 min'],
     ['TA3', MIN, '1 min'],
     ['TA4', 59 * MIN, '59 min'],
     ['TA5', HOUR, '1 h'],
@@ -104,11 +104,11 @@ test('the age reads just now, minutes, hours or days by how long the item has wa
   for (const [id, ms, age] of cases) assert.equal(metaOf(html, id), ` · ${clockTime(ago(ms))} · ${age}`, id)
 })
 
-test('a to-do with no time shows its id alone, and a time in the future reads just now', async () => {
+test('a to-do with no time shows its id alone, and a time in the future reads under 1 min', async () => {
   const html = await boot().show(fleet({ todos: [{ ...todo('TA1', undefined) }, todo('TA2', 'not a time'), todo('TA3', new Date(NOW + 5 * MIN).toISOString())] }))
   assert.equal(metaOf(html, 'TA1'), '')
   assert.equal(metaOf(html, 'TA2'), '')
-  assert.match(metaOf(html, 'TA3'), / · just now$/)
+  assert.match(metaOf(html, 'TA3'), / · under 1 min$/)
 })
 
 test('the age moves on with the clock when the same state is pushed again', async () => {
@@ -142,26 +142,14 @@ test('a Controller question on the ask card carries its id, time and age like a 
   const at = ago(40 * MIN)
   const ask = { id: 'a1', questions: [{ header: 'TA2', question: 'which way?', options: [{ label: 'left' }, { label: 'right' }] }] }
   const html = await boot().show(fleet({ flight: { messages: [], ask }, questions: [question('TA2', at)] }))
-  assert.match(html, new RegExp(`<span>· TA2 · ${clockTime(at).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} · 40 min</span>`))
+  assert.match(html, new RegExp(`<span>· TA2 · ${clockTime(at).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} · <span class="age">40 min</span></span>`))
 })
 
-test('a question marked engineering is never drawn as a founder card or in the notice for questions Flight has yet to ask; a founder one and one with no audience are', async () => {
-  const at = ago(5 * MIN)
-  const html = await boot().show(fleet({ questions: [{ ...question('TA1', at), audience: 'engineering', title: 'which merge order, engineering' }, { ...question('TA2', at), audience: 'founder', title: 'buy the paid tier, founder' }, { ...question('TA3', at), title: 'older snapshot, no audience' }] }))
-  assert.doesNotMatch(html, /which merge order, engineering/)
-  assert.doesNotMatch(html, /TA1/)
-  assert.match(html, /buy the paid tier, founder/)
-  assert.match(html, /older snapshot, no audience/)
-  // Only two questions wait, so the notice says them, not three.
-  assert.match(html, /Flight asks them here when its turn ends\./)
-})
-
-test('a question marked engineering is not drawn on the ask card either, and a to-do marked engineering is never drawn', async () => {
-  const at = ago(5 * MIN)
-  const ask = { id: 'a1', questions: [{ header: 'TA2', question: 'which way?', options: [{ label: 'left' }, { label: 'right' }] }] }
-  const html = await boot().show(fleet({ flight: { messages: [], ask }, questions: [{ ...question('TA2', at), audience: 'engineering' }], todos: [{ ...todo('TA4', at), audience: 'engineering', title: 'rebuild the index, for Flight' }, { ...todo('TA5', at), title: 'close the PR, the founder' }] }))
-  // The ask card names the Controller's question only when the fleet sent it as the founder's; an engineering one has no id or age line.
-  assert.doesNotMatch(html, /· TA2 ·/)
-  assert.doesNotMatch(html, /rebuild the index, for Flight/)
-  assert.match(html, /close the PR, the founder/)
+// The meta line is upper case; the age is not, so "3 h" reads as it does everywhere else (a Consoles card, the waiting notice).
+test('the age is its own span, which the stylesheet leaves in the case it was written', async () => {
+  const html = await boot().show(fleet({ todos: [todo('TA1', ago(3 * HOUR))] }))
+  assert.match(html, /<span class="age">3 h<\/span>/)
+  const css = read('app.css')
+  assert.match(css, /\.gate \.kind \{[^}]*text-transform: uppercase/)
+  assert.match(css, /\.gate \.kind \.age \{[^}]*text-transform: none/)
 })

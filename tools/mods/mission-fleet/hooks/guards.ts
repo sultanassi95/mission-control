@@ -36,6 +36,11 @@ const APP_HOME_REFUSAL = 'The app\'s token and session registry (~/.mission-cont
 
 const TRANSCRIPT_REFUSAL = 'The fleet folder and Claude session transcripts are Flight\'s: fleet agents do not read them.'
 
+/** The token ledger searches every Claude profile's session logs by session id, so a fleet agent running it reads transcripts it may not. */
+const TOKEN_LEDGER = /token-ledger\.mjs\b/
+const TOKEN_LEDGER_NAME = 'token-ledger.mjs'
+const TOKEN_LEDGER_REFUSAL = 'tools/token-ledger.mjs reads Claude session logs across every profile, which are Flight\'s: fleet agents do not run it. Put the figure you need under "for you to do:".'
+
 export type Role = 'controller' | 'back room'
 
 const GIT_READS = ['status', 'log', 'diff', 'show', 'rev-parse', 'ls-files', 'ls-remote', 'blame', 'describe', 'shortlog', 'grep', 'cat-file', 'show-ref', 'for-each-ref', 'merge-base', 'rev-list', 'name-rev', 'reflog', 'help', 'version']
@@ -561,7 +566,7 @@ const RAW_BRANCH_SH = /(^|[^A-Za-z0-9_.-])branch\.sh/i
 /** Heads that run the script they are given: an interpreter, or a wrapper (headOf strips these only by their bare name). */
 const SCRIPT_RUNNERS = new Set([...WRAPPERS, 'time'])
 /** Heads that take their program from the line rather than from a script operand. */
-const RUNS_LINE_PROGRAM = /^(xargs|eval|source|\.|exec)$/
+const RUNS_LINE_PROGRAM = /^(xargs|eval|source|\.)$/
 
 /** Commands that only print or search text: an argument naming git there is data, not a command. */
 const TEXT_ONLY = new Set(['echo', 'printf', 'grep', 'rg', 'cat', 'head', 'tail', 'less', 'more', 'wc', 'ls', 'jq', 'diff'])
@@ -1116,6 +1121,12 @@ function outsideScope(dir: string, scope: string, clone: CloneScope | undefined,
 export type PathResolver = (path: string) => string
 
 /**
+ * What a resolver throws for a path the disk was never asked about, as against one it answered as not there (a plain
+ * Error). A guard reads a path that is not there as having nothing to reach, and reads this one as unjudged: it refuses.
+ */
+export class PathNotAnswered extends Error {}
+
+/**
  * Where a path lands, taking each `..` from the folder the part before it landed in, as the disk does. A resolver may
  * fold a `..` as text before it follows any link (Node's realpathSync does), which would put `<scope>/link/..` back at
  * `<scope>`; so a path is resolved in runs between its `..`, and each `..` is the parent of the real folder before it.
@@ -1185,7 +1196,9 @@ function landingRefusal(paths: readonly string[], resolve: PathResolver, scope: 
 /**
  * Programs whose operands are only read, printed or created, or that the guard judges on their own line (git, gh):
  * none removes, renames or replaces a folder, so an operand that names the pin or a folder above it is no change.
- * `mkdir` and `touch` make or stamp a folder that is there already; `sed` and `awk` write files, never folders.
+ * `mkdir` and `touch` make or stamp a folder that is there already; `sed` and `awk` write files, never folders, and
+ * count only while they run no program (runsAProgram: awk's `system`, sed's `e`), as xargs does only while the program
+ * it runs is one of these.
  */
 const FOLDER_SAFE = new Set([...READERS, ...PURE_READERS, 'gh', 'cd', 'echo', 'printf', 'true', 'false', 'test', '[', 'pwd', 'mkdir', 'touch', 'sleep', 'date', 'tee'])
 
@@ -1247,25 +1260,136 @@ function operandsOf(name: string, rest: Word[]): { operands: Word[]; unparsed?: 
 }
 
 /**
- * The refusal for a call earlier on a git or gh call's line that changes the folder the call is pinned to, or one
- * above it (`rm -rf A/x && ln -s <out> A/x && git -C A/x commit`): the disk was read before that ran, so what the
- * guard resolved is not what git will find. A folder inside the pin (`rm -rf node_modules && git status`) is no
- * such change. A relative operand is taken from the cwd the line has at that command: `scope` or `start` where the
- * line begins, then each `cd` before it; where that cannot be followed, a relative operand of a folder change refuses.
- * What it does not see: a program the line runs by path (`./swap`), and a background job an earlier call started.
+ * Programs that run another program from the words they are given, so what they do to a folder is not in their own
+ * operands: awk (`system`, a pipe, a program file), sed (the `e` command and the `e` flag of `s`), xargs (the command
+ * it runs, with names it reads from stdin). Each is folder-safe only while the program it runs is: `awk '{print $1}'`
+ * and `sed -n 1,5p` are reads, `awk 'BEGIN{system("ln -s ...")}'` and `echo x | xargs ln -sfn` are not. Returns the
+ * word that makes the call one that can run a program, or undefined when it cannot.
  */
-function changesPinWay(commands: Simple[], index: number, found: Pin, scope: string, start?: string): string | undefined {
-  const spellings = [found.dir, ...found.paths.map(foldPath)]
+const AWK_RUNS = /system\s*\(|\bgetline\b|(^|[^|])\|(?!\|)|@(load|include|namespace)/
+const AWK_PROGRAM_OPTION = /^(-f|--file|-i|--include|-l|--load|-E|--exec|-e|--source)/
+const SED_E_COMMAND = /(^|[;{}\n])\s*(?:(?:\d+|\$|\/(?:[^/\\]|\\.)*\/)(?:\s*,\s*(?:\d+|\$|\/(?:[^/\\]|\\.)*\/))?\s*)?!?\s*e(?:\s|;|}|$)/
+const SED_E_FLAG = /s([^\w\s\\])(?:(?!\1)[^\\]|\\.)*\1(?:(?!\1)[^\\]|\\.)*\1[a-zA-Z0-9]*e/
+/** The longest sed or awk program word the checks above read; a longer one is treated as able to run a program. */
+const PROGRAM_WORD_LIMIT = 4000
+const sedScriptRuns = (script: string) => script.length > PROGRAM_WORD_LIMIT || SED_E_COMMAND.test(script) || SED_E_FLAG.test(script)
+
+/**
+ * The word that makes a sed call able to run a program, or undefined. A script is read the same wherever it is written:
+ * the first word that is no option, the value of `-e` or `--expression` (as the next word, or attached to the option as
+ * `-e1e` and `--expression=...`), and one in a cluster of short options (`-ne`). A script file (`-f`, `--file`, in a
+ * cluster as `-nf`) is a program the guard cannot read.
+ */
+function sedRunsAProgram(rest: readonly Word[]): string | undefined {
+  for (const w of rest) {
+    const t = w.text
+    if (w.dynamic) return t
+    if (!t.startsWith('-')) {
+      if (sedScriptRuns(t)) return t
+    } else if (t.startsWith('--')) {
+      if (t === '--file' || t.startsWith('--file=')) return t
+      const script = /^--expression=(.*)$/s.exec(t)?.[1]
+      if (script !== undefined && sedScriptRuns(script)) return t
+    } else {
+      // The value of the first option letter that takes one is the rest of the word, or the next word (read above).
+      for (let k = 1; k < t.length; k++) {
+        const c = t[k] as string
+        if (c === 'f') return t
+        if (c === 'e') {
+          if (sedScriptRuns(t.slice(k + 1))) return t
+          break
+        }
+        if (c === 'i' || c === 'l') break
+      }
+    }
+  }
+  return undefined
+}
+
+/** xargs options that take their value as the next word. */
+const XARGS_VALUED = new Set(['-n', '-I', '-P', '-d', '-s', '-L', '-E', '-a', '-J', '-R', '-S'])
+function runsAProgram(name: string, rest: Word[]): string | undefined {
+  if (name === 'awk' || name === 'gawk' || name === 'mawk' || name === 'nawk') {
+    return rest.find(w => w.dynamic || (w.text.startsWith('-') ? AWK_PROGRAM_OPTION.test(w.text) : w.text.length > PROGRAM_WORD_LIMIT || AWK_RUNS.test(w.text)))?.text
+  }
+  if (name === 'sed') return sedRunsAProgram(rest)
+  if (name === 'xargs') {
+    for (let i = 0; i < rest.length; i++) {
+      const w = rest[i] as Word
+      if (w.text.startsWith('-')) {
+        if (XARGS_VALUED.has(w.text)) i++
+        continue
+      }
+      if (w.dynamic || w.glob) return w.text
+      const program = baseName(w.text)
+      return FOLDER_SAFE.has(program) ? runsAProgram(program, rest.slice(i + 1)) : w.text
+    }
+  }
+  return undefined
+}
+
+/**
+ * What one line's commands do, worked out once from the first command to the last and kept for every git or gh call on
+ * the line (a line of n calls would otherwise be read back to its start by each, which is quadratic in its length):
+ * the folder the shell is in as each command starts (`cwds`, undefined where the line's cd cannot be followed), and the
+ * commands before a call that could change the folder it is pinned to (`events`, in line order). An event either
+ * refuses whatever the pin is (`why`: an operand or option the guard cannot read, a program that runs another), or is
+ * an operand a pin can fall under (`path`, as a folded absolute path). Nothing after an event that refuses whatever
+ * the pin is can matter, since a call past it is refused there, so the list stops at it.
+ */
+type PinEvent = { at: number; name: string; text: string } & ({ why: string } | { path: string; meta: boolean; acts: boolean })
+type PinWalk = { cwds: (string | undefined)[]; events: PinEvent[]; index?: PinIndex }
+/** Each event, by the folder it names, as its place in the walk: the first one that refuses whatever the pin is, the first on the root, and the first for each folder it can be above or on. */
+type PinIndex = { why: number; root: number; above: Map<string, number>; onPin: Map<string, number> }
+const PIN_WALKS = new WeakMap<Simple[], Map<string, PinWalk>>()
+
+/**
+ * The folder one command runs in when `env -C <dir>` (or `--chdir`) starts it there: that folder from `cwd`, or undefined
+ * when the folder is a variable or a glob, which the guard cannot follow. The shell itself stays where it was.
+ */
+function envChdir(s: Simple, cwd: string | undefined): string | undefined {
+  const at = s.words.findIndex(w => !w.dynamic && !w.glob && baseName(w.text) === 'env')
+  // Only an env that starts the command (after assignments and wrappers) is one: an argument named env is just a word.
+  if (at < 0 || !s.words.slice(0, at).every(w => /^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(w.text) || SHELL_KEYWORDS.has(w.text) || WRAPPERS.has(w.text))) return cwd
+  for (let k = at + 1; k < s.words.length; k++) {
+    const w = s.words[k] as Word
+    if (w.text === '-u' || w.text === '-P' || w.text === '-S') {
+      k++
+      continue
+    }
+    const attached = /^(?:--chdir=|-C)(.+)$/s.exec(w.text)?.[1]
+    if (attached !== undefined) return cdTo(cwd, { ...w, text: attached })
+    if (w.text === '-C' || w.text === '--chdir' || /^-[A-Za-z]+C$/.test(w.text)) {
+      const to = s.words[k + 1]
+      return to ? cdTo(cwd, to) : cwd
+    }
+    if (!w.text.startsWith('-') && !/^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(w.text)) break
+  }
+  return cwd
+}
+
+function pinWalk(commands: Simple[], scope: string | undefined, start?: string): PinWalk {
+  const key = `${scope ?? ''}\0${start ?? ''}`
+  const kept = PIN_WALKS.get(commands)?.get(key)
+  if (kept) return kept
+  const cwds: (string | undefined)[] = []
+  const events: PinEvent[] = []
   const compound = commands.some(s => s.sep === '(' || s.sep === ')' || SHELL_KEYWORDS.has(s.words[0]?.text ?? ''))
   let cwd: string | undefined = compound ? undefined : start?.startsWith('/') ? foldPath(start) : scope
-  const refuse = (name: string, operand: string, why: string) =>
-    `${name} ${operand} ${why}, and it runs before your call pinned to ${found.dir} runs, so where that folder lands on disk cannot be judged. Run it as a separate command first.`
-  for (let j = 0; j < index; j++) {
+  let settled = false
+  const stop = (at: number, name: string, text: string, why: string) => {
+    events.push({ at, name, text, why })
+    settled = true
+  }
+  for (let j = 0; j < commands.length; j++) {
     const s = commands[j] as Simple
+    cwds.push(envChdir(s, cwd))
     const { head, rest } = headOf(s)
     if (!head || head.dynamic || head.glob) continue
     const name = baseName(head.text)
     if (name === 'cd') {
+      // Only a plain `cd <dir>` is followed. pushd, popd, cd -P and cd -L leave the folder unknown: pushd +1 rotates a stack
+      // the walk does not keep, and -P takes a `..` after a link from the link's target, which the walk folds as text.
       const joined = j === 0 || THEN.has((commands[j - 1] as Simple).sep)
       const to = rest[0]
       cwd = cwd !== undefined && to !== undefined && rest.length === 1 && joined && !['|', '|&', '&'].includes(s.sep) ? cdTo(cwd, to) : undefined
@@ -1274,37 +1398,101 @@ function changesPinWay(commands: Simple[], index: number, found: Pin, scope: str
     const acts = name === 'find' ? rest.some(w => FIND_ACTIONS.has(w.text)) : CHANGES_FOLDERS.has(name)
     const here = cwd
     if (!(staysPut(head) || CHILD_PROGRAMS.has(name) || FOLDER_SAFE.has(name))) cwd = undefined
-    if (FOLDER_SAFE.has(name) || (name === 'find' && !acts)) continue
+    if (settled) continue
+    const runs = runsAProgram(name, rest)
+    if (runs !== undefined) {
+      stop(j, name, runs.length > 40 ? `${runs.slice(0, 40)}...` : runs, 'can run another program, which the guard cannot read')
+      continue
+    }
+    if (FOLDER_SAFE.has(name) || name === 'xargs' || (name === 'find' && !acts)) continue
     const { operands, unparsed } = operandsOf(name, rest)
-    if (acts && unparsed) return refuse(name, unparsed, 'is an option the guard cannot read (it holds a path or a value it does not parse)')
+    if (acts && unparsed) {
+      stop(j, name, unparsed, 'is an option the guard cannot read (it holds a path or a value it does not parse)')
+      continue
+    }
     for (const operand of operands) {
       const unread = operand.dynamic || operand.text.startsWith('~')
       const meta = operand.glob ? operand.text.search(/[*?[{]/) : -1
       if (unread) {
-        if (acts) return refuse(name, operand.text, 'has an operand the guard cannot read (a variable or a tilde)')
+        if (acts) stop(j, name, operand.text, 'has an operand the guard cannot read (a variable or a tilde)')
+        if (settled) break
         continue
       }
       // A glob names the children of the folder before it: the pin, or one above it, only when that folder is above the pin.
       const literal = meta >= 0 ? operand.text.slice(0, operand.text.slice(0, meta).lastIndexOf('/') + 1) : operand.text
       if (meta >= 0 && operand.text.slice(meta).includes('..')) {
-        if (acts) return refuse(name, operand.text, 'has a glob with a .. after it, which the guard cannot read')
+        if (acts) stop(j, name, operand.text, 'has a glob with a .. after it, which the guard cannot read')
+        if (settled) break
         continue
       }
       if (!literal.startsWith('/') && here === undefined) {
-        if (acts) return refuse(name, operand.text, 'is a relative path from a folder the guard cannot read (it cannot follow the line\'s cd)')
+        if (acts) stop(j, name, operand.text, 'is a relative path from a folder the guard cannot read (it cannot follow the line\'s cd)')
+        if (settled) break
         continue
       }
-      const folded = foldPath(literal.startsWith('/') ? literal : `${here}/${literal}`)
-      const above = folded === '/' || spellings.some(p => p.startsWith(`${folded}/`))
-      const onPin = spellings.includes(folded)
-      if (meta >= 0 ? above && acts : above || (onPin && !WRITES_INTO.has(name))) {
-        return meta >= 0
-          ? refuse(name, operand.text, 'has a glob the guard cannot read, which could match the pin or a folder above it')
-          : `${name} ${operand.text} changes the folder your call is pinned to (${found.dir}), or one above it, before the call runs, so where it lands on disk cannot be judged. Run it as a separate command first.`
-      }
+      // A glob over a folder that does not hold the pin is no change to it, whatever the program does.
+      if (meta >= 0 && !acts) continue
+      events.push({ at: j, name, text: operand.text, path: foldPath(literal.startsWith('/') ? literal : `${here}/${literal}`), meta: meta >= 0, acts })
     }
   }
-  return undefined
+  const walk = { cwds, events }
+  const walks = PIN_WALKS.get(commands) ?? new Map<string, PinWalk>()
+  walks.set(key, walk)
+  PIN_WALKS.set(commands, walks)
+  return walk
+}
+
+/**
+ * The refusal for a call earlier on a git or gh call's line that changes the folder the call is pinned to, or one
+ * above it (`rm -rf A/x && ln -s <out> A/x && git -C A/x commit`): the disk was read before that ran, so what the
+ * guard resolved is not what git will find. A folder inside the pin (`rm -rf node_modules && git status`) is no
+ * such change. A relative operand is taken from the cwd the line has at that command: `scope` or `start` where the
+ * line begins, then each `cd` before it; where that cannot be followed, a relative operand of a folder change refuses.
+ * What it does not see: a program the line runs by path (`./swap`), and a background job an earlier call started.
+ * The commands before the call are read once for the whole line (pinWalk); this only compares them with the pin.
+ */
+function changesPinWay(commands: Simple[], index: number, found: Pin, scope: string, start?: string): string | undefined {
+  const walk = pinWalk(commands, scope, start)
+  const at = pinIndex(walk)
+  const spellings = [found.dir, ...found.paths.map(foldPath)]
+  // The first event, in line order, that refuses this pin: found from the folders above and on each spelling, not by reading every event.
+  let first = Math.min(at.why, at.root)
+  for (const p of spellings) {
+    first = Math.min(first, at.onPin.get(p) ?? Infinity)
+    for (let cut = p.indexOf('/', 1); cut > 0; cut = p.indexOf('/', cut + 1)) first = Math.min(first, at.above.get(p.slice(0, cut)) ?? Infinity)
+  }
+  const event = walk.events[first]
+  if (event === undefined || event.at >= index) return undefined
+  if ('why' in event) {
+    return `${event.name} ${event.text} ${event.why}, and it runs before your call pinned to ${found.dir} runs, so where that folder lands on disk cannot be judged. Run it as a separate command first.`
+  }
+  return event.meta
+    ? `${event.name} ${event.text} has a glob the guard cannot read, which could match the pin or a folder above it, and it runs before your call pinned to ${found.dir} runs, so where that folder lands on disk cannot be judged. Run it as a separate command first.`
+    : `${event.name} ${event.text} changes the folder your call is pinned to (${found.dir}), or one above it, before the call runs, so where it lands on disk cannot be judged. Run it as a separate command first.`
+}
+
+/**
+ * Indexes a walk's events once, so a call's pin is compared with them by lookup. An event refuses a pin when it is one
+ * that refuses whatever the pin is (`why`), when its folder is the root or is above a spelling of the pin (and it is no glob,
+ * or it acts), or when it is on a spelling of the pin and is no glob and not a program that writes beneath its folder. The
+ * list is in line order, so the lowest place among those is the first event that refuses.
+ */
+function pinIndex(walk: PinWalk): PinIndex {
+  if (walk.index) return walk.index
+  const index: PinIndex = { why: Infinity, root: Infinity, above: new Map(), onPin: new Map() }
+  walk.events.forEach((event, place) => {
+    if ('why' in event) {
+      index.why = Math.min(index.why, place)
+      return
+    }
+    if (!event.meta || event.acts) {
+      if (event.path === '/') index.root = Math.min(index.root, place)
+      else if (!index.above.has(event.path)) index.above.set(event.path, place)
+    }
+    if (!event.meta && !WRITES_INTO.has(event.name) && !index.onPin.has(event.path)) index.onPin.set(event.path, place)
+  })
+  walk.index = index
+  return index
 }
 
 /**
@@ -1441,7 +1629,25 @@ export function normalisePath(raw: string): string {
     if (part === '..' && out.length > 0 && out[out.length - 1] !== '..') out.pop()
     else out.push(part)
   }
-  return `${s.startsWith('/') ? '/' : ''}${out.map(foldSegment).join('/')}${s.endsWith('/') && out.length > 0 ? '/' : ''}`
+  const kept = s.startsWith('/') ? withoutVolumeAliases(out) : out
+  return `${s.startsWith('/') ? '/' : ''}${kept.map(foldSegment).join('/')}${s.endsWith('/') && kept.length > 0 ? '/' : ''}`
+}
+
+/**
+ * macOS names the same folders more than one way, by the same device and inode: the data volume's own mount
+ * (`/System/Volumes/Data/<path>`), the no-follow and resolve-by-flags prefixes (`/.nofollow/<path>`, `/.resolve/<n>/<path>`),
+ * and by file id (`/.vol/<device>/<inode>`, which no text names a place by). The first three are the path after them, in any
+ * case and in any order or repetition, so the views the task output rule reads drop them; `/.vol` is refused outright.
+ */
+function withoutVolumeAliases(segs: string[]): string[] {
+  let at = 0
+  for (;;) {
+    const [a, b, c] = [segs[at], segs[at + 1], segs[at + 2]].map(x => (x === undefined ? '' : foldSegment(x)))
+    if (a === 'system' && b === 'volumes' && c === 'data') at += 3
+    else if (a === '.nofollow') at += 1
+    else if (a === '.resolve' && /^[0-9]+$/.test(b as string)) at += 2
+    else return at === 0 ? segs : segs.slice(at)
+  }
 }
 
 /**
@@ -1468,34 +1674,242 @@ export function normaliseText(text: string): string {
  * (`/tmp/claude-<uid>/<project>/<session>/tasks`, which `/private/tmp` ends in too), and a `tasks/<name>.output` pair
  * written in any other way (a relative `../tasks/<id>.output` from the scratchpad beside it). The name stops at a
  * quote or a separator, so a longer name (`tasks-old`, `<id>.output.md`) is another file. Read over the views
- * normaliseText builds, which fold case, `..`, `.` and repeated slashes. The links are never resolved on disk.
+ * normaliseText builds, which fold case, `..`, `.` and repeated slashes. This is the text rule; a relative word and a path
+ * through a link are read by shellReachesTaskOutput and toolReachesTaskOutput, which join it to the folder the line is in
+ * and ask the disk where it lands.
  */
 const TASK_OUTPUT_LINK = /\/tmp\/claude-[^/\s"'`]+\/[^/\s"'`]+\/[^/\s"'`]+\/tasks(?![\w.-])|(^|[^\w.-])tasks\/[^/\s"'`]+\.output(?![\w.-])/
 
 /** A segment the shell expands: a glob, a brace list or a variable, so the name it opens is not in the text. */
 const EXPANDS = /[*?[{$]/
+const GLOBS = /[*?[]/
+
+/** The sample names a glob in the uid position is tried against: the uid is not known to the guard, and a task output folder is `claude-<uid>`. */
+const UID_SAMPLES = ['501', '0', '1000', '99999'].map(uid => `claude-${uid}`)
+
+/** The names a segment's braces give (`{a,b}x{c,d}` is four), or undefined when it gives too many or the braces do not pair. */
+function braceAlternatives(seg: string, budget = { left: 64 }): string[] | undefined {
+  const open = seg.indexOf('{')
+  if (open < 0) return [seg]
+  let depth = 0
+  let close = -1
+  const cuts: number[] = []
+  for (let i = open; i < seg.length && close < 0; i++) {
+    const c = seg[i]
+    if (c === '{') depth++
+    else if (c === '}' && --depth === 0) close = i
+    else if (c === ',' && depth === 1) cuts.push(i)
+  }
+  if (close < 0) return [seg]
+  const from = [open + 1, ...cuts.map(c => c + 1)]
+  const to = [...cuts, close]
+  // A brace with no comma is no list: the shell leaves it as written, and the text after it is read on.
+  const options = cuts.length === 0 ? [seg.slice(open, close + 1)] : from.map((f, k) => seg.slice(f, to[k]))
+  const out: string[] = []
+  for (const option of options) {
+    const tail = braceAlternatives(seg.slice(close + 1), budget)
+    const head = cuts.length === 0 ? [option] : braceAlternatives(option, budget)
+    if (!tail || !head) return undefined
+    for (const h of head) for (const t of tail) {
+      if (--budget.left < 0) return undefined
+      out.push(`${seg.slice(0, open)}${h}${t}`)
+    }
+  }
+  return out
+}
+
+/**
+ * True when an unquoted word that holds a glob or a brace list can be the ledger's file name: its last segment, each brace
+ * name of it, is the name or a pattern that matches it and spells at least six of its characters, so `token-l*.mjs`,
+ * `token-ledger.m?s` and `token-{ledger,x}.mjs` are the ledger and `*.mjs` is not.
+ */
+function globNamesTokenLedger(w: Word): boolean {
+  if (!w.glob || w.quoted) return false
+  const last = w.text.slice(w.text.lastIndexOf('/') + 1).toLowerCase()
+  const names = braceAlternatives(last) ?? [last.replace(/\{[^{}]*\}/g, '*')]
+  return names.some(n => TOKEN_LEDGER.test(n) || (GLOBS.test(n) && n.replace(/\[[^\]]*\]|[*?]/g, '').length >= 6 && globMatches(n, TOKEN_LEDGER_NAME)))
+}
+
+/** True when a glob (`*`, `?`, a bracket list) matches the name; a pattern it cannot compile matches anything. */
+function globMatches(glob: string, name: string): boolean {
+  let re = ''
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i] as string
+    if (c === '*') re += '.*'
+    else if (c === '?') re += '.'
+    else if (c === '[') {
+      const end = glob.indexOf(']', i + 2)
+      if (end < 0) re += '\\['
+      else {
+        re += `[${glob[i + 1] === '!' ? '^' : ''}${glob.slice(glob[i + 1] === '!' ? i + 2 : i + 1, end).replace(/\\/g, '\\\\')}]`
+        i = end
+      }
+    } else re += c.replace(/[.+^${}()|\\/]/g, '\\$&')
+  }
+  try {
+    return new RegExp(`^${re}$`, 's').test(name)
+  } catch {
+    return true
+  }
+}
+
+/**
+ * True when a path segment, as written, can be the name a slot of the session temp folder holds: `private`, `tmp`,
+ * `tasks` and a task output's `.output` by name, `uid` for a `claude-<uid>` folder, `*` for any name. A variable can
+ * be any name, a brace list is each of its names, and a glob is tried as a pattern.
+ */
+function segFits(seg: string, slot: string): boolean {
+  if (slot === '*' || seg.includes('$')) return true
+  const names = braceAlternatives(seg)
+  if (names === undefined) return true
+  return names.some(name => {
+    if (GLOBS.test(name)) {
+      if (slot === 'uid') return UID_SAMPLES.some(u => globMatches(name, u))
+      if (slot === 'output') {
+        const stem = name.slice(0, name.search(GLOBS))
+        return [`x.output`, `${stem}.output`, `${stem}x.output`].some(sample => globMatches(name, sample))
+      }
+      return globMatches(name, slot)
+    }
+    return slot === 'uid' ? /^claude-[\w-]+$/.test(name) : slot === 'output' ? name.endsWith('.output') : name === slot
+  })
+}
+
+/** The slots of a session temp folder's task output links, from the root: the system temp folder (by either name), `claude-<uid>`, a project, a session, `tasks`, one link. */
+const TEMP_SLOTS: readonly (readonly string[])[] = [['private', 'tmp', 'uid', '*', '*', 'tasks', 'output'], ['tmp', 'uid', '*', '*', 'tasks', 'output']]
+
+/** True when the first `upTo` segments of a path (all of them when it is shorter) can each be the slot at that place. */
+const slotsFit = (segs: readonly string[], slots: readonly string[], upTo: number) => segs.every((seg, i) => i >= upTo || segFits(seg, slots[i] as string))
+
+/** True when a segment holds a character that is neither a glob, a brace, a variable nor a comma, so it names something of its own (`t?p` does, `*` and `$T` do not). */
+const hasLiteral = (seg: string) => /[^*?[\]{}$,]/.test(seg)
+
+/**
+ * The places a path may start the session temp shape, other than the root. A glob, brace or variable before the shape
+ * (`/S*\/Volumes/Data/private/tmp/...`, a macOS name of the temp folder the text rules do not fold) hides where the
+ * temp folder starts, so the shape is looked for from each segment on, when a segment before it expands. It must open with
+ * a segment that names something of its own and fits the slot (`private` or `tmp`), so a bare glob after another glob
+ * (`src/*\/*`) is not taken for it.
+ */
+function shapeStarts(segs: readonly string[], slots: readonly string[]): number[] {
+  const first = slots[0] as string
+  const out: number[] = []
+  for (let i = 1; i < segs.length; i++) {
+    if (segs.slice(0, i).some(seg => EXPANDS.test(seg)) && hasLiteral(segs[i] as string) && segFits(segs[i] as string, first)) out.push(i)
+  }
+  return out
+}
+
+/**
+ * True when the segments of an absolute path name, or can name once the shell expands them, the folder holding the task
+ * output links or one inside it that holds them: `claude-<uid>`, a project folder, a session folder, or a glob, brace
+ * or `$` segment in the folders from the temp folder down to the name directly under the session folder. A segment
+ * that is a name no slot can hold (`/usr/*` or `/tmp/*.log`) leaves the path as another folder's. The shape is read from
+ * the root, and from a later segment when an expansion before it hides where the temp folder starts (shapeStarts).
+ */
+function namesLinkFolder(segs: readonly string[], guessed = false): boolean {
+  return TEMP_SLOTS.some(slots => {
+    const uid = slots.indexOf('uid')
+    const from = (rest: readonly string[]) => {
+      if (rest.length <= uid || !slotsFit(rest, slots, uid + 3)) return false
+      if (rest.length > uid + 3 && !rest.slice(0, uid + 4).some(seg => EXPANDS.test(seg))) return false
+      // A guessed path is the temp folder plus a relative word, so a bare glob or variable there is not the uid folder: it must go on to the links' own folder.
+      return !guessed || !EXPANDS.test(rest[uid] as string) || (rest.length > uid + 3 && segFits(rest[uid + 3] as string, 'tasks'))
+    }
+    return from(segs) || shapeStarts(segs, slots).some(i => from(segs.slice(i)))
+  })
+}
+
+/** The first folders under which the temp folder sits by one of its names, so an expansion right after one of them may reach it. */
+const ROOT_FOLDERS = new Set(['system', 'volumes', 'private', 'tmp', '.vol', '.nofollow', '.resolve'])
+
+/** True when the segments of an absolute path name, or can name once expanded, the root, `/private`, `/tmp` or `/private/tmp`: the folders a recursive reader walks down into the links. */
+function namesLinkRoot(segs: readonly string[]): boolean {
+  // A folder above the temp folder under one of its names (the data volume's own mount, a link to `/` in /Volumes), a folder
+  // that is one of those names' first two segments with an expansion in it, or an expansion as the first folder.
+  const [a, b] = segs
+  if (a !== undefined && EXPANDS.test(a)) return true
+  if (a !== undefined && b !== undefined && ROOT_FOLDERS.has(a) && EXPANDS.test(b)) return true
+  if (a === 'system' && segs.length <= 2 && (b === undefined || b === 'volumes')) return true
+  if (a === 'volumes' && segs.length <= 2) return true
+  return TEMP_SLOTS.some(slots => {
+    const uid = slots.indexOf('uid')
+    const folder = (rest: readonly string[]) => rest.length <= uid && slotsFit(rest, slots, rest.length)
+    // After an expansion that hides where the temp folder starts, only a path that ends in a `tmp` of its own names it.
+    const hidden = shapeStarts(segs, slots).some(i => {
+      const rest = segs.slice(i)
+      return folder(rest) && hasLiteral(rest[rest.length - 1] as string) && segFits(rest[rest.length - 1] as string, 'tmp')
+    })
+    return folder(segs) || hidden
+  })
+}
+
+/**
+ * True when a word that starts with an expansion (`$T/...`, `{a,b}/...`), so the folder it opens in is not in the
+ * text, ends in the shape of the links below the uid: `claude-<x>/<a>/<b>/tasks`, or `<a>/<b>/tasks/<name>.output`,
+ * with a glob or variable allowed for any name.
+ */
+function expandedHeadReachesLinks(segs: readonly string[]): boolean {
+  if (segs.length === 0 || !EXPANDS.test(segs[0] as string)) return false
+  for (let i = 0; i < segs.length; i++) {
+    const at = (k: number, slot: string) => i + k < segs.length && segFits(segs[i + k] as string, slot)
+    if (at(0, 'uid') && at(1, '*') && at(2, '*') && at(3, 'tasks')) return true
+    if (at(0, '*') && at(1, '*') && at(2, 'tasks') && at(3, 'output')) return true
+  }
+  return false
+}
+
+/** The names a word may be read as: cut at the usual separators, and cut again at only the ones a path never holds, so a brace list (`{tmp,x}`) is whole in one of them. */
+const WHOLE_BREAK = /[\s'"`;|&<>()]+/
+function pathCandidates(text: string): string[] {
+  const cut = text.split(PATH_BREAK)
+  // Only a brace list holds a comma or an `=` that the cut above would split a name at.
+  if (!text.includes('{')) return cut
+  return [...cut, ...text.split(WHOLE_BREAK).map(c => c.replace(/^(?:[A-Za-z_]\w*|--?[\w-]+)=/, ''))]
+}
+
+/**
+ * True when the first folder of an absolute path is, or can expand to, `.vol` (`/.vol`, `/{.vol,x}`, `/.v?l`, `/.vo[l]`,
+ * `/$V`): a name that starts with a literal dot and holds an expansion could be it, and so could a bare variable. The
+ * shell expands these where the text shows no `.vol`. A bare `*` does not match a dot name, so `/*` is not one.
+ */
+function firstSegmentCanBeVol(first: string): boolean {
+  const names = braceAlternatives(first) ?? [first]
+  return names.some(name => foldSegment(name) === '.vol' || name.startsWith('$') || (name.startsWith('.') && name.length > 1 && EXPANDS.test(name.slice(1))))
+}
 
 /**
  * True when a word names a session temp folder and leaves the task output links to the shell: the folder itself
  * (`/tmp/claude-<uid>`, a project folder or a session folder under it, which a recursive reader, a copy or an archive
- * walks into the links), or a glob, brace or `$` segment in a folder name or directly under the session folder
- * (`<session>/*` or `<session>/ta*`). A name under the scratchpad, or the scratchpad itself, is another path.
+ * walks into the links), or a glob, brace or `$` segment in a folder name from the temp folder down to the name directly
+ * under the session folder (`<session>/*`, `<session>/ta*`, `/private/tm?/claude-<uid>/*`, `/private/{tmp,x}/...`),
+ * or an expansion at the start of a word whose tail is the shape of the links (`$T/claude-<uid>/<a>/<b>/tasks`).
+ * A name under the scratchpad, or the scratchpad itself, is another path. A `guessed` path is a relative word joined to
+ * the temp folder because the folder the shell is in is not known, and is read for the links by their own shape.
  */
-function namesSessionTemp(text: string): boolean {
-  return text.split(PATH_BREAK).some(c => {
+function namesSessionTemp(text: string, guessed = false): boolean {
+  return pathCandidates(text).some(c => {
     const n = normalisePath(c)
-    if (!n.startsWith('/')) return false
     const segs = n.split('/').filter(x => x !== '')
-    if (segs[0] === 'private') segs.shift()
-    if (segs[0] !== 'tmp' || !/^claude-[\w-]+$/.test(segs[1] ?? '')) return false
-    const below = segs.slice(2)
-    return below.length <= 2 || below.slice(0, 3).some(x => EXPANDS.test(x))
+    // A path by file id (`/.vol/<device>/<inode>`) is no place the text can name, so a fleet agent may not name one.
+    if (n.startsWith('/') && segs[0] !== undefined && firstSegmentCanBeVol(segs[0])) return true
+    return n.startsWith('/') ? namesLinkFolder(segs, guessed) : expandedHeadReachesLinks(segs)
   })
 }
 
+/**
+ * True when a path is the root, `/private`, `/tmp` or `/private/tmp`, spelled out or by an expansion that can be one of
+ * them, which a reader that walks down into links (rg, find, grep -r), a copier or an archiver follows into the
+ * session temp folder's links. Named by an ordinary reader (ls, cat) it is only a folder.
+ */
+function namesTempRoot(text: string): boolean {
+  const n = normalisePath(text)
+  return n.startsWith('/') && namesLinkRoot(n.split('/').filter(x => x !== ''))
+}
+
 /** The full check: the task output link pattern over every view of the text, and the session temp folder shapes. */
-export function taskOutputInViews(text: string): boolean {
-  return TASK_OUTPUT_LINK.test(normaliseText(text)) || namesSessionTemp(text)
+export function taskOutputInViews(text: string, guessed = false): boolean {
+  return TASK_OUTPUT_LINK.test(normaliseText(text)) || namesSessionTemp(text, guessed)
 }
 
 /** Any character outside ASCII, or a `/` or `\`: the only texts that can fold to a path (a fullwidth solidus is `/` after NFKC). */
@@ -1547,6 +1961,182 @@ function withoutMessages(command: string, said: Word[]): string {
 /** Why a fleet agent may not read or write a task output link: the harness hands the result over itself. */
 const TASK_OUTPUT_REFUSAL = 'The session\'s task output links reach other agents\' transcripts, so fleet agents do not read or write them: a background agent\'s results arrive by notification.'
 
+/** Where a relative word may start when the folder the shell is in cannot be followed: the system temp folder, by both its names. */
+const TEMP_BASES = ['/private/tmp', '/tmp']
+
+/**
+ * The absolute paths a word names: itself when it is absolute, else from the folder the shell is in (`cwd`), else, when
+ * `guess` is set, from each place a relative path could reach the session temp folders. The value after the `=` of an option word
+ * (`--dir=x`) is the path; any other option word and a tilde path name nothing the guard can place.
+ */
+function spelledPaths(text: string, cwd: string | undefined, guess = true): string[] {
+  const value = text.startsWith('-') ? /^--?[A-Za-z-]+=(.*)$/s.exec(text)?.[1] ?? '' : text
+  if (value === '' || value.startsWith('~')) return []
+  if (value.startsWith('/')) return [value]
+  if (cwd !== undefined) return [`${cwd}/${value}`]
+  return guess ? TEMP_BASES.map(b => `${b}/${value}`) : []
+}
+
+/**
+ * How a path is read for the task output links: as written (`known`), as a relative word joined to the temp folder
+ * because the shell's folder is not known (`guessed`), or as written and also as the root, `/private`, `/tmp` and
+ * `/private/tmp` (`wide`), which a reader walking down into links, a copier, an archiver or a link maker takes as the
+ * folder holding them.
+ */
+type Reach = 'known' | 'guessed' | 'wide'
+
+/** True when a path holds the task output links by its text. */
+const holdsLinks = (path: string, how: Reach) => taskOutputInViews(path, how === 'guessed') || (how === 'wide' && namesTempRoot(path))
+
+/**
+ * True when an absolute path, which may hold a glob, leads into the task output links once the links on its way are
+ * followed on disk: the part before its first glob, brace or `$` segment is resolved (taking each `..` from the real
+ * folder before it) and the rest is read after it, so `<link to the temp folder>/claude-<uid>/<glob>/<glob>/tasks` is the
+ * links' folder. A last name that is not there leaves the folder holding it to be resolved, which still holds a link
+ * on the way; a path that leads nowhere has nothing to reach. A path the resolver was never answered for (PathNotAnswered)
+ * is not a path that leads nowhere: it is unjudged, and counts as reaching them.
+ */
+function linkReachesTaskOutput(abs: string, resolve: PathResolver, how: Reach): boolean {
+  const parts = abs.split('/')
+  const open = parts.findIndex(p => EXPANDS.test(p))
+  const prefix = (open < 0 ? parts : parts.slice(0, open)).join('/') || '/'
+  const rest = open < 0 ? '' : `/${parts.slice(open).join('/')}`
+  let land: string | undefined
+  try {
+    land = landing(prefix, resolve)
+  } catch (e) {
+    if (e instanceof PathNotAnswered) return true
+    const cut = prefix.lastIndexOf('/')
+    const leaf = prefix.slice(cut + 1)
+    if (cut > 0 && leaf !== '..' && leaf !== '.') {
+      try {
+        land = `${landing(prefix.slice(0, cut), resolve)}/${leaf}`
+      } catch (again) {
+        if (again instanceof PathNotAnswered) return true
+        /* the folder is not there either */
+      }
+    }
+  }
+  return land !== undefined && holdsLinks(`${land}${rest}`, how)
+}
+
+/**
+ * True when one of these absolute paths is a task output link, by its text or by where it lands on disk. The disk
+ * is asked only when a resolver is given, and a path is judged once however often a line spells it.
+ */
+function reachesTaskOutput(paths: Iterable<string>, resolve: PathResolver | undefined, seen: Map<string, boolean>, how: Reach = 'known'): boolean {
+  for (const abs of paths) {
+    const key = `${how}${abs}`
+    let hit = seen.get(key)
+    if (hit === undefined) {
+      hit = holdsLinks(abs, how) || (resolve !== undefined && linkReachesTaskOutput(abs, resolve, how))
+      seen.set(key, hit)
+    }
+    if (hit) return true
+  }
+  return false
+}
+
+/**
+ * Programs that walk down into the links under a folder they are given (find, rg, grep -r, ls -R), copy it, archive it or
+ * make a link to it (ln, mv, install), so a call that names the root, `/private`, `/tmp` or `/private/tmp` to one of
+ * them reaches the session temp folder's links as a call that names that folder does. The grep family and ls walk only
+ * with a recursion option, and the rest always do.
+ */
+const LINK_WALKERS = new Set(['find', 'fd', 'fdfind', 'rg', 'ag', 'ack', 'tree', 'cp', 'rsync', 'tar', 'bsdtar', 'gtar', 'zip', '7z', '7za', '7zr', 'ditto', 'pax', 'scp', 'ln', 'gln', 'mv', 'install'])
+const GREP_FAMILY = new Set(['grep', 'egrep', 'fgrep'])
+/** Programs that walk down a folder only when given a recursion option (-r, -R, --recursive). */
+const RECURSE_WITH_OPTION = new Set([...GREP_FAMILY, 'diff', 'gzip', 'gunzip'])
+function walksIntoLinks(name: string, rest: readonly Word[]): boolean {
+  if (RECURSE_WITH_OPTION.has(name)) return rest.some(w => /^-[A-Za-z0-9]*[rR][A-Za-z0-9]*$/.test(w.text) || /^--(dereference-)?recursive$/.test(w.text) || w.text === '--directories=recurse' || w.text === 'recurse')
+  if (name === 'ls') return rest.some(w => /^-[A-Za-z0-9]*R[A-Za-z0-9]*$/.test(w.text) || w.text === '--recursive')
+  return LINK_WALKERS.has(name)
+}
+
+/** The folder fused to the short option a program takes one through (`-C/x` for tar, `-t/x` for cp), or undefined. */
+function fusedFolder(name: string, word: string): string | undefined {
+  const letter = FUSED_FOLDER_OPTION[name === 'bsdtar' || name === 'gtar' ? 'tar' : name === 'gln' ? 'ln' : name]
+  const at = letter !== undefined && word.startsWith('-') && !word.startsWith('--') ? word.indexOf(letter, 1) : -1
+  return at > 0 && at < word.length - 1 ? word.slice(at + 1) : undefined
+}
+
+/** True when a walking call names no folder to walk and so walks the one the shell is in: `find` with no path, `rg PATTERN`, `tree`, `ls -R`. */
+function walksTheCwd(name: string, rest: readonly Word[]): boolean {
+  const operands = rest.filter(w => !w.text.startsWith('-'))
+  if (name === 'find') return rest[0] === undefined || /^[-(!]/.test(rest[0].text)
+  if (name === 'tree' || name === 'ls') return operands.length === 0
+  return ['rg', 'fd', 'fdfind', 'ag', 'ack', ...GREP_FAMILY].includes(name) && operands.length <= 1
+}
+
+/**
+ * Where a link's source may lead when a program makes or moves one: a symbolic link keeps its source as written and the
+ * disk reads it from the folder the link is in, so a relative source is read from the folder of each other operand as
+ * well as from the shell's.
+ */
+function linkSourceSpellings(rest: readonly Word[], cwd: string | undefined): string[] {
+  const operands = rest.filter(w => !w.text.startsWith('-'))
+  const places = operands.flatMap(o => spelledPaths(o.text, cwd, false)).flatMap(o => [o, o.slice(0, o.lastIndexOf('/')) || '/'])
+  return operands.filter(o => !o.text.startsWith('/') && !o.text.startsWith('~')).flatMap(o => places.map(p => `${p}/${o.text}`))
+}
+
+/**
+ * True when a word of a shell line reaches a task output link by a spelling the text of the word alone does not show:
+ * a relative path from the folder the shell is in at that command (`cwds`, from pinWalk: `cd /private/tmp && cat
+ * claude-<uid>/<glob>/<glob>/tasks/<glob>`), or a path through a link (`resolve`). A command's own name and a message of a version control call are
+ * not paths. Where the folder cannot be followed a relative word is also read from the system temp folder. A program that
+ * walks into links, copies, archives or makes a link (walksIntoLinks) is also refused for naming the root, `/private`,
+ * `/tmp` or `/private/tmp`, by text or by where it lands, and for walking the folder the shell is in when that is one of
+ * them; a relative word it names from a folder the guard cannot follow is not read as the temp root. A link made on the
+ * line is judged by its source, since the disk is asked before the line's own `ln` runs, and an `ln` whose operand is a
+ * variable cannot be judged at all.
+ */
+function shellReachesTaskOutput(commands: Simple[], said: ReadonlySet<Word>, cwds: readonly (string | undefined)[], resolve?: PathResolver): boolean {
+  const seen = new Map<string, boolean>()
+  for (let j = 0; j < commands.length; j++) {
+    const s = commands[j] as Simple
+    const { head, rest } = headOf(s)
+    const name = head && !head.dynamic && !head.glob ? baseName(head.text) : ''
+    const cwd = cwds[j]
+    // A folder change the walk does not follow (pushd, cd -P, cd -L, a cd after `||` or in a pipe or subshell) leaves the next
+    // commands with no folder, so where it goes is judged as a walker's root is: the temp roots and what is above them are refused.
+    const unfollowed = name === 'pushd' || (name === 'cd' && j + 1 < commands.length && cwds[j + 1] === undefined)
+    const walks = unfollowed || walksIntoLinks(name, rest)
+    const links = name === 'ln' || name === 'gln'
+    if (links && rest.some(w => w.dynamic)) return true
+    for (const w of [...s.words, ...s.redirects]) {
+      if (w === head || w.heredoc || said.has(w)) continue
+      if (walks && reachesTaskOutput(spelledPaths(w.text, cwd, false), resolve, seen, 'wide')) return true
+      // A folder fused to its short option (`tar -C/private/tmp`, `cp -t/x`) is a word the line above reads as an option.
+      const fused = walks ? fusedFolder(name, w.text) : undefined
+      if (fused !== undefined && reachesTaskOutput(spelledPaths(fused, cwd, false), resolve, seen, 'wide')) return true
+      if (reachesTaskOutput(spelledPaths(w.text, cwd), resolve, seen, cwd !== undefined || w.text.startsWith('/') ? 'known' : 'guessed')) return true
+    }
+    if (walks && cwd !== undefined && walksTheCwd(name, rest) && reachesTaskOutput([cwd], resolve, seen, 'wide')) return true
+    if (links && reachesTaskOutput(linkSourceSpellings(rest, cwd), resolve, seen, 'wide')) return true
+  }
+  return false
+}
+
+/**
+ * The same for a tool's input: the path it acts on (`file_path`, `path`, `notebook_path`), as written, from `base` (the
+ * folder the agent is in) and through links, and a Glob's `pattern` or a Grep's `glob` taken from that path. The text
+ * a tool carries (an Edit's new text, a Write's content) is not a path it opens, so it is not read here.
+ */
+function toolReachesTaskOutput(tool: string, args: Record<string, unknown>, from: string | undefined, resolve?: PathResolver): boolean {
+  const base = from?.startsWith('/') ? foldPath(from) : undefined
+  const text = (key: string) => (typeof args[key] === 'string' ? [args[key] as string] : [])
+  const roots = [...text('file_path'), ...text('path'), ...text('notebook_path')]
+  const rels = tool === 'Glob' ? text('pattern') : tool === 'Grep' ? text('glob') : []
+  const where = roots.flatMap(r => spelledPaths(r, base))
+  const paths = [...roots, ...where]
+  for (const rel of rels) {
+    if (rel.startsWith('/')) paths.push(rel)
+    else if (where.length > 0) paths.push(...where.map(r => `${r}/${rel}`))
+    else paths.push(...spelledPaths(rel, base))
+  }
+  return reachesTaskOutput(paths, resolve, new Map())
+}
+
 export function mentionsFlightFile(text: string): boolean {
   const n = normaliseText(text)
   return FLIGHT_ONLY_FILES.some(f => n.includes(f)) || /_command\/(daily|trackers|fleet)\b/.test(n)
@@ -1589,15 +2179,45 @@ const THEN = new Set(['&&', ';', '\n'])
  * and what runs before the first is linked to it by `&&`, `;` or a newline (after `||` it may be skipped).
  */
 function cdChain(commands: Simple[], index: number): Word[] {
-  const chain: Word[] = []
-  let k = index - 1
-  for (; k >= 0; k--) {
-    const prev = commands[k] as Simple
+  const facts = lineFacts(commands)
+  const kept = facts.chains.get(index)
+  if (kept) return kept
+  const run = facts.cdRun[index] ?? 0
+  const k = index - 1 - run
+  const chain = k >= 0 && !THEN.has((commands[k] as Simple).sep) ? [] : commands.slice(index - run, index).map(c => headOf(c).rest[0] as Word)
+  facts.chains.set(index, chain)
+  return chain
+}
+
+/**
+ * What the commands of a line say about where a call on it is pinned, worked out once from the first command to the
+ * last and kept for every call (a line of n calls would otherwise be read back to its start by each, which is
+ * quadratic in its length). Index i is the call at command i: `cdRun[i]` is how many cds, each linked by `&&`, run
+ * directly before it; `anchor[i]` is the nearest cd it hangs on through `&&` and STAYS commands, or -1 (the shape
+ * pinOf reads); `moved[i]` is true when a command before it may have moved the shell or handed its words to another
+ * program. `chains` and `pins` memoize the cd chain ending at an index and the pin it folds to.
+ */
+type LineFacts = { cdRun: number[]; anchor: number[]; moved: boolean[]; chains: Map<number, Word[]>; pins: Map<number, Pin | undefined> }
+const LINE_FACTS = new WeakMap<Simple[], LineFacts>()
+
+function lineFacts(commands: Simple[]): LineFacts {
+  const kept = LINE_FACTS.get(commands)
+  if (kept) return kept
+  const cdRun: number[] = [0]
+  const anchor: number[] = [-1]
+  const moved: boolean[] = [false]
+  for (let i = 1; i <= commands.length; i++) {
+    const prev = commands[i - 1] as Simple
     const { head: h, rest: r } = headOf(prev)
-    if (prev.sep !== '&&' || !h || h !== prev.words[0] || h.text !== 'cd' || r.length !== 1) break
-    chain.unshift(r[0] as Word)
+    cdRun.push(prev.sep === '&&' && h !== undefined && h === prev.words[0] && h.text === 'cd' && r.length === 1 ? (cdRun[i - 1] as number) + 1 : 0)
+    if (prev.sep !== '&&') anchor.push(-1)
+    else if (h?.text === 'cd' && r.length === 1) anchor.push(i - 1)
+    else anchor.push(!h || !staysPut(h) || runnerOf(prev) ? -1 : (anchor[i - 1] as number))
+    moved.push((moved[i - 1] as boolean) || (h !== undefined && (!staysPut(h) || runnerOf(prev) !== undefined)))
   }
-  return k >= 0 && !THEN.has((commands[k] as Simple).sep) ? [] : chain
+  const facts: LineFacts = { cdRun, anchor, moved, chains: new Map(), pins: new Map() }
+  LINE_FACTS.set(commands, facts)
+  return facts
 }
 
 /** Where a literal `cd <to>` from `dir` lands; undefined for a dynamic, glob or option argument, or a relative one from nowhere known. */
@@ -1665,36 +2285,30 @@ function pinOf(commands: Simple[], index: number, start?: string): Pin | undefin
     const dir = values[0]
     if (dir) return dir.dynamic || dir.glob || !dir.text.startsWith('/') ? undefined : { dir: foldPath(dir.text), paths: [dir.text] }
   }
+  const facts = lineFacts(commands)
   let chain = cdChain(commands, index)
+  let ends = index
   // A `cd <dir> &&` earlier on the line still pins it when every command between stays in the shell's directory
   // and every link is `&&`: after `;` or a newline the call runs even when the cd failed.
-  for (let k = index - 1; chain.length === 0 && k >= 0; k--) {
-    const prev = commands[k] as Simple
-    const { head: h, rest: r } = headOf(prev)
-    if (prev.sep !== '&&') break
-    if (h?.text === 'cd' && r.length === 1) {
-      chain = cdChain(commands, k + 1)
-      break
-    }
-    if (!h || !staysPut(h) || runnerOf(prev)) break
+  const hung = facts.anchor[index] ?? -1
+  if (chain.length === 0 && hung >= 0) {
+    chain = cdChain(commands, hung + 1)
+    ends = hung + 1
   }
   // No cd before it: it runs where the shell starts, when the engine says where that is (an absolute
   // path) and nothing earlier on the line can have moved the shell.
-  if (chain.length === 0) {
-    const moves = commands.slice(0, index).some(s => {
-      const h = headOf(s).head
-      return h !== undefined && (!staysPut(h) || runnerOf(s) !== undefined)
-    })
-    return start && start.startsWith('/') && !moves ? { dir: foldPath(start), paths: [start] } : undefined
-  }
+  if (chain.length === 0) return start && start.startsWith('/') && !facts.moved[index] ? { dir: foldPath(start), paths: [start] } : undefined
+  if (facts.pins.has(ends)) return facts.pins.get(ends)
   let dir: string | undefined
   let written: string | undefined
   for (const to of chain) {
     dir = cdTo(dir, to)
-    if (dir === undefined) return undefined
+    if (dir === undefined) break
     written = to.text.startsWith('/') ? to.text : `${written}/${to.text}`
   }
-  return dir === undefined || written === undefined ? undefined : { dir, paths: [dir, written] }
+  const pin = dir === undefined || written === undefined ? undefined : { dir, paths: [dir, written] }
+  facts.pins.set(ends, pin)
+  return pin
 }
 
 /**
@@ -1757,8 +2371,10 @@ function isClone(rest: Word[]): boolean {
 /**
  * The refusal for a shell command run by a fleet role, if any. `start` is the directory the engine says
  * the shell starts in, which pins a git or gh call with no cd before it (the engine drops a leading cd to it).
+ * `shellDir` is where the fleet follows the shell to when no call pins it: it is read only to place a relative word,
+ * never to pin a git or gh call, which is refused unless the call pins itself.
  */
-export function shellRefusal(role: Role, command: string, protectedBranches: string[], scopeDir?: string, clone?: CloneScope, start?: string, worktrees?: readonly string[], resolve?: PathResolver): string | undefined {
+export function shellRefusal(role: Role, command: string, protectedBranches: string[], scopeDir?: string, clone?: CloneScope, start?: string, worktrees?: readonly string[], resolve?: PathResolver, shellDir?: string): string | undefined {
   if (APP_HOME.test(command)) return APP_HOME_REFUSAL
   // The share list opens a file to the phone; adding to it is the founder's or Flight's (/share).
   if (/\bshare\.mjs\b/.test(command)) return 'Sharing a file with the phone is the founder\'s or Flight\'s (/share <path>); put the file under "for you to do:" if it should be shared.'
@@ -1766,10 +2382,13 @@ export function shellRefusal(role: Role, command: string, protectedBranches: str
   const parsed = tokenize(command)
   // A git or gh message is prose: the line and the words are read without it. Every other word, a heredoc body and a comment are read whole.
   const messages = parsed.commands.flatMap(messageWords)
+  const said = new Set(messages)
+  // The ledger is named as share.mjs is, but a message may name the file (a commit about it), and a quote may split the name.
+  if (TOKEN_LEDGER.test(withoutMessages(command, messages)) || parsed.commands.some(s => [...s.words, ...s.redirects].some(w => !said.has(w) && (TOKEN_LEDGER.test(w.text) || globNamesTokenLedger(w))))) return TOKEN_LEDGER_REFUSAL
   if (mentionsTaskOutput(withoutMessages(command, messages))) return TASK_OUTPUT_REFUSAL
   if (parsed.commands.some(s => [...s.words, ...s.redirects].some(w => APP_HOME.test(w.text)))) return APP_HOME_REFUSAL
   // A quote inside a name (ta''sks) leaves no literal text; the parsed word is what the shell opens.
-  if (parsed.commands.some(s => [...s.words, ...s.redirects].some(w => !messages.includes(w) && mentionsTaskOutput(w.text)))) return TASK_OUTPUT_REFUSAL
+  if (parsed.commands.some(s => [...s.words, ...s.redirects].some(w => !said.has(w) && mentionsTaskOutput(w.text)))) return TASK_OUTPUT_REFUSAL
   // The Bash tool's shell is zsh: its $=X, $^X, ${=X} and =cmd expand to words the guard would read as text.
   // A quote-spelled name (g''it) runs git with no literal "git" in the text, so gate on the parsed head too.
   const runsGitGh = parsed.commands.some(s => ['git', 'gh'].includes(baseName(headOf(s).head?.text ?? ''))) || /\b(git|gh)\b/i.test(command)
@@ -1885,7 +2504,7 @@ export function shellRefusal(role: Role, command: string, protectedBranches: str
       return `On a line that names git or gh, a $(cat <<'EOF' ... EOF) value stands only as a git or gh message or as text to print, never as an argument of ${gate}.`
     }
     if (rawMentionsGit && (name === 'source' || name === '.')) return `On a line that names git or gh, ${name} does not run: the file it reads can set variables that redirect git. Run it as a separate command.`
-    if (rawMentionsGit && (name === 'xargs' || name === 'eval' || name === 'exec') && rest.some(w => INTERPRETER.test(baseName(w.text)) || /\b(git|gh)\b/i.test(w.text))) {
+    if (rawMentionsGit && (name === 'xargs' || name === 'eval') && rest.some(w => INTERPRETER.test(baseName(w.text)) || /\b(git|gh)\b/i.test(w.text))) {
       return `git and gh run only as plain commands, never through ${name}.`
     }
     if (rawMentionsGit && viaName === 'exec' && afterVia.some(w => INTERPRETER.test(baseName(w.text)))) return 'git and gh run only as plain commands, never through exec.'
@@ -1939,6 +2558,9 @@ export function shellRefusal(role: Role, command: string, protectedBranches: str
       if (why) return why
     }
   }
+  // Last, so a line refused for another reason is refused with that reason and the disk is asked only about a line that passes the rest.
+  // A relative word is read from the folder the shell is in, which the fleet follows (`shellDir`) when the call is not pinned to another.
+  if (shellReachesTaskOutput(parsed.commands, said, pinWalk(parsed.commands, scopeDir, start ?? shellDir).cwds, resolve)) return TASK_OUTPUT_REFUSAL
   return undefined
 }
 
@@ -1979,7 +2601,7 @@ const TOOL_PATH_KEYS: Record<string, readonly string[]> = {
  * workflow may start, given only while the founder has turned Controller workflows on
  * (/console workflows on); without it a Controller's Workflow call is refused.
  */
-export function toolRefusal(role: Role, tool: string, input: unknown, protectedBranches: string[], scopeDir?: string, clone?: CloneScope, start?: string, worktrees?: readonly string[], room?: number, resolve?: PathResolver): string | undefined {
+export function toolRefusal(role: Role, tool: string, input: unknown, protectedBranches: string[], scopeDir?: string, clone?: CloneScope, start?: string, worktrees?: readonly string[], room?: number, resolve?: PathResolver, shellDir?: string): string | undefined {
   if (tool === 'Workflow') {
     if (role !== 'controller') return 'A back-room agent never runs a workflow; report to your Controller instead.'
     if (room === undefined) return 'Workflows are Flight\'s to run until the founder turns Controller workflows on (/console workflows on); a Controller dispatches its back room with the Agent tool.'
@@ -1991,16 +2613,18 @@ export function toolRefusal(role: Role, tool: string, input: unknown, protectedB
   if (atlassian) return atlassian
   const args = (input ?? {}) as Record<string, unknown>
   if (typeof args.command === 'string') {
-    const why = shellRefusal(role, args.command, protectedBranches, scopeDir, clone, start, worktrees, resolve)
+    const why = shellRefusal(role, args.command, protectedBranches, scopeDir, clone, start, worktrees, resolve, shellDir)
     if (why) return why
   }
   const flat = JSON.stringify(input ?? {})
   if (APP_HOME.test(flat)) return APP_HOME_REFUSAL
   if (tool !== 'Bash' && (/_command\/fleet\b/.test(normaliseText(flat)) || /\.claude[^/\\"]*\/projects\b/.test(flat))) return TRANSCRIPT_REFUSAL
-  // Not judged by the path key alone: a task output link is refused wherever a tool's input spells one, a brief included.
-  if (tool !== 'Bash' && mentionsTaskOutput(flat)) return TASK_OUTPUT_REFUSAL
-  // A listed tool is judged by the path it acts on, never by the text it carries (new text, a brief).
+  // A tool that acts on a path is judged by that path, as written, from the folder the agent is in, and where it lands
+  // on disk; one that carries text only (a brief) is refused wherever its input spells a link.
   const keys = TOOL_PATH_KEYS[tool]
+  if (tool !== 'Bash' && toolReachesTaskOutput(tool, args, start ?? scopeDir, resolve)) return TASK_OUTPUT_REFUSAL
+  if (tool !== 'Bash' && !(keys && keys.length > 0) && mentionsTaskOutput(flat)) return TASK_OUTPUT_REFUSAL
+  // A listed tool is judged by the path it acts on, never by the text it carries (new text, a brief).
   if (keys) {
     for (const key of keys) {
       const value = args[key]

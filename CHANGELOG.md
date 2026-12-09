@@ -6,7 +6,177 @@ changes should never reach you silently.
 
 ## Unreleased (pre-publish)
 
-- 2026-12-09 (latest): a witness registry re-proves shipped fixes on every
+- 2026-12-09 (latest): **an unmarked Controller question now goes to Flight,
+  not to your poll** (MC-175). A status check marks each decision `founder:` or
+  `engineering:` (`flight:` also reads as engineering) and each to-do `flight:`
+  when Flight runs it. An engineering question, and a decision with no marker,
+  reaches Flight's own prompt alone; it never reaches the app's cards, the alerts
+  or the person's question block, and Flight decides it and closes it with
+  `/console answer <id> <n|text>`. Routing fails closed toward the person: a
+  decision or to-do that names money, a merge, a push to a base or deploy
+  branch, a deploy, a deletion, a credential, production, a release, a live
+  system or a message to a third party is theirs whatever its marker (the words
+  token, key, email, pay, partner, vendor and client route to them too, with the
+  benign uses carved out), a re-listed or reworded item is never lowered, and an
+  item stored before the field existed stays theirs. `/console poll` lists the
+  engineering items in a separate `For Flight` block. `/console done` from
+  Flight's tool closes only a `flight:` or `engineering:` to-do; any other is
+  refused. An answer Flight types is recorded as Flight's (the Controller reads
+  "Flight answered <id>, reporting the founder's words" on a founder item), and
+  an answer binds to an item only when its header is the item's id and its
+  question is the item's own text, together; a text-only or mismatched match
+  delivers nothing, leaves the item open and tells Flight. Each routing writes
+  `route <id> engineering|founder` to the audit log. **What to do on pull:** a
+  Controller staffed before this change was never told to mark its decisions, so
+  its questions now go to Flight; either restaff it (`/console staff`) so
+  its staffing order carries the marker rules, or tell it once with
+  `/console call` to mark each decision `founder:` or `engineering:`, and answer
+  whatever Flight now holds through `/console answer <id>`. The fleet skill and
+  the staffing order carry the new report format.
+- 2026-12-09: the shell guard refuses more forms, and judges a pin by the folder
+  on disk (MC-152, MC-159, MC-148, MC-149, MC-156, MC-157, MC-228, MC-191). A
+  Controller's shell line is now refused for: `eval`; `setopt`, `unsetopt`,
+  `emulate`, `set -o`/`+o` outside pipefail, errexit, nounset, xtrace, verbose,
+  noclobber and allexport, a `set` option cluster outside `a e u x v n f C`, and
+  an assignment to the zsh options array (`set -euo pipefail` and `set -a` stay
+  allowed); the runners `arch`, `script`, `xcrun`, `chroot`, `sandbox-exec`,
+  `watch`, `flock`, `setsid`, `unbuffer`, `ionice`, `taskset` and `doas`, and the
+  zsh modifiers `noglob`, `nocorrect`, `-` and `exec`, each read through its own
+  option grammar so the program behind it is judged, and refused when that
+  program is a variable, glob or brace (MC-152); a read or write through the
+  session's task output links, in a shell line, a parsed word, an interpreter
+  heredoc, and in a tool call, in every spelling of case, `..`, repeated slashes
+  and quote splits (the agent's own scratchpad stays readable; MC-159). An Edit,
+  Write, MultiEdit or NotebookEdit is judged by the path it writes alone, so new
+  text that names a link is allowed; any other tool, a Read, a Grep, a Glob or a
+  brief included, is refused wherever its input spells a link. A relative path is read
+  from the folder the fleet follows the agent's shell to, and a path through a
+  link is followed on disk, for Read, Grep, Glob and Bash alike (MC-218);
+  `awk`, `sed` and `xargs` that can run a program (awk's `system`, a pipe or a
+  program file; sed's `e` command and flag; the command xargs runs) no longer
+  count as harmless before a pinned call (MC-218); `tools/token-ledger.mjs`,
+  which reads Claude session logs across every profile, is refused to fleet
+  agents, by its name or by a glob, bracket or brace that spells it (MC-218);
+  every spelling of loopback for the app's ports 4777 to 4797 and for
+  the clone-source rule: `localhost` and `*.localhost` in any case, decimal, hex
+  and octal numbers, the IPv6 loopback, mapped and compatible forms, a curl
+  `--resolve` address (MC-148); and a version-control call whose pin (a global
+  `-C`, a cd chain, the shell's start, the branch script's `--repo`) resolves on
+  disk outside the console's directory or cannot be resolved, which now also
+  refuses an earlier command on the same line that can remove, rename or replace
+  the pin or a folder above it (MC-149). In the other direction, a file tool is
+  judged by the path it acts on, so an Edit or Write whose new text names an
+  owner-only file is allowed, and so is another file in the daily or trackers
+  folder; an input redirect no longer disqualifies a pure reader of those files
+  (MC-157, MC-156). The task output rule also refuses (MC-218): a path the disk
+  was never asked about (a line that goes down and back up more than six links,
+  answered one at a time) and a path the engine could not answer, rather than
+  reading either as leading nowhere, while a path the engine answered as not
+  there is still judged from the folder that holds it; the temp folder under its
+  other macOS names, `/System/Volumes/Data/...`, `/.nofollow/...` and
+  `/.resolve/<n>/...`, read as the path after them in any case, and a glob in
+  that prefix for a read, since the temp shape is looked for after any expansion;
+  a path that names `/.vol/` (a file id, which no text can place) as its first
+  folder, written out or as a brace, glob or variable that can expand to it; a
+  link made on the same line that then reads it, when the source of `ln`, `gln`,
+  `cp`, `mv` or `install` names the root, `/private`, `/tmp`, `/private/tmp`, a
+  `claude-<uid>`, project or session folder as written, or lands there on disk
+  from a folder the guard follows, and an `ln` with a variable operand; an
+  expansion above the session folder (`$T/claude-<uid>/...`, `/private/tm?/...`,
+  `/private/{tmp,x}/...`, `/private/tmp/*/*/*/tasks/*`), a word that starts with
+  an expansion and ends in the links' shape, `env -C <dir>` and `env --chdir` as
+  a folder change the line's reads follow, and a `cd` to a glob that can be the
+  session temp folder (`cd claude-*`); `pushd`, `popd`, `cd -P` and `cd -L` are
+  not followed as a `cd`, so the folder after one is unknown and a relative word
+  is read from the temp folder as well, and such a change (or a `cd` after `||`,
+  in a pipe or in a subshell) is refused when it goes to a folder a walker may
+  not be rooted at, listed next; the root, `/private`, `/tmp` and
+  `/private/tmp`, and `/System`, `/System/Volumes` and `/Volumes` (and one folder
+  under it), named to one of the recursive readers, copiers and archivers listed
+  here (`find`, `fd`, `rg`, `ag`, `ack`, `tree`, `grep -r`, `diff -r`,
+  `gzip -r`, `ls -R`, `cp`, `rsync`, `tar` and `bsdtar` including `-C<dir>`,
+  `zip`, `7z`, `ditto`, `pax`, `scp`, `mv`, `install`), by text or by where it
+  lands, a root whose first folder is an expansion, or whose second is one after
+  `/System`, `/Volumes`, `/private`, `/tmp` or a `.vol`, `.nofollow` or
+  `.resolve` name, or walked as the shell's own folder by one that names no
+  other; and a `sed` script written as a file (`-f`, `--file`), attached to `-e`
+  or `--expression`, or inside an option cluster. A glob elsewhere
+  (`/usr/*/bin`, `src/**/*.ts`, `/tmp/*.log`), the scratchpad's own and a plain
+  read of a file in the temp folder stay allowed. A relative word on a shell line
+  is read from the folder the fleet follows the agent's shell to, not from the
+  console's folder. This is a text-and-disk guard over named spellings, not a
+  sandbox: it does not cover a temp folder held in a variable or a loop, a walker
+  given its folder by `xargs`, a folder a subshell moved to, a walker given an
+  alias path with a glob that is not one of the roots above. The guard's cost is linear in command length,
+  including the comparison of each pinned call with the folder changes before it
+  (MC-228, MC-218). A Controller whose command a pull newly refuses reads the
+  refusal text and rewrites the line; nothing needs restaffing.
+- 2026-12-09: staffing reads branch protection and warns; a console's model has
+  more forms; a stood-down Controller keeps its guard (MC-153, MC-176, MC-191).
+  `/console staff` reads the protection of each spoke repository's protected base
+  branch through `gh` and never refuses on it: each gap (no classic branch
+  protection, force pushes or deletions allowed, administrators not enforced,
+  direct pushes allowed, or protection unknown because the read failed, the
+  account cannot see the repository or the origin is not on github.com) becomes
+  one line in the staffing order and in the staff reply, and a failed read is
+  never reported as protected; the checks need `gh` signed in, and its absence
+  shows as "protection unknown". `--model` and `/console retune` accept an alias
+  (`opus`, as before), `alias@generation` (the id whose generation is exactly
+  that, else the newest in it) or a full id, each checked against a table of
+  known ids with a refusal that names the allowed forms; a bare alias still
+  reaches the engine as the alias, so no Controller's model changes on pull. A
+  Controller stood down while its agent still runs keeps its console record and
+  its guard until the engine stops listing the agent; its call sign is free once
+  the agent has ended, `/console list` marks a still running one "(running)",
+  and retune and stand-down change only the seat they selected.
+- 2026-12-09: the app gains an Agents tab and fixes a console card, landmarks and
+  the session-name claim (MC-217, MC-232, MC-158, MC-190, MC-136). A fourth tab,
+  Agents, lists the sub-agents the session dispatched apart from the Controllers
+  (id, name, model, status, start and end; ended agents stay for sixty minutes,
+  at most forty), and says so when the engine list cannot be read instead of
+  showing every Controller idle. A console's card keeps showing its latest
+  status check when the newest message in its loop is a plain reply, and shows
+  that reply beside it, marked as a reply with its age (the snapshot row carries
+  the reply's `saidAt` beside `said`). The tab
+  bar sits in a navigation landmark named "Views" and the composer in a section
+  named "Composer", and the accessibility check now runs axe's best-practice tag
+  (`axeTags` in `verify.config.json`, the four WCAG tags by default). An app
+  session name is claimed with an exclusive link before the tailscale wait, so
+  two servers started together for one name no longer both come up, and a
+  cleared session keeps its app across a plugin reload. One module owns "this
+  console holds a seat", and the app reads the snapshot's `stoodDown` and
+  `staffing` flags. The main region, which scrolls the Agents list, is a named stop
+  for the Tab key while rows show, so rows past the first screen are reachable
+  by keyboard, and the Agents list uses the Consoles tab's words: failed and killed
+  read Stopped, Waiting on Agents says it waits on its own work, the group of
+  every row not ended is headed Active, and the empty state and the no-list note
+  are plain text (the note says what brings the list back). `DESIGN.md` gains the
+  Agent row, the Agents matrix row and its six-state comp, and a table of words
+  for a state.
+- 2026-12-09: CI runs every suite, and the checks around the docs tighten
+  (MC-215, MC-141, MC-202, MC-214, MC-216, MC-142, MC-143, MC-050). A `suites`
+  workflow runs check-refs, every shell suite, every app suite, the skill test
+  and both mod suites on each push and pull request through `tools/suites.sh`,
+  one status line per suite; suites are found by glob and a test file no runner
+  claims is red. `tools/check-counts` keeps every skill count in the README and
+  the skills README, and each table row, equal to the skills folder (the README
+  now states 29). `check-refs` resolves a kit path only where the kit ships and
+  reads a template named bare; `record-check` and `dod-check` read markdown
+  through one helper, `tools/mdlines.py`. The four design skills each carry an
+  Optional tools section with the exact `DEGRADED:` line, and the engineering
+  standard says they do not yet satisfy rule 4 of Optional augmentation. The
+  README's start section opens with its prerequisites (Claude Code installed and
+  signed in, git) and reports a timed clean run: about six minutes of model time
+  with the defaults taken, about 2.40 USD of tokens on the default model, tested
+  on macOS on Apple Silicon, with `/add-dir` needed for a repository outside the
+  clone; LIFTOFF states the same figure. A token ledger, `tools/token-ledger.mjs`
+  (node builtins only), prices a session's recorded tokens, with its subagents',
+  from the dated table `tools/token-ledger.prices.json`: input, output, cache
+  write and cache read per model, a response counted once by message id, and a
+  fixed-prefix line (`UNPRICED`, `INCOMPLETE`, `SKIPPED`) with exit 1 whenever a
+  figure would be partial; `/spend` names it as its first evidence source and
+  says the USD can understate.
+- 2026-12-09: a witness registry re-proves shipped fixes on every
   gauntlet run (MC-051). `witness.json` at the repository root lists each fix
   as a marker, a file and a text that must stay present, with its ticket;
   `tools/witness.sh verify` names each fix whose marker is gone in a `RED:` line

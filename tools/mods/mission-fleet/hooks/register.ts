@@ -359,7 +359,11 @@ export const register: Register = on => {
     const { clone, worktrees } = await guardScope($, c, JSON.stringify(e.input ?? {}), start)
     const room = e.tool === 'Workflow' && role.kind === 'controller' && (await $.store.get(WORKFLOWS).catch(() => false)) === true ? workflowRoom(c, await $.agent.list()) : undefined
     // A workflow whose call has no id could not be told apart from another's, so its agents could not be guarded.
-    const why = (await judgedOnDisk(landsAt($), resolve => toolRefusal(role.kind, e.tool, e.input, c.protectedBranches, c.cwd, clone, start, worktrees, room, resolve))) ??
+    // A tool other than Bash reads a relative path from the folder the fleet follows the agent's shell to.
+    const base = start ?? (e.tool === 'Bash' ? undefined : trackedDir(e.agentId))
+    // A Bash line is not pinned by where the shell is (a bare repo call is refused or rewritten above), but a relative word on it is read from there.
+    const shellDir = e.tool === 'Bash' && start === undefined ? trackedDir(e.agentId) : undefined
+    const why = (await judgedOnDisk(landsAt($), resolve => toolRefusal(role.kind, e.tool, e.input, c.protectedBranches, c.cwd, clone, base, worktrees, room, resolve, shellDir))) ??
       (room !== undefined && !e.tool_use_id ? 'This Workflow call has no id the guard can follow its agents by, so it is refused.' : undefined)
     // An admitted workflow is remembered by its tool call, so each agent it starts is known as this Controller's.
     if (!why && room !== undefined) {
@@ -905,9 +909,39 @@ async function guardScope($: EngineInterface, c: Console, text: string, start: s
   return { clone, worktrees }
 }
 
-/** Where the engine says a path lands (every link followed), or undefined when it leads nowhere or the engine will not say. */
-const landsAt = ($: EngineInterface) => async (path: string): Promise<string | undefined> =>
-  (await $.fs.stat(path, { resolve: true }).catch(() => undefined))?.realPath
+/** The prefix the engine puts before a refusal from `$.fs.stat`: `<plugin>: $.fs.stat: `, as in `mission-fleet: $.fs.stat: ENOENT /a/b`. */
+const STAT_REFUSAL_PREFIX = /^[^:]*: \$\.fs\.stat: /
+
+/** True for the engine's answer that a path is not there: its `ENOENT`, or `ENOTDIR` when a folder on the way is a file. */
+function isNotThere(error: unknown): boolean {
+  const code = (error as { code?: unknown } | undefined)?.code
+  if (typeof code === 'string') return code === 'ENOENT' || code === 'ENOTDIR'
+  // The engine rejects with a HooksError that carries no code; its message is the engine's prefix, then the answer.
+  // The answer counts only when it opens with the errno, so a message that names a path holding the word (a folder
+  // called ENOENT, refused with EACCES) is not one.
+  const message = String((error as { message?: unknown } | undefined)?.message ?? error)
+  return /^(ENOENT|ENOTDIR)\b/.test(message.replace(STAT_REFUSAL_PREFIX, ''))
+}
+
+/**
+ * Where the engine says a path lands (every link followed), or undefined when the engine answers that it leads nowhere:
+ * `$.fs.stat` rejects `ENOENT` for a missing path, resolves without a `realPath` for a link whose target is gone, and
+ * rejects with the OS's errno for anything else. Any other failure, and an answer with no place for a path that is
+ * there, throw: the contract cannot tell a path it would not answer (a refusal, a hook above withholding it) from one that
+ * is not there by anything but that code, so the guard reads those as unanswered and refuses.
+ */
+const landsAt = ($: EngineInterface) => async (path: string): Promise<string | undefined> => {
+  let stat
+  try {
+    stat = await $.fs.stat(path, { resolve: true })
+  } catch (error) {
+    if (isNotThere(error)) return undefined
+    throw error
+  }
+  if (stat.realPath !== undefined) return stat.realPath
+  if (stat.isLink && stat.kind === 'other') return undefined
+  throw new Error(`the engine gave no place for ${path}`)
+}
 
 /**
  * Who an agent is in the fleet, read live from the engine's own parent chain:
@@ -2044,8 +2078,8 @@ async function snapshot($: EngineInterface, current: App) {
     // Each console carries its own latest status check, parsed once here (latestStatus): the newest report since it was staffed, when
     // it came in, and the newest message's first line when that message is not the report, so a reply never hides the report.
     consoles: fleet.map(c => {
-      const { report, reportAt, said } = latestStatus(traffic, c.callSign, { since: c.staffedAt, redact })
-      return { ...c, ...seatFlags(c), live: liveOf(c.agentId), report, ...(reportAt !== undefined ? { reportAt } : {}), ...(said !== undefined ? { said } : {}) }
+      const { report, reportAt, said, saidAt } = latestStatus(traffic, c.callSign, { since: c.staffedAt, redact })
+      return { ...c, ...seatFlags(c), live: liveOf(c.agentId), report, ...(reportAt !== undefined ? { reportAt } : {}), ...(said !== undefined ? { said, saidAt } : {}) }
     }),
     // The session's own sub-agents, apart from the Controllers (the Agents tab); agentsListed false: the engine's list was not read.
     agents: subs ?? [],

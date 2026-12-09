@@ -97,6 +97,7 @@ button { cursor: pointer; }
 /* Cards in Flight: Flight's question, a Controller's to-do */
 .gate { border: 1px solid var(--line); background: var(--raised); border-radius: var(--r-card); padding: var(--s4); display: grid; gap: var(--s2); }
 .gate .kind { font-size: var(--t-xs); line-height: var(--lh-xs); text-transform: uppercase; letter-spacing: var(--ls-3); color: var(--ink-faint); display: flex; gap: var(--s2); flex-wrap: wrap; }
+.gate .kind .age { text-transform: none; letter-spacing: normal; }
 .gate h2 { margin: 0; font-size: var(--t-md); line-height: var(--lh-md); font-weight: 400; overflow-wrap: anywhere; }
 .gate h2 a { color: var(--accent); }
 .gate details { font-size: var(--t-sm); line-height: var(--lh-sm); color: var(--ink-soft); }
@@ -213,6 +214,11 @@ button { cursor: pointer; }
 /* Agents (MC-217): the session's own sub-agents, one `.card` row each (DESIGN.md, Agent row). */
 .agents { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s2); }
 .agents .task { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--ink); }
+/* A row nothing can be done with sits flat on the surface; a card that opens something keeps its border and answers a hover or a press. */
+.agents .card { background: var(--surface); border-color: transparent; }
+button.card:hover, button.card:active { border-color: var(--accent); }
+/* The Agents list is scrolled by keyboard through the page itself, so its focus ring sits inside the edge, where the screen does not clip it. */
+.main:focus-visible { outline-offset: calc(var(--s1) * -1); }
 @media (min-width: 1024px) { .view-agents > * { width: 100%; max-width: var(--read); margin-inline: auto; } }
 
 /* Attachments (MC-107, MC-134): the tray above the composer, and the files a sent message carried (DESIGN.md, Attachments). */

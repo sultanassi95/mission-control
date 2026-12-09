@@ -3,7 +3,7 @@
 // tree with real links and the native resolver the fleet's file system gives it, so it runs under bun with the file
 // system, not under `claude plugin test` (whose environment has none). The table-driven cases are in guards.test.ts.
 import { afterAll, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -75,4 +75,30 @@ test('a line that swaps the pinned folder for a link before its call is refused,
   // A clone folder that is not there (research has none) leaves a pin in scope allowed.
   const noHome = shellRefusal('controller', `git -C ${base}/acme status`, [], join(base, 'acme'), { home: join(base, 'research'), fronts: ['research'] }, undefined, [], native)
   expect(noHome).toBeUndefined()
+})
+
+test('a task output link is refused through a real link in the console directory and by a relative path from a real folder', () => {
+  // <root>/tmp holds a session folder as the system temp folder does, and acme/t is a link to <root>/tmp.
+  const uid = ['claude', '501'].join('-')
+  const session = join(real, 'tmp', uid, 'proj', 'sess')
+  mkdirSync(join(session, 'tasks'), { recursive: true })
+  mkdirSync(join(session, 'scratchpad'), { recursive: true })
+  writeFileSync(join(session, 'tasks', 'a.output'), 'x')
+  symlinkSync(join(real, 'tmp'), join(real, 'fronts/acme/t'))
+  const base = join(real, 'fronts')
+  const NOTICE = 'arrive by notification'
+  // Through the link: allowed as text alone (the instrument), refused with the disk, for each tool the rule covers.
+  const through = `cat ${base}/acme/t/${uid}/*/*/tasks/*`
+  expect(judge(base, through)).toBeUndefined()
+  expect(judge(base, through, native)).toContain(NOTICE)
+  expect(judge(base, `cat ${base}/acme/t/${uid}/proj/sess/tasks/a.output`, native)).toContain(NOTICE)
+  // A relative path from a folder the line cd'd to: the same words from the console's directory name nothing there.
+  const relative = `cat ${uid}/*/*/tasks/*`
+  expect(judge(base, relative, native)).toBeUndefined()
+  expect(judge(base, `cd ${join(real, 'tmp')} && ${relative}`, native)).toContain(NOTICE)
+  // Controls: the scratchpad, an unrelated file in the temp folder, and a link to the temp folder itself are allowed.
+  expect(judge(base, `cd ${session}/scratchpad && cat notes.md`, native)).toBeUndefined()
+  expect(judge(base, `cat ${base}/acme/t/notes.txt`, native)).toBeUndefined()
+  expect(judge(base, `ls ${base}/acme/t`, native)).toBeUndefined()
+  expect(judge(base, `cd ${join(real, 'tmp')} && cat notes.txt`, native)).toBeUndefined()
 })

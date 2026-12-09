@@ -37,6 +37,8 @@ export type LatestStatus = {
   reportAt?: string
   /** The first line of the newest entry, when that entry is not the report (a plain reply, or a note with some other field line). */
   said?: string
+  /** When that entry was recorded, so a card can say how old the reply is. */
+  saidAt?: string
 }
 
 /**
@@ -66,7 +68,10 @@ export function latestStatus(entries: LoopEntry[], callSign: string, opts: { sin
   if (reportAt !== undefined) out.reportAt = reportAt
   if (newest !== undefined && newest !== chosen) {
     const said = oneLine(newest.text, opts.redact)
-    if (said !== undefined) out.said = said
+    if (said !== undefined) {
+      out.said = said
+      out.saidAt = newest.at
+    }
   }
   return out
 }

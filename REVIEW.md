@@ -1,7 +1,7 @@
 ---
 repo: mission-control
 derived: 2026-12-07
-sources_checked: 2026-12-08
+sources_checked: 2026-12-09
 status: draft
 ---
 
@@ -24,7 +24,7 @@ file:line; an absent tool names the manifest checked.
 | Ignore rules | `bash tools/check-ignores.sh` | tools/check-ignores.py:4 |
 | Publish sweep | `LEAK_SWEEP_PRIVATE_LIST=<the operator's private list> bash tools/leak-sweep.sh promote`; without a list it exits 2 | tools/leak-sweep.sh:5, tools/leak-sweep.sh:17-18 |
 | Publish sweep, CI form | `LEAK_SWEEP_PRIVATE_LIST=/dev/null bash tools/leak-sweep.sh promote` | .github/workflows/leak-sweep.yml:28 |
-| Token ratchet | `bash tools/token-lint.sh tools/app` | tools/README.md:606-607 |
+| Token ratchet | `bash tools/token-lint.sh tools/app` | tools/README.md:924-925 |
 | Witness registry | `bash tools/witness.sh verify` | tools/witness.sh:4 |
 | Tests, every suite | `bash tools/suites.sh`; the mod suites separately, on node 22: `bash tools/suites.sh --mods` | tools/suites.sh:2-7 |
 | Tests, shell | `bash tools/tests/<name>.tests.sh`, one file per tool | tools/tests/leak-guard.tests.sh:4 |
@@ -32,8 +32,8 @@ file:line; an absent tool names the manifest checked.
 | Tests, skills | `bun test ./tools/tests/skill-coverage.test.ts`, run as a ./ file path from a checkout root (a bare path is a name filter) | tools/tests/skill-coverage.test.ts:1 |
 | Tests, app | `node --test tools/tests/app-*.tests.mjs`; one file: node --test tools/tests/app-badge.tests.mjs | tools/tests/app-badge.tests.mjs:3 |
 | Tests, a tool's own node test | `node --test tools/tests/token-ledger.test.mjs`; every `tools/tests/*.test.mjs` runs under `bash tools/suites.sh` | tools/suites.sh:96, tools/suites.sh:120 |
-| Tests, mod mission-fleet | `DISABLE_TELEMETRY=1 claude plugin test tools/mods/mission-fleet` | tools/README.md:543-548 |
-| Tests, mod spend-recorder | `DISABLE_TELEMETRY=1 claude plugin test tools/mods/spend-recorder` | tools/README.md:587-591 |
+| Tests, mod mission-fleet | `DISABLE_TELEMETRY=1 claude plugin test tools/mods/mission-fleet` | tools/README.md:805-811 |
+| Tests, mod spend-recorder | `DISABLE_TELEMETRY=1 claude plugin test tools/mods/spend-recorder` | tools/README.md:849-853 |
 
 ## Idioms
 
@@ -190,9 +190,9 @@ file:line; an absent tool names the manifest checked.
 - tools/token-lint.sh:5 - plain `exec python3`
 - tools/epic-coverage.sh:5 - plain `exec python3`
 - tools/status-after-pipe-guard.sh:2-5 - the status-after-pipe incident
-- tools/README.md:543-548 - the mission-fleet mod test command and the telemetry and `--debug` note
-- tools/README.md:587-591 - the spend-recorder mod test command and the same note
-- tools/README.md:606-607 - the token ratchet command
+- tools/README.md:805-811 - the mission-fleet mod test command and the telemetry and `--debug` note
+- tools/README.md:849-853 - the spend-recorder mod test command and the same note
+- tools/README.md:924-925 - the token ratchet command
 - tools/witness.sh:4 - the registry check: each shipped fix's marker must still be present
 - tools/record-check.sh:6 - `exec python3 -I -B` wrapper (it imports a sibling module)
 - tools/dod-check.sh:7 - `exec python3 -I -B` wrapper (it imports a sibling module)
