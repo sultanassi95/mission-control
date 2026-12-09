@@ -1996,7 +1996,7 @@ function withSpoken(messages: { role: string; text: string }[]) {
  */
 async function subAgents($: EngineInterface, current: App, agents: AgentInfo[], fleet: Console[], redact: (t: string) => string) {
   const recorded = new Map((await read($, lineage)).map(l => [l.agentId, l.parentId]))
-  const own = agents.filter(a => placeAgent(agents, fleet, recorded, a.id) === undefined).map(a => ({ id: a.id, name: agentName(a, redact), status: a.status }))
+  const own = agents.filter(a => placeAgent(agents, fleet, recorded, a.id) === undefined).map(a => ({ id: a.id, name: agentName(a, t => t), status: a.status }))
   let kept: SubAgent[] = []
   let readable = true
   try {
