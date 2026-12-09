@@ -1820,7 +1820,7 @@ async function snapshot($: EngineInterface) {
     // Each console carries its own latest status check, parsed once here, so a quiet console never loses it to the loops window.
     consoles: fleet.map(c => {
       const mine = traffic.filter(l => l.from === c.callSign && l.kind === 'status')
-      return { ...c, ...seatFlags(c), live: agents.find(a => a.id === c.agentId)?.status ?? null, report: parseStatus(mine[mine.length - 1]?.text ?? '') }
+      return { ...c, live: agents.find(a => a.id === c.agentId)?.status ?? null, report: parseStatus(mine[mine.length - 1]?.text ?? '') }
     }),
     // What waits on the founder: each Controller's open question (which Flight asks) and to-do.
     questions: items.filter(isAsked).map(p => ({ id: p.id, at: p.at, from: p.from, kind: p.kind, title: p.title, asks: optionsOf(p), ...(p.urgent ? { urgent: true } : {}), ...(p.askedAt ? { askedAt: p.askedAt } : {}), ...(liveSeat(p, fleet) ? {} : { stoodDown: true }) })),
