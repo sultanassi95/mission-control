@@ -762,23 +762,48 @@ block) and prices them in USD. It exists because `/spend` could only count
 dispatches, and a routing audit needs the tokens and the money, not the
 session's own account of itself. The session's `subagents/*.jsonl` logs are
 read with it, and a response written on several lines (one per content block,
-one message id) counts once, by its last copy. Cache read is reported on its
-own line and column, never folded into input.
+one message id) counts once across all of the session's files, by its last
+copy. Cache read is reported on its own line and column, never folded into
+input.
+
+**The USD is a figure that can understate, never a bill.** `cache_write` is the
+5 minute write rate, so a 1 hour write (billed higher) is priced low. Standard
+global routing only: the 1.1x US-only inference multiplier and fast mode
+pricing are not applied. A model the table does not list is not priced at all
+(see below). When the ledger and the spend recorder (`mods/spend-recorder`)
+disagree, report both and quote the ledger: it reads the whole log and prices
+from a dated table, while the recorder counts only the calls made after it
+loaded.
 
 Prices live in `tools/token-ledger.prices.json`: `verifiedOn`, the `source`
 URL the rates were read from, and four USD-per-million-token rates per model
 id (`input`, `output`, `cache_write`, `cache_read`). The match is on the exact
-model id, with no substring fallback; `<synthetic>` is listed as unbilled. A
-model with a `longContext` tier uses it for a call whose prompt is
-over its threshold. `cache_write` is the 5 minute write rate, so a 1 hour
-write is priced low. Update the table by re-reading the source page, never
-from memory, and set `verifiedOn` to the day you read it.
+model id, as an own key of the table (so an id such as `toString` is simply
+unpriced), with no substring fallback; `<synthetic>` is listed as unbilled. A
+model with a `longContext` tier uses it for a call whose prompt is over its
+threshold. The prompt counts input plus cache creation plus cache read tokens,
+so a cache hit on a long prompt still takes the higher rates. Update the table
+by re-reading the source page, never from memory, and set `verifiedOn` to the
+day you read it.
+
+A figure is never partial and clean. Each of these lines has a fixed prefix and
+makes the run exit 1, and the table's total is then labelled partial:
+
+| Line | Meaning |
+|---|---|
+| `UNPRICED: <model> ...` | the model has no price; its row reads `UNPRICED`, its tokens are shown and left out of the USD total |
+| `INCOMPLETE: N calls (<models>) ...` | a call's usage block lacks one of the four fields or holds a non-number; it is not priced as zero and not in the table |
+| `SKIPPED: N lines not read: ...` | lines that were not JSON or were assistant lines with a usage block and no model; exits 1 when any of them carried a usage block, and is informational (exit 0) when they were plain noise |
+| `SKIPPED: log file <path> could not be read` | a log file of the session could not be read |
 
 | Exit | Meaning |
 |---|---|
-| 0 | every model priced; a `WARN: price table verified N days ago` line on stderr when `verifiedOn` is more than 90 days old |
-| 1 | a model has no price: its row reads `UNPRICED`, its tokens are shown and left out of the USD total |
+| 0 | complete and priced; a `WARN: price table verified N days ago` line on stderr, and the age on the `Prices:` line of stdout, when `verifiedOn` is more than 90 days old |
+| 1 | a line in the table above |
 | 2 | cannot run: no session, no model calls in the log, or an unreadable price table |
+
+A model id is printed with control characters replaced by `?`; `--json` keeps
+the raw id.
 
 Tests: `node --test tools/tests/token-ledger.test.mjs` on the synthetic session
 in `tools/tests/fixtures/token-ledger/`, with a `jq` recomputation of the same

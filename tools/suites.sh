@@ -93,10 +93,10 @@ if [ "$MODE" = mods ]; then
 else
   shell=(tools/tests/*.tests.sh)
   app=(tools/tests/app-*.tests.mjs)
-  node=(tools/tests/*.test.mjs)
+  node_tests=(tools/tests/*.test.mjs)
   if [ ${#shell[@]} -eq 0 ]; then echo "shell-glob=no suites matched tools/tests/*.tests.sh"; FAIL=1; fi
   if [ ${#app[@]} -eq 0 ]; then echo "app-glob=no suites matched tools/tests/app-*.tests.mjs"; FAIL=1; fi
-  if [ ${#node[@]} -eq 0 ]; then echo "node-glob=no suites matched tools/tests/*.test.mjs"; FAIL=1; fi
+  if [ ${#node_tests[@]} -eq 0 ]; then echo "node-glob=no suites matched tools/tests/*.test.mjs"; FAIL=1; fi
 
   run check-refs-tree bash tools/check-refs.sh
   settle check-refs-tree
@@ -116,7 +116,7 @@ else
     settle "$name"
   done
 
-  for f in ${node[@]+"${node[@]}"}; do
+  for f in ${node_tests[@]+"${node_tests[@]}"}; do
     name="$(basename "$f" .test.mjs)"
     run "$name" node --test "$f"
     settle "$name"
