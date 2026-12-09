@@ -120,8 +120,8 @@ service, no database, no lock-in.
 
 ## Start in 60 seconds
 
-You need [Claude Code](https://docs.anthropic.com/en/docs/claude-code) installed and signed in, and git.
-Node.js (for the app) and the rest are listed under [Requirements](#requirements).
+You need [Claude Code](https://docs.anthropic.com/en/docs/claude-code) (installed and signed in) and git.
+Node.js (for the app and the docs viewer) and the optional tools are listed under [Requirements](#requirements).
 
 ```bash
 git clone https://github.com/<owner>/mission-control my-portfolio
@@ -179,6 +179,7 @@ own if you want its history.
 
 ## Requirements
 
+- **git**, for the clone, the updates and the branches every flow works on.
 - **Claude Code** with plugin support. The console fleet is a Claude Code plugin
   (`tools/mods/mission-fleet`).
 - **Node.js** for the Mission Control App and the docs viewer.
