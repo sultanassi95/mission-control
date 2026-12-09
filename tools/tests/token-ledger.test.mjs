@@ -15,7 +15,7 @@ import { DEFAULT_PRICES, loadPrices } from '../token-ledger.mjs'
 
 const LEDGER = fileURLToPath(new URL('../token-ledger.mjs', import.meta.url))
 const FIX = fileURLToPath(new URL('./fixtures/token-ledger/', import.meta.url))
-const SID = '0a0a0a0a-1111-2222-3333-444444444444'
+const SID = '0a0a0a0a-1111-2222-3333-44444444beef'
 const LOG = join(FIX, `${SID}.jsonl`)
 const SUB = join(FIX, SID, 'subagents', 'agent-aa.jsonl')
 const FIX_PRICES = join(FIX, 'prices.json')
@@ -40,13 +40,13 @@ test('the fixture session prices to the expected USD per model', () => {
   const { r, j } = asJson([LOG, '--prices', FIX_PRICES])
   assert.equal(r.status, 0, r.stderr)
   // opus: 8 in, 302 out, 5,004 write, 52,003 read at 10/100/20/1 per MTok
-  assert.deepEqual([row(j, 'claude-opus-5-5').calls, row(j, 'claude-opus-5-5').input, row(j, 'claude-opus-5-5').output, row(j, 'claude-opus-5-5').cacheWrite, row(j, 'claude-opus-5-5').cacheRead], [3, 8, 302, 5004, 52003])
-  close(row(j, 'claude-opus-5-5').usd, 0.182363)
+  assert.deepEqual([row(j, 'claude-opus-5-5').calls, row(j, 'claude-opus-5-5').input, row(j, 'claude-opus-5-5').output, row(j, 'claude-opus-5-5').cacheWrite, row(j, 'claude-opus-5-5').cacheRead], [3, 8, 302, 5004, 52003]) // MC-LEAK-EXEMPT: an API model id
+  close(row(j, 'claude-opus-5-5').usd, 0.182363) // MC-LEAK-EXEMPT: an API model id
   // sonnet, with the subagent's call: 207 in, 459 out, 1,513 write, 24,011 read at 2/20/4/0.5
-  assert.deepEqual([row(j, 'claude-sonnet-5-5').calls, row(j, 'claude-sonnet-5-5').input, row(j, 'claude-sonnet-5-5').cacheRead], [3, 207, 24011])
-  close(row(j, 'claude-sonnet-5-5').usd, 0.0276515)
+  assert.deepEqual([row(j, 'claude-sonnet-5-5').calls, row(j, 'claude-sonnet-5-5').input, row(j, 'claude-sonnet-5-5').cacheRead], [3, 207, 24011]) // MC-LEAK-EXEMPT: an API model id
+  close(row(j, 'claude-sonnet-5-5').usd, 0.0276515) // MC-LEAK-EXEMPT: an API model id
   // haiku: m5's prompt is over 100,000 tokens, so it takes the longContext rates; m6 takes the base rates
-  close(row(j, 'claude-haiku-5-5').usd, 0.06929)
+  close(row(j, 'claude-haiku-5-5').usd, 0.06929) // MC-LEAK-EXEMPT: an API model id
   assert.equal(row(j, '<synthetic>').usd, 0)
   close(j.totals.usd, 0.2793045)
 })
@@ -55,21 +55,21 @@ test('cache read is its own line and a turn whose cache read exceeds its input i
   const { r, j } = asJson([LOG, '--prices', FIX_PRICES])
   assert.equal(r.status, 0, r.stderr)
   // m2 is 3 input and 52,000 cache read: the opus row keeps them apart
-  assert.equal(row(j, 'claude-opus-5-5').input, 8)
-  assert.equal(row(j, 'claude-opus-5-5').cacheRead, 52003)
+  assert.equal(row(j, 'claude-opus-5-5').input, 8) // MC-LEAK-EXEMPT: an API model id
+  assert.equal(row(j, 'claude-opus-5-5').cacheRead, 52003) // MC-LEAK-EXEMPT: an API model id
   assert.equal(j.totals.input, 725)
   assert.equal(j.totals.cacheRead, 197014)
   const text = run([LOG, '--prices', FIX_PRICES]).stdout
   assert.match(text, /^cache read \(kept apart from input\): 197,014 tokens, \$0\.112108$/m)
-  assert.match(text, /\| claude-opus-5-5 \| 3 \| 8 \| 302 \| 5,004 \| 52,003 \| \$0\.182363 \|/)
+  assert.match(text, /\| claude-opus-5-5 \| 3 \| 8 \| 302 \| 5,004 \| 52,003 \| \$0\.182363 \|/) // MC-LEAK-EXEMPT: an API model id
 })
 
 test('a message written on more than one line counts once, by its last copy', () => {
   const { j } = asJson([LOG, '--prices', FIX_PRICES])
   // m1 is on two lines (output 10, then 220): once, at 220. Summing both would give 312, the first copy 92.
-  assert.equal(row(j, 'claude-opus-5-5').calls, 3)
-  assert.equal(row(j, 'claude-opus-5-5').output, 220 + 80 + 2)
-  assert.equal(row(j, 'claude-opus-5-5').cacheWrite, 5000 + 4)
+  assert.equal(row(j, 'claude-opus-5-5').calls, 3) // MC-LEAK-EXEMPT: an API model id
+  assert.equal(row(j, 'claude-opus-5-5').output, 220 + 80 + 2) // MC-LEAK-EXEMPT: an API model id
+  assert.equal(row(j, 'claude-opus-5-5').cacheWrite, 5000 + 4) // MC-LEAK-EXEMPT: an API model id
 })
 
 test('an unpriced model prints an UNPRICED row and exits non-zero', () => {
@@ -79,7 +79,7 @@ test('an unpriced model prints an UNPRICED row and exits non-zero', () => {
   assert.match(bad.stdout, /^UNPRICED: claude-not-priced-9 has no price in /m)
   assert.doesNotMatch(bad.stdout, /claude-not-priced-9[^\n]*\$0\.00/)
   // the priced model on the same log is still priced
-  assert.match(bad.stdout, /^\| claude-sonnet-5-5 \| 1 \| 1 \| 2 \| 3 \| 4 \| \$0\.0000/m)
+  assert.match(bad.stdout, /^\| claude-sonnet-5-5 \| 1 \| 1 \| 2 \| 3 \| 4 \| \$0\.0000/m) // MC-LEAK-EXEMPT: an API model id
   // control: the same log with the model priced is clean
   const t = JSON.parse(readFileSync(FIX_PRICES, 'utf8'))
   t.models['claude-not-priced-9'] = { input: 1, output: 1, cache_write: 1, cache_read: 1 }
@@ -105,7 +105,7 @@ test('the shipped price table is valid, dated, sourced and prices the fixture', 
   const t = loadPrices(DEFAULT_PRICES)
   assert.match(t.verifiedOn, /^\d{4}-\d{2}-\d{2}$/)
   assert.match(t.source, /^https:\/\//)
-  for (const id of ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5']) assert.ok(t.models[id], `${id} has no price`)
+  for (const id of ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5']) assert.ok(t.models[id], `${id} has no price`) // MC-LEAK-EXEMPT: an API model id
   const r = run([LOG])
   assert.equal(r.status, 0, r.stdout + r.stderr)
 })

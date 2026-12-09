@@ -3,9 +3,9 @@
   "source": "https://example.com/fixture-prices",
   "unbilled": ["<synthetic>"],
   "models": {
-    "claude-opus-5-5": { "input": 10, "output": 100, "cache_write": 20, "cache_read": 1 },
-    "claude-sonnet-5-5": { "input": 2, "output": 20, "cache_write": 4, "cache_read": 0.5 },
-    "claude-haiku-5-5": {
+    "claude-opus-5-5": { "_": "MC-LEAK-EXEMPT: an API model id", "input": 10, "output": 100, "cache_write": 20, "cache_read": 1 },
+    "claude-sonnet-5-5": { "_": "MC-LEAK-EXEMPT: an API model id", "input": 2, "output": 20, "cache_write": 4, "cache_read": 0.5 },
+    "claude-haiku-5-5": { "_": "MC-LEAK-EXEMPT: an API model id",
       "input": 1, "output": 5, "cache_write": 2, "cache_read": 0.1,
       "longContext": { "thresholdTokens": 100000, "input": 4, "output": 50, "cache_write": 8, "cache_read": 0.4 }
     }
