@@ -1397,10 +1397,14 @@ async function deliverAnswers($: EngineInterface, questions: AskQuestion[], answ
   for (const m of matched) {
     // An answer reaches an item only through that item's own question: the text of the question that carried the header
     // must be the item's title. A match by the question's text alone passes by construction. Anything else stays open.
-    const verdict = headerVerdict(m.item, m.question)
-    if (verdict === 'refuse') {
-      await log($, 'ask', m.item.id, `answer not delivered: the question asked is not the item's own text; answer: ${m.note.slice(0, 120) || m.choice}`)
-      lines.push(`The answer under ${m.item.id} was not delivered: the question asked was not its own text. It stays open.${routeOf(m.item) === 'engineering' ? ` It is yours to decide: /console answer ${m.item.id} <n|text>.` : ''}`)
+    const verdict = headerVerdict(m.item, m.question, m.byHeader)
+    if (verdict === 'refuse-id' || verdict === 'refuse-text') {
+      const why = verdict === 'refuse-id' ? 'the answer did not come under the item\'s own id' : 'the question asked is not the item\'s own text'
+      await log($, 'ask', m.item.id, `answer not delivered: ${why}; answer: ${m.note.slice(0, 120) || m.choice}`)
+      lines.push(verdict === 'refuse-id'
+        ? `An answer matching ${m.item.id} by its text alone was not delivered: it did not come under ${m.item.id} as its header. It stays open.`
+        : `The answer under ${m.item.id} was not delivered: the question asked was not its own text. It stays open.`)
+      if (routeOf(m.item) === 'engineering') lines.push(`${m.item.id} is yours to decide: /console answer ${m.item.id} <n|text>.`)
       continue
     }
     // An engineering item answered through its own question was put to the founder by Flight: it is the founder's now.

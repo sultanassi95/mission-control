@@ -285,22 +285,27 @@ export function askPrompt(batch: readonly PollItem[]): string {
 export type AskedQuestion = { question?: string; header?: string }
 
 /**
- * The founder's answers matched to the poll items they answer: by header (the item's id), else by the
- * question's text. Each answer is an option's label (choice counts from 1), its number, or the
- * founder's own words (choice 0, the words as the note).
+ * The founder's answers matched to the poll items they answer: by header (the item's id), else by the question's
+ * text, a match marked byHeader false. Each answer is an option's label (choice counts from 1), its number, or the
+ * founder's own words (choice 0, the words as the note). The question that matched stays with the item. A match by
+ * text alone is kept so the caller can refuse it and say so (headerVerdict); it never displaces a match by header
+ * for the same item, whichever comes first.
  */
-export function matchAnswers(items: readonly PollItem[], questions: readonly AskedQuestion[], answers: Record<string, string>): { item: PollItem; choice: number; note: string; question?: string }[] {
-  const out: { item: PollItem; choice: number; note: string; question?: string }[] = []
+export function matchAnswers(items: readonly PollItem[], questions: readonly AskedQuestion[], answers: Record<string, string>): { item: PollItem; choice: number; note: string; question?: string; byHeader: boolean }[] {
+  const found: { item: PollItem; choice: number; note: string; question?: string; byHeader: boolean }[] = []
   for (const q of questions) {
     const answer = (answers[q.question ?? ''] ?? '').trim()
     if (!answer) continue
-    const item = items.find(p => isAsked(p) && p.id.toLowerCase() === askKey(q.header ?? '')) ?? items.find(p => isAsked(p) && askKey(p.title) === askKey(q.question ?? ''))
-    if (!item || out.some(o => o.item.id === item.id)) continue
+    const named = items.find(p => isAsked(p) && p.id.toLowerCase() === askKey(q.header ?? ''))
+    const item = named ?? items.find(p => isAsked(p) && askKey(p.title) === askKey(q.question ?? ''))
+    if (!item) continue
     const choice = choiceOf(item, answer)
-    // The question that matched is kept with the item, so a caller judges each item by its own question, never the batch's.
-    out.push({ item, choice, note: choice ? '' : answer, ...(q.question !== undefined ? { question: q.question } : {}) })
+    found.push({ item, choice, note: choice ? '' : answer, ...(q.question !== undefined ? { question: q.question } : {}), byHeader: named !== undefined })
   }
-  return out
+  return found.filter(m => {
+    const same = found.filter(o => o.item.id === m.item.id)
+    return (same.find(o => o.byHeader) ?? same[0]) === m
+  })
 }
 
 /** Whether the question that carried an item's header is that item's own question: its text equals the item's title, ignoring case and spacing. */
@@ -309,12 +314,15 @@ export function askedThroughHeader(item: Pick<PollItem, 'title'>, question: stri
 }
 
 /**
- * What an answer matched to an item through a question does: 'refuse' when the question that carried it is not the
- * item's own text (it stays open, nothing is delivered), 'raise' when it answers an engineering item (which Flight put
- * to the founder, so it becomes the founder's), else 'deliver'.
+ * What an answer matched to an item does. It binds only when BOTH the header named the item's id and the question that
+ * carried it is the item's own text: 'refuse-id' for a match by text alone (the header is no item's id, or is missing),
+ * 'refuse-text' when the header names the item but the question is not its text. Either way the item stays open and
+ * nothing is delivered. Otherwise 'raise' for an engineering item (which Flight put to the founder, so it becomes the
+ * founder's), else 'deliver'.
  */
-export function headerVerdict(item: Pick<PollItem, 'title' | 'audience'>, question: string | undefined): 'refuse' | 'raise' | 'deliver' {
-  if (!askedThroughHeader(item, question)) return 'refuse'
+export function headerVerdict(item: Pick<PollItem, 'title' | 'audience'>, question: string | undefined, byHeader: boolean): 'refuse-id' | 'refuse-text' | 'raise' | 'deliver' {
+  if (!byHeader) return 'refuse-id'
+  if (!askedThroughHeader(item, question)) return 'refuse-text'
   return routeOf(item) === 'engineering' ? 'raise' : 'deliver'
 }
 

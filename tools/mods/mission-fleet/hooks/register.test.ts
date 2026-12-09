@@ -3136,3 +3136,28 @@ test('a founder item whose header does not match its title is not delivered: it 
   expect(polls.at(-1)?.find(p => p.id === 'MI8')?.state).toBe('answered')
   expect(audit.join('\n')).toContain('\task\tMI7\tanswer not delivered: the question asked is not the item\'s own text')
 })
+
+test('an answer whose question text equals an item\'s title but carries no header id, or another item\'s id, is not delivered and the item is not rewritten', async ($, on) => {
+  portfolio(on)
+  const audit = auditLines(on)
+  const polls = pollWrites(on)
+  seed(on, { poll: [ENG7, { ...Q8, audience: 'founder' }], consoles: [MC] })
+  dialog(on, { [ENG7.title]: 'Its own branch off main', [Q8.title]: 'Drop it' })
+  const sent: string[] = []
+  on('session.send', (_$, e) => {
+    sent.push(e.text)
+    return { isDelivered: true }
+  })
+  // Text only: the header is no item's id. Another item's id: MI8's header over MI7's title.
+  const r = await ask($, [{ header: 'Other', question: ENG7.title }, { header: 'MI8', question: ENG7.title }])
+  expect(sent).toEqual([])
+  expect(polls.filter(l => l.some(p => p.state !== 'open' || p.audience === 'founder' && p.id === 'MI7'))).toEqual([])
+  const said = JSON.stringify(r)
+  expect(said).toContain('An answer matching MI7 by its text alone was not delivered: it did not come under MI7 as its header. It stays open.')
+  expect(said).toContain('The answer under MI8 was not delivered: the question asked was not its own text. It stays open.')
+  expect(said).toContain('MI7 is yours to decide: /console answer MI7 <n|text>.')
+  const lines = audit.join('\n')
+  expect(lines).toContain('\task\tMI7\tanswer not delivered: the answer did not come under the item\'s own id')
+  expect(lines).toContain('\task\tMI8\tanswer not delivered: the question asked is not the item\'s own text')
+  expect(lines).not.toContain('\troute\tMI7')
+})

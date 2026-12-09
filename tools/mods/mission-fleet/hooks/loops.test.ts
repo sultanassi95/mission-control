@@ -303,7 +303,7 @@ test('the prompt tells Flight to ask with one AskUserQuestion call, each header 
   expect(askPrompt([QUESTION])).toContain('A Controller asks the founder a question')
 })
 
-test('answers are matched to the questions they answer, by id in the header, else by the question\'s text', () => {
+test('answers are matched to the questions they answer, by id in the header, else by the question\'s text (marked as a text-only match)', () => {
   const items = [QUESTION, item({ id: 'MI2', state: 'open', title: 'merge the fix' }), asked('MI3', QUESTION.at, { title: 'A closed one', state: 'answered' })]
   const qs = [
     { header: 'MI7', question: 'Which branch should MC-136 build on?' },
@@ -683,20 +683,38 @@ test('an answer reaches an item only through that item\'s own question: a founde
   const legacy: PollItem = { ...founder, id: 'MI2', audience: undefined }
   const eng: PollItem = { ...founder, id: 'MI3', audience: 'engineering' }
   const gate = item({ id: 'MI4', kind: 'gate', state: 'open', title: 'merge the fix' })
-  expect(headerVerdict(founder, 'Which port?')).toBe('refuse')
-  expect(headerVerdict(legacy, 'Which port?')).toBe('refuse')
-  expect(headerVerdict(eng, 'Which port?')).toBe('refuse')
-  expect(headerVerdict(gate, 'Which port?')).toBe('refuse')
-  expect(headerVerdict(founder, undefined)).toBe('refuse')
+  expect(headerVerdict(founder, 'Which port?', true)).toBe('refuse-text')
+  expect(headerVerdict(legacy, 'Which port?', true)).toBe('refuse-text')
+  expect(headerVerdict(eng, 'Which port?', true)).toBe('refuse-text')
+  expect(headerVerdict(gate, 'Which port?', true)).toBe('refuse-text')
+  expect(headerVerdict(founder, undefined, true)).toBe('refuse-text')
   // Its own question, in any case and spacing, delivers; an engineering item's own question raises it to the founder.
-  expect(headerVerdict(founder, '  which branch  should it build on? ')).toBe('deliver')
-  expect(headerVerdict(legacy, 'Which branch should it build on?')).toBe('deliver')
-  expect(headerVerdict(gate, 'merge  the FIX')).toBe('deliver')
-  expect(headerVerdict(eng, 'Which branch should it build on?')).toBe('raise')
-  // A match by the question's text alone (the header names nothing) passes by construction: its text is the title.
+  expect(headerVerdict(founder, '  which branch  should it build on? ', true)).toBe('deliver')
+  expect(headerVerdict(legacy, 'Which branch should it build on?', true)).toBe('deliver')
+  expect(headerVerdict(gate, 'merge  the FIX', true)).toBe('deliver')
+  expect(headerVerdict(eng, 'Which branch should it build on?', true)).toBe('raise')
+  // A match by the question's text alone (the header is no item's id) no longer passes: the id must match too.
   const byText = matchAnswers([founder], [{ header: 'Other', question: 'which branch should it build on?' }], { 'which branch should it build on?': '1' })
-  expect(byText.map(m => `${m.item.id} ${headerVerdict(m.item, m.question)}`)).toEqual(['MI1 deliver'])
+  expect(byText.map(m => `${m.item.id} ${headerVerdict(m.item, m.question, m.byHeader)}`)).toEqual(['MI1 refuse-id'])
   // By header, a question that is not the item's text is refused.
   const byHeader = matchAnswers([founder], [{ header: 'MI1', question: 'Which port?' }], { 'Which port?': '1' })
-  expect(byHeader.map(m => `${m.item.id} ${headerVerdict(m.item, m.question)}`)).toEqual(['MI1 refuse'])
+  expect(byHeader.map(m => `${m.item.id} ${headerVerdict(m.item, m.question, m.byHeader)}`)).toEqual(['MI1 refuse-text'])
+})
+
+// ---- Round 8: an answer binds to an item by its id and its text together ----
+
+test('an answer binds to an item only when its header is the item\'s id and its question is the item\'s text: a text-only match, or another item\'s id, is refused', () => {
+  const A: PollItem = { ...QUESTION, id: 'MI1', audience: 'founder', title: 'Which branch should it build on?' }
+  const B: PollItem = { ...QUESTION, id: 'MI2', audience: 'engineering', title: 'Which port?' }
+  const verdicts = (qs: { header?: string; question: string }[]) => matchAnswers([A, B], qs, Object.fromEntries(qs.map(q => [q.question, '1']))).map(m => `${m.item.id} ${headerVerdict(m.item, m.question, m.byHeader)}`)
+  // The question's text equals an item's title but the header is no item's id, or is another item's id.
+  expect(verdicts([{ header: 'Other', question: A.title }])).toEqual(['MI1 refuse-id'])
+  expect(verdicts([{ question: B.title }])).toEqual(['MI2 refuse-id'])
+  expect(verdicts([{ header: 'MI2', question: A.title }])).toEqual(['MI2 refuse-text'])
+  // Both match: the founder item is delivered, the engineering item is raised.
+  expect(verdicts([{ header: 'MI1', question: A.title }])).toEqual(['MI1 deliver'])
+  expect(verdicts([{ header: 'MI2', question: B.title }])).toEqual(['MI2 raise'])
+  // A text-only match never displaces a faithful one for the same item, whichever comes first.
+  expect(verdicts([{ header: 'Other', question: A.title }, { header: 'MI1', question: A.title }])).toEqual(['MI1 deliver'])
+  expect(verdicts([{ header: 'MI1', question: A.title }, { header: 'Other', question: A.title }])).toEqual(['MI1 deliver'])
 })

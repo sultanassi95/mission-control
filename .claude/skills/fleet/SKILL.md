@@ -121,11 +121,11 @@ block, a `notes:` line and a `for you to do:` block:
   Controller reads "Flight answered <id>, reporting the founder's words" and the
   audit says the same, and it never reads "The founder answered". The founder's
   answer in Flight's own question, or an app op passed on with its code, reads
-  "The founder answered <id> (passed on by Flight)". An answer reaches an
-  item only through that item's own question: when the question that carried
-  the header is not the item's text, on any item, nothing is delivered, the item
-  stays open, the audit says so and Flight is told (a match by the question's
-  text alone passes by construction). An engineering question answered
+  "The founder answered <id> (passed on by Flight)". An answer binds to an
+  item only when its header is the item's poll id and its question is the item's
+  text, together: on any item, a match by text alone, or a header naming the
+  item over another question, delivers nothing, the item stays open, the audit
+  says so and Flight is told. An engineering question answered
   through its own question becomes the founder's. An item stored before the marker existed reads as the
   founder's.
 - Each `decisions:` line opens one question with its options (two to four,
