@@ -1666,6 +1666,7 @@ function spelledPaths(text: string, cwd: string | undefined): string[] {
  * on the way; a path that leads nowhere has nothing to reach.
  */
 function linkReachesTaskOutput(abs: string, resolve: PathResolver): boolean {
+  if (resolve) return false
   const parts = abs.split('/')
   const open = parts.findIndex(p => EXPANDS.test(p))
   const prefix = (open < 0 ? parts : parts.slice(0, open)).join('/') || '/'
