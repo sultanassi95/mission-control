@@ -1022,12 +1022,12 @@ test('the app is sent each call sign\'s colour with the fleet, as the store keep
   }
 })
 
-// The first state the app is pushed while the fleet holds one console (FIELDKIT) and the given loop traffic.
+// The first state the app is pushed while the fleet holds one console (FIELDKIT, or the one given) and the given loop traffic.
 // deno-lint-ignore no-explicit-any
-const pushedConsole = async ($: Engine, on: any, loops: LoopEntry[]) => {
+const pushedConsole = async ($: Engine, on: any, loops: LoopEntry[], console: Console = FK) => {
   portfolio(on)
   const clock = mock.clock(on, { now: Date.parse('2026-12-09T10:00:00.000Z') })
-  seed(on, { consoles: [FK], loops })
+  seed(on, { consoles: [console], loops })
   const held: Record<string, unknown> = {}
   on('store.get', (_$: unknown, e: { key: string }) => ({ value: held[e.key] }))
   on('store.set', (_$: unknown, e: { key: string; value: unknown }) => {
@@ -1057,8 +1057,8 @@ const pushedConsole = async ($: Engine, on: any, loops: LoopEntry[]) => {
     expect((await person($, 'app')).text).toContain('Mission Control App')
     await clock.settle()
     expect(pushed.length).toBeGreaterThan(0)
-    const rows = (JSON.parse(pushed[0]!) as { consoles: { callSign: string; report: Record<string, string>; said?: string }[] }).consoles
-    return rows.find(c => c.callSign === 'FIELDKIT')
+    const rows = (JSON.parse(pushed[0]!) as { consoles: { callSign: string; report: Record<string, string>; reportAt?: string; said?: string }[] }).consoles
+    return rows.find(c => c.callSign === console.callSign)
   } finally {
     end()
     await person($, 'app stop')
@@ -1068,22 +1068,56 @@ const pushedConsole = async ($: Engine, on: any, loops: LoopEntry[]) => {
 
 const sent = (text: string, at: string): LoopEntry => ({ at, from: 'FIELDKIT', to: 'FLIGHT', kind: 'status', text })
 
-test('a console\'s card keeps its latest report when its newest message is a plain reply', async ($, on) => {
+test('a console\'s card keeps its latest report when its newest message is a plain reply, and sends the reply beside it', async ($, on) => {
   const row = await pushedConsole($, on, [
     sent('state: lane 3 under way\nshipped: PR #4\nblocked on you: nothing\nnext: wait', '2026-12-09T09:00:00.000Z'),
-    sent('MC-228 is now in the epic as child MC-218.24.', '2026-12-09T09:30:00.000Z'),
+    sent('The merge order is settled and the suite is running.', '2026-12-09T09:30:00.000Z'),
+  ])
+  expect(row?.report.state).toBe('lane 3 under way')
+  expect(row?.reportAt).toBe('2026-12-09T09:00:00.000Z')
+  expect(row?.said).toBe('The merge order is settled and the suite is running.')
+})
+
+test('a console whose newest message is its report sends no reply line', async ($, on) => {
+  const row = await pushedConsole($, on, [
+    sent('Reading the hub.', '2026-12-09T09:00:00.000Z'),
+    sent('state: lane 3 under way\nnext: wait', '2026-12-09T09:30:00.000Z'),
   ])
   expect(row?.report.state).toBe('lane 3 under way')
   expect(row?.said).toBeUndefined()
 })
 
+test('a note with one field line after a report leaves the report on the card', async ($, on) => {
+  const row = await pushedConsole($, on, [
+    sent('state: lane 3 under way\nnext: wait', '2026-12-09T09:00:00.000Z'),
+    sent('Merged into the epic.\nNext: run the suite and report.', '2026-12-09T09:30:00.000Z'),
+  ])
+  expect(row?.report.state).toBe('lane 3 under way')
+  expect(row?.said).toBe('Merged into the epic.')
+})
+
 test('a console that has only replied sends an empty report and its newest reply as the line to show', async ($, on) => {
   const row = await pushedConsole($, on, [
     sent('Read the hub.', '2026-12-09T09:00:00.000Z'),
-    sent('MC-228 is now in the epic as child MC-218.24.\nThe rest of the note.', '2026-12-09T09:30:00.000Z'),
+    sent('The merge order is settled and the suite is running.\nThe rest of the note.', '2026-12-09T09:30:00.000Z'),
   ])
   expect(row?.report).toEqual({})
-  expect(row?.said).toBe('MC-228 is now in the epic as child MC-218.24.')
+  expect(row?.reportAt).toBeUndefined()
+  expect(row?.said).toBe('The merge order is settled and the suite is running.')
+})
+
+test('a restaffed call sign never shows its predecessor\'s report', async ($, on) => {
+  const row = await pushedConsole($, on, [
+    sent('state: the old console\'s lane', '2026-12-09T08:00:00.000Z'),
+    sent('Reading the hub.', '2026-12-09T09:30:00.000Z'),
+  ], { ...FK, staffedAt: '2026-12-09T09:00:00.000Z' })
+  expect(row?.report).toEqual({})
+  expect(row?.said).toBe('Reading the hub.')
+})
+
+test('the reply line sent to the app has the app link\'s token taken out', async ($, on) => {
+  const row = await pushedConsole($, on, [sent(`See the link ?t=${'0123456789abcdef'.repeat(3)} for the page.`, '2026-12-09T09:30:00.000Z')])
+  expect(row?.said).toBe('See the link ?t=<token> for the page.')
 })
 
 test('a console with no status entry sends an empty report and no reply line', async ($, on) => {

@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
-import type { PollItem } from '../types'
-import { advisoryText, answerWord, ASK_AGAIN, ASK_BATCH, askPrompt, asSlots, choiceOf, DECIDE_BATCH, decidePrompt, decisionAudience, decisionText, dependentsOf, freeSign, GO_NOGO, isAsked, isNothing, latestReport, latestSaid, liveSeat, matchAnswers, MAX_DECISIONS, MAX_OPTIONS, MAX_TODOS, audienceAfterRelist, founderKind, migratePoll, newTodos, nextAsks, nextForFlight, optionsOf, outcomeText, parseDecision, parseReport, parseStatus, placeSlots, plainReason, POLL_ID, pollId, prSignature, prsIn, routeOf, sameItem, SAID_MAX, SLOT_COUNT, todoAudience } from './loops'
+import type { LoopEntry, PollItem } from '../types'
+import { advisoryText, answerWord, ASK_AGAIN, ASK_BATCH, askPrompt, asSlots, choiceOf, DECIDE_BATCH, decidePrompt, decisionAudience, decisionText, dependentsOf, freeSign, GO_NOGO, isAsked, isNothing, latestStatus, liveSeat, matchAnswers, MAX_DECISIONS, MAX_OPTIONS, MAX_TODOS, audienceAfterRelist, founderKind, migratePoll, newTodos, nextAsks, nextForFlight, optionsOf, outcomeText, parseDecision, parseReport, parseStatus, placeSlots, plainReason, POLL_ID, pollId, prSignature, prsIn, routeOf, sameItem, SAID_MAX, SLOT_COUNT, todoAudience } from './loops'
 import type { StoredPollItem } from './loops'
 
 // The refusal MI1's GO met on 2026-10-16, in part: written for the model, not for the founder.
@@ -22,31 +22,89 @@ test('a status check is read wherever its lines sit, bullets allowed', () => {
 })
 
 const REPORT_TEXT = 'Results above.\nstate: lane 3 under way\nshipped: PR #4\nblocked on you: nothing\nnext: wait'
-const entry = (from: string, text: string, kind = 'status') => ({ from, kind, text })
+let clockMin = 0
+// Entries in recording order, one minute apart from 2026-12-09T09:00Z unless an instant is given.
+const entry = (from: string, text: string, kind: LoopEntry['kind'] = 'status', at?: string): LoopEntry => ({ at: at ?? new Date(Date.parse('2026-12-09T09:00:00.000Z') + clockMin++ * 60_000).toISOString(), from, to: 'FLIGHT', kind, text })
+const TOKEN = '0123456789abcdef0123456789abcdef0123456789abcdef'
+const redact = (t: string) => t.replace(/\b[0-9a-f]{48}\b/gi, '<token>')
 
-test('a console keeps its latest report when a plain reply came after it', () => {
-  const entries = [entry('MC', REPORT_TEXT), entry('MC', 'MC-228 is now in the epic as child MC-218.24.')]
-  expect(latestReport(entries, 'MC').state).toBe('lane 3 under way')
+test('a console keeps its latest report when a plain reply came after it, and says the reply beside it', () => {
+  const report = entry('MC', REPORT_TEXT)
+  const got = latestStatus([report, entry('MC', 'The merge order is settled and the suite is running.')], 'MC')
+  expect(got.report.state).toBe('lane 3 under way')
+  expect(got.reportAt).toBe(report.at)
+  expect(got.said).toBe('The merge order is settled and the suite is running.')
   // The newest report wins over an older one, and a plain reply between them changes nothing.
-  const newer = [entry('MC', 'state: old'), entry('MC', 'only prose'), entry('MC', 'state: new'), entry('MC', 'more prose')]
-  expect(latestReport(newer, 'MC').state).toBe('new')
+  const older = entry('MC', 'state: old')
+  const newer = entry('MC', 'state: new')
+  const two = latestStatus([older, entry('MC', 'only prose'), newer], 'MC')
+  expect(two.report.state).toBe('new')
+  expect(two.reportAt).toBe(newer.at)
+  expect(two.said).toBeUndefined()
+})
+
+test('a reply with one field line never replaces the last report', () => {
+  // The reply carries a next: line, the shape a note takes; the report before it still stands.
+  const report = entry('MC', REPORT_TEXT)
+  const next = latestStatus([report, entry('MC', 'Merged into the epic.\nNext: run the suite and report.')], 'MC')
+  expect(next.report).toEqual({ state: 'lane 3 under way', shipped: 'PR #4', blocked: 'nothing', next: 'wait' })
+  expect(next.said).toBe('Merged into the epic.')
+  // A bare blocked line is a reply too.
+  const blocked = latestStatus([report, entry('MC', 'blocked on you: nothing')], 'MC')
+  expect(blocked.report.state).toBe('lane 3 under way')
+  expect(blocked.said).toBe('blocked on you: nothing')
+  // With no report before it, such a note leaves the report empty and the card its line.
+  const alone = latestStatus([entry('MC', 'blocked on you: nothing')], 'MC')
+  expect(alone.report).toEqual({})
+  expect(alone.said).toBe('blocked on you: nothing')
 })
 
 test('a console with no report in its entries has an empty report, and other call signs and kinds are not read', () => {
-  expect(latestReport([entry('MC', 'only prose')], 'MC')).toEqual({})
-  expect(latestReport([], 'MC')).toEqual({})
-  expect(latestReport([entry('OTHER', REPORT_TEXT), entry('MC', REPORT_TEXT, 'call')], 'MC')).toEqual({})
-  // A line that names a field with nothing after it is not a report.
-  expect(latestReport([entry('MC', 'state:')], 'MC')).toEqual({})
+  expect(latestStatus([entry('MC', 'only prose')], 'MC').report).toEqual({})
+  expect(latestStatus([], 'MC')).toEqual({ report: {} })
+  expect(latestStatus([entry('OTHER', REPORT_TEXT), entry('MC', REPORT_TEXT, 'call')], 'MC')).toEqual({ report: {} })
+  // A line that names the state with nothing after it is not a report.
+  expect(latestStatus([entry('MC', 'state:')], 'MC').report).toEqual({})
 })
 
-test('the plain line a console said is the first line of its newest status entry, bounded to one line', () => {
-  expect(latestSaid([entry('MC', 'older'), entry('MC', '\n  Merged the epic.  \nSecond line.')], 'MC')).toBe('Merged the epic.')
-  const long = latestSaid([entry('MC', 'x'.repeat(SAID_MAX + 50))], 'MC')!
-  expect(long.length).toBe(SAID_MAX)
+test('only entries recorded since the console was staffed count, so a restaffed call sign never shows its predecessor', () => {
+  const before = entry('MC', REPORT_TEXT, 'status', '2026-12-09T08:00:00.000Z')
+  const at = entry('MC', 'state: first light', 'status', '2026-12-09T09:00:00.000Z')
+  const prose = entry('MC', 'Reading the hub.', 'status', '2026-12-09T09:30:00.000Z')
+  const since = '2026-12-09T09:00:00.000Z'
+  const fresh = latestStatus([before, prose], 'MC', { since })
+  expect(fresh.report).toEqual({})
+  expect(fresh.reportAt).toBeUndefined()
+  expect(fresh.said).toBe('Reading the hub.')
+  // An entry at the very instant of staffing counts.
+  expect(latestStatus([before, at, prose], 'MC', { since }).report.state).toBe('first light')
+  // Without a staffing time (or one that is not a time) nothing is cut.
+  expect(latestStatus([before, prose], 'MC').report.state).toBe('lane 3 under way')
+  expect(latestStatus([before, prose], 'MC', { since: 'not a time' }).report.state).toBe('lane 3 under way')
+})
+
+test('the line a console said is the first line of its newest entry, bounded to one line', () => {
+  expect(latestStatus([entry('MC', 'older'), entry('MC', '\n  Merged the epic.  \nSecond line.')], 'MC').said).toBe('Merged the epic.')
+  const long = latestStatus([entry('MC', 'x'.repeat(SAID_MAX + 50))], 'MC').said!
+  expect([...long].length).toBe(SAID_MAX)
   expect(long.endsWith('…')).toBe(true)
-  expect(latestSaid([entry('OTHER', 'hi'), entry('MC', 'ping', 'call')], 'MC')).toBeUndefined()
-  expect(latestSaid([entry('MC', '   \n ')], 'MC')).toBeUndefined()
+  expect(latestStatus([entry('OTHER', 'hi'), entry('MC', 'ping', 'call')], 'MC').said).toBeUndefined()
+  expect(latestStatus([entry('MC', '   \n ')], 'MC').said).toBeUndefined()
+})
+
+test('the reply line is redacted before it is bounded, so a token the bound would cut never survives in part', () => {
+  // The token starts before the bound and ends after it: cut first, its 30-odd leading characters would be too short for any pattern to match.
+  const line = `${'z'.repeat(SAID_MAX - 20)} ${TOKEN} after`
+  const said = latestStatus([entry('MC', line)], 'MC', { redact }).said!
+  expect(said).toContain('<token>')
+  expect(said).not.toMatch(/[0-9a-f]{8}/)
+})
+
+test('the reply line is bounded by code points, so a surrogate pair is never split', () => {
+  const said = latestStatus([entry('MC', `${'a'.repeat(SAID_MAX - 2)}\u{1F600}${'b'.repeat(5)}`)], 'MC').said!
+  expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(said)).toBe(false)
+  expect([...said].length).toBe(SAID_MAX)
+  expect(said.endsWith('\u{1F600}…')).toBe(true)
 })
 
 test('nothing-values do not open a gate', () => {
