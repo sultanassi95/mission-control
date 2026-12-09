@@ -765,17 +765,19 @@ test('a call, a retune and a dismiss to a call sign two records share reach the 
 
 // ---- A console's model names an alias, a generation or a full id (MC-176) ----
 
-test('staff spawns the resolved id for an alias, an alias at a generation and a full id', async ($, on) => {
+test('staff passes a bare alias to the engine as the alias, and any other form as the resolved id', async ($, on) => {
   portfolio(on)
   const asked: (string | undefined)[] = []
   on('agent.spawn', (_$, e) => { asked.push(e.model); return { deny: 'stop here' } })
   await run($, 'staff fieldkit --model opus')
+  await run($, 'staff fieldkit --model fable')
   await run($, 'staff fieldkit --model opus@5')
   await run($, 'staff fieldkit --model opus@5-5')
   await run($, 'staff fieldkit --model claude-sonnet-5') // MC-LEAK-EXEMPT: an API model id
   await run($, 'staff fieldkit')
   expect(asked).toEqual([
-    'claude-opus-5-5', // MC-LEAK-EXEMPT: an API model id
+    'opus',
+    'fable',
     'claude-opus-5', // MC-LEAK-EXEMPT: an API model id
     'claude-opus-5-5', // MC-LEAK-EXEMPT: an API model id
     'claude-sonnet-5', // MC-LEAK-EXEMPT: an API model id

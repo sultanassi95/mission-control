@@ -100,7 +100,7 @@ test('a bare alias keeps the default generation it has always meant', () => {
   expect(MODEL_IDS.sonnet).toBe('claude-sonnet-5-5') // MC-LEAK-EXEMPT: an API model id
   expect(MODEL_IDS.opus).toBe('claude-opus-5-5') // MC-LEAK-EXEMPT: an API model id
   expect(MODEL_IDS.fable).toBe('claude-fable-5-1') // MC-LEAK-EXEMPT: an API model id
-  for (const alias of Object.keys(DEFAULT_GENERATION)) expect(resolveModel(alias)).toEqual({ id: MODEL_IDS[alias] })
+  for (const alias of Object.keys(DEFAULT_GENERATION)) expect(resolveModel(alias)).toEqual({ id: MODEL_IDS[alias], bare: true })
 })
 
 test('every table row reads as an alias the console takes and a generation', () => {
@@ -122,6 +122,11 @@ test('alias@generation names a generation: a bare number is that generation\'s o
 test('a bare number with no id of its own means the newest known id of that generation', () => {
   expect(resolveModel('fable@5')).toEqual({ id: 'claude-fable-5-2' }) // MC-LEAK-EXEMPT: an API model id
   expect(resolveModel('haiku@5')).toEqual({ id: 'claude-haiku-5-5' }) // MC-LEAK-EXEMPT: an API model id
+})
+
+test('only a bare alias is marked bare, so the engine can keep picking its id', () => {
+  expect(resolveModel('opus')).toHaveProperty('bare', true)
+  for (const form of ['opus@5', 'opus@5-5', 'fable@5', 'claude-opus-5', 'claude-fable-5-2']) expect(resolveModel(form)).not.toHaveProperty('bare') // MC-LEAK-EXEMPT: an API model id
 })
 
 test('a full known id resolves to itself', () => {

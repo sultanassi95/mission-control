@@ -1091,7 +1091,8 @@ async function staff($: EngineInterface, front: string | undefined, flags: Recor
       subagentType: `mission-fleet:${CONTROLLER_TYPE}`,
       name,
       cwd,
-      ...(picked ? { model: picked.id } : {}),
+      // A bare alias goes to the engine as the alias, which picks its own id; every other form goes as the resolved id.
+      ...(picked ? { model: picked.bare ? flags.model : picked.id } : {}),
     })
   } catch (err) {
     await release()

@@ -29,7 +29,10 @@ export const KNOWN_MODELS: readonly string[] = [
   // Not here: haiku at generation 5. portfolio/swing-desk/progress.md marks it [UNVERIFIED] and no record shows a request on it.
 ]
 
-/** The generation a bare alias means: the one place it is named. Changing it is the founder's routing call, not an edit here. */
+/**
+ * The generation a bare alias means: the one place it is named. Changing it is the founder's routing call, not an edit here.
+ * The fable 5-1 default has no recorded request (the engine answers a bare fable with 5-2); its default is the founder's call.
+ */
 export const DEFAULT_GENERATION: Readonly<Record<string, string>> = { haiku: '5-5', sonnet: '5-5', opus: '5-5', fable: '5-1' }
 
 const ID_SHAPE = /^claude-([a-z]+)-(\d+(?:-\d+)?)$/
@@ -64,15 +67,15 @@ export function modelForms(): string {
 
 /**
  * Resolve what a person typed to a model id, or say why not. Three forms:
- * - an alias (`opus`): the alias's default generation;
+ * - an alias (`opus`): the alias's default generation, marked `bare` so a caller that lets the engine pick the id can pass the alias on;
  * - `alias@generation`: `opus@5-5` is exactly the id with generation 5-5; `opus@5` is the id with generation 5 where that id is known, and
  *   otherwise the newest known id of the alias whose generation starts with 5;
  * - a full id, which must be in the table.
  * Anything else is refused with the allowed forms named.
  */
-export function resolveModel(input: string): { id: string } | { error: string } {
+export function resolveModel(input: string): { id: string; bare?: true } | { error: string } {
   const refuse = (why: string) => ({ error: `${why}. Allowed: ${modelForms()}.` })
-  if (Object.hasOwn(DEFAULT_GENERATION, input)) return { id: defaultIdOf(input) }
+  if (Object.hasOwn(DEFAULT_GENERATION, input)) return { id: defaultIdOf(input), bare: true }
   const at = /^([a-z]+)@(\d+(?:-\d+)?)$/.exec(input)
   if (at) {
     const [, alias = '', generation = ''] = at
