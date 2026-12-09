@@ -4,6 +4,8 @@ import type { Engine, TestBody } from 'claude-code/testing'
 import type { Console, Lineage, PendingAdvisory, PollItem } from '../types'
 import { toolRefusal } from './guards'
 import { parseArgs } from './register'
+import { adminsNotEnforced, deletionsAllowed, forcePushesAllowed, httpError, ok, protectedBody } from './protection.fixtures'
+import type { Reply } from './protection'
 
 // The kit stamps origin and presentation on a command run, as a session does.
 const run = ($: Engine, args: string) =>
@@ -77,11 +79,11 @@ const diskOn = (on: any, disk: Disk = {}) => {
 }
 // With unlisted, the portfolio's own folder cannot be listed, as when its permissions shut a reader out.
 // deno-lint-ignore no-explicit-any
-const portfolio = (on: any, unlisted = false, disk: Disk = {}) => {
+const portfolio = (on: any, unlisted = false, disk: Disk = {}, files: Record<string, string> = {}) => {
   diskOn(on, disk)
   on('session.root', () => ({ value: '/p/fronts/somewhere' }))
   on('fs.read', (_$: unknown, e: { path: string }) => {
-    const text = FILES[e.path]
+    const text = files[e.path] ?? FILES[e.path]
     return text === undefined ? { deny: `ENOENT ${e.path}` } : { value: text }
   })
   on('fs.list', (_$: unknown, e: { path: string }) => {
@@ -2423,4 +2425,97 @@ test('a workflow back room starts where its Controller\'s shell is, and an agent
   const unseen = await bashCall($, 'git status', 'p1-unseen', 'x5')
   expect(unseen.deny).toContain('Pin the repo: the fleet lost your shell')
   expect(received).not.toContain('cd /p/fronts/fieldkit/api && git status')
+})
+
+// ---- Server-side protection of the base branches (MC-153): warn only ----
+
+// SHELF's spoke with a base branch, so staffing reads its protection. Its repository is acme/widget on GitHub.
+const SHELF_BASED = (base: string) => ({ '/p/_command/portfolio/shelf/shelf.md': `---\nrepo: shelf\npath: fronts/shelf/shelf\nremote: git@github.com:acme/widget.git\nbase_branch: ${base}\n---` })
+type Asked = { argv: readonly string[]; cwd?: string; timeoutMs?: number }
+// The process the plugin starts: the origin remote answers acme/widget, every gh api call answers by the branch it names;
+// a branch with no answer reads as protected. A reply of { failed } is a call that could not run or outlasted its time.
+// deno-lint-ignore no-explicit-any
+const protectionOn = (on: any, answers: Record<string, () => Reply>) => {
+  const asked: Asked[] = []
+  on('process.run', (_$: unknown, e: { argv: readonly string[]; init?: { cwd?: string; timeoutMs?: number } }) => {
+    asked.push({ argv: e.argv, ...(e.init?.cwd ? { cwd: e.init.cwd } : {}), ...(e.init?.timeoutMs ? { timeoutMs: e.init.timeoutMs } : {}) })
+    const stream = { isStdoutTruncated: false, isStderrTruncated: false }
+    if (e.argv[0] === 'git') return { value: { exitCode: 0, stdout: 'git@github.com:acme/widget.git\n', stderr: '', ...stream } }
+    const branch = /\/branches\/(.+)\/protection$/.exec(e.argv[2] ?? '')?.[1] ?? ''
+    const reply = (answers[branch] ?? (() => ok(protectedBody())))()
+    if ('failed' in reply) return { deny: reply.failed }
+    return { value: { ...reply, ...stream } }
+  })
+  return asked
+}
+const riskIn = (prompt: string) => prompt.split('\n').filter(l => l.startsWith('Known risk: '))
+// deno-lint-ignore no-explicit-any
+const promptsOf = (on: any) => {
+  const prompts: string[] = []
+  on('agent.spawn', (_$: unknown, e: { prompt: string }) => {
+    prompts.push(e.prompt)
+    return { deny: 'stop here' }
+  })
+  return prompts
+}
+
+test('a protected base staffs with no risk line, and the base is read in its repo through gh with a short timeout', async ($, on) => {
+  portfolio(on, false, {}, SHELF_BASED('main'))
+  const asked = protectionOn(on, { main: () => ok(protectedBody()) })
+  const prompts = promptsOf(on)
+  expect((await run($, 'staff shelf')).text).toContain('Could not staff SHELF: stop here')
+  expect(prompts).toHaveLength(1)
+  expect(riskIn(prompts[0] ?? '')).toEqual([])
+  const gh = asked.filter(a => a.argv[0] === 'gh')
+  expect(gh.map(a => a.argv.join(' '))).toEqual(['gh api repos/acme/widget/branches/main/protection'])
+  expect(gh[0]?.cwd).toBe('/p/fronts/shelf/shelf')
+  expect(gh[0]?.timeoutMs).toBeLessThanOrEqual(10_000)
+})
+
+// Each case staffs anyway: the spawn is reached (its stop here is the answer), and the order carries one line naming repo, branch and what is missing.
+const WARNED: [string, () => Reply, string][] = [
+  ['unprotected (404 Branch not protected)', () => httpError(404, 'Branch not protected'), 'no branch protection'],
+  ['force pushes allowed', () => ok(forcePushesAllowed()), 'force pushes allowed'],
+  ['deletions allowed', () => ok(deletionsAllowed()), 'deletions allowed'],
+  ['administrators not enforced', () => ok(adminsNotEnforced()), 'administrators not enforced'],
+  ['a failed or timed-out call', () => ({ failed: 'timed out' }), 'protection unknown: timed out'],
+]
+for (const [name, reply, missing] of WARNED) {
+  test(`staffing warns and still staffs when the base is ${name}`, async ($, on) => {
+    portfolio(on, false, {}, SHELF_BASED('main'))
+    protectionOn(on, { main: reply })
+    const prompts = promptsOf(on)
+    expect((await run($, 'staff shelf')).text).toContain('Could not staff SHELF: stop here')
+    expect(riskIn(prompts[0] ?? '')).toEqual([`Known risk: acme/widget branch main: ${missing}.`])
+  })
+}
+
+test('only the unprotected base of two gets a line', async ($, on) => {
+  portfolio(on, false, {}, SHELF_BASED('main release/prod'))
+  const asked = protectionOn(on, { 'release/prod': () => ok(forcePushesAllowed()) })
+  const prompts = promptsOf(on)
+  await run($, 'staff shelf')
+  expect(asked.filter(a => a.argv[0] === 'gh').map(a => a.argv[2])).toEqual(['repos/acme/widget/branches/main/protection', 'repos/acme/widget/branches/release/prod/protection'])
+  expect(riskIn(prompts[0] ?? '')).toEqual(['Known risk: acme/widget branch release/prod: force pushes allowed.'])
+})
+
+test('staffing again reads the protection again, so a protection removed since is caught', async ($, on) => {
+  portfolio(on, false, {}, SHELF_BASED('main'))
+  let reply: () => Reply = () => ok(protectedBody())
+  const asked = protectionOn(on, { main: () => reply() })
+  const prompts = promptsOf(on)
+  await run($, 'staff shelf')
+  reply = () => httpError(404, 'Branch not protected')
+  await run($, 'staff shelf')
+  expect(asked.filter(a => a.argv[0] === 'gh')).toHaveLength(2)
+  expect(prompts.map(p => riskIn(p))).toEqual([[], ['Known risk: acme/widget branch main: no branch protection.']])
+})
+
+test('a spoke that names no base branch makes no call at all', async ($, on) => {
+  portfolio(on)
+  const asked = protectionOn(on, {})
+  const prompts = promptsOf(on)
+  await run($, 'staff fieldkit')
+  expect(asked).toEqual([])
+  expect(riskIn(prompts[0] ?? '')).toEqual([])
 })

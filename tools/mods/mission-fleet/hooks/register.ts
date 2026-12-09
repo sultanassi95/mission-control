@@ -8,6 +8,7 @@ import { commonDir, CONTROLLER_PROMPT, CONTROLLER_TYPE, DEFAULT_BUDGET, EFFORTS,
 const APP_PORT = 4777
 const MODEL_LIST = Object.keys(MODEL_IDS).join(', ')
 import { judgedOnDisk } from './landing'
+import { checkBases, riskLines, riskReply } from './protection'
 import { workflowCheck } from './workflow'
 import { fleetSelfApproval, isRelayedVerb, protectedFromSpoke, leadingCd, registersWorktree, RELAY_TTL, shellAfter, splitRelayCode, spendRelayCode, toolRefusal, unpinnedGitGh } from './guards'
 import type { CloneScope, RelayCodes } from './guards'
@@ -1052,9 +1053,13 @@ async function staff($: EngineInterface, front: string | undefined, flags: Recor
 
   const release = () => update($, consoles, list => list.filter(c => !(c.callSign === callSign && isStaffing(c))))
   let spawned: Awaited<ReturnType<EngineInterface['agent']['spawn']>>
+  let risks: string[] = []
   try {
+    // Whether the server protects each base the guard keeps a Controller off. Warn only: it never refuses, and every
+    // failure reads as an unknown finding. Read on every staffing, so a restaffed console meets a protection removed since.
+    risks = riskLines(await checkBases($, spokes.map(x => ({ cwd: `${root}/${x.path}`, label: x.path, branches: protectedFromSpoke(x.base) }))))
     spawned = await $.agent.spawn({
-      prompt: staffingOrder({ front, ...(project ? { project } : {}), callSign, ...(mark ? { label: mark } : {}), siblings, root, hub, spokes: spokes.map(x => x.file), cwd, budget, progress: `${frontDir}/progress.md`, clone: { home: cloneHome, fronts: cloneFronts } }),
+      prompt: staffingOrder({ front, ...(project ? { project } : {}), callSign, ...(mark ? { label: mark } : {}), siblings, root, hub, spokes: spokes.map(x => x.file), cwd, budget, progress: `${frontDir}/progress.md`, clone: { home: cloneHome, fronts: cloneFronts }, risks }),
       description: `${callSign} console`,
       subagentType: `mission-fleet:${CONTROLLER_TYPE}`,
       name,
@@ -1082,7 +1087,7 @@ async function staff($: EngineInterface, front: string | undefined, flags: Recor
   // What waited while no console held this call sign: its front's held advisories.
   const handed = await deliverHeld($, { callSign, front, agentId })
   const said = handed === undefined ? '' : handed ? ' It was handed the advisories held for its front.' : ' The advisories held for its front did not reach it; they stay held.'
-  return `${callSign} staffed as ${name} (agent ${agentId}, ${spawned.model}) in ${cwd}. Its first status check arrives when it finishes reading the hub.${said}`
+  return `${callSign} staffed as ${name} (agent ${agentId}, ${spawned.model}) in ${cwd}. Its first status check arrives when it finishes reading the hub.${said}${riskReply(risks)}`
 }
 
 /**
