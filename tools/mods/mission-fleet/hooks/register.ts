@@ -8,7 +8,8 @@ import { commonDir, CONTROLLER_PROMPT, CONTROLLER_TYPE, DEFAULT_BUDGET, EFFORTS,
 const APP_PORT = 4777
 const MODEL_LIST = Object.keys(MODEL_IDS).join(', ')
 import { judgedOnDisk } from './landing'
-import { checkBases, riskLines, riskReply } from './protection'
+import { CHECK_FAILED_LINE, checkBases, replyOf, riskLines, riskReply } from './protection'
+import type { Run as ProtectionRun } from './protection'
 import { workflowCheck } from './workflow'
 import { fleetSelfApproval, isRelayedVerb, protectedFromSpoke, leadingCd, registersWorktree, RELAY_TTL, shellAfter, splitRelayCode, spendRelayCode, toolRefusal, unpinnedGitGh } from './guards'
 import type { CloneScope, RelayCodes } from './guards'
@@ -973,6 +974,18 @@ function keepSlots($: EngineInterface): Promise<Slots> {
   return run
 }
 
+/**
+ * How the protection read makes a process call on the host: by argument vector, in the directory given, within the
+ * time given. A call that cannot start, outlasts its time or answers in no shape reads as failed, never as an answer.
+ */
+const runsOn = ($: EngineInterface): ProtectionRun => async (c, cwd) => {
+  try {
+    return replyOf(await $.process.run(c.argv, { cwd, timeoutMs: c.timeoutMs, ...(c.env ? { env: c.env } : {}) }))
+  } catch (err) {
+    return { failed: String(err instanceof Error ? err.message : err) }
+  }
+}
+
 async function staff($: EngineInterface, front: string | undefined, flags: Record<string, string>): Promise<string> {
   if (!front) return USAGE
   const project = flags.project
@@ -1052,12 +1065,20 @@ async function staff($: EngineInterface, front: string | undefined, flags: Recor
   await keepSlots($).catch((err: unknown) => log($, 'slots', callSign, `not kept: ${String(err).slice(0, 120)}`))
 
   const release = () => update($, consoles, list => list.filter(c => !(c.callSign === callSign && isStaffing(c))))
-  let spawned: Awaited<ReturnType<EngineInterface['agent']['spawn']>>
-  let risks: string[] = []
+  // Whether the server protects each base the guard keeps a Controller off. Warn only: it never refuses, and every
+  // failure reads as an unknown finding. Read on every staffing, so a restaffed console meets a protection removed since.
+  // Read before the spawn's try, and caught here, so a failure of the check can never reach release-and-throw.
+  let risks: string[]
   try {
-    // Whether the server protects each base the guard keeps a Controller off. Warn only: it never refuses, and every
-    // failure reads as an unknown finding. Read on every staffing, so a restaffed console meets a protection removed since.
-    risks = riskLines(await checkBases($, spokes.map(x => ({ cwd: `${root}/${x.path}`, label: x.path, branches: protectedFromSpoke(x.base) }))))
+    const found = await checkBases(runsOn($), spokes.map(x => ({ cwd: `${root}/${x.path}`, label: x.path, branches: protectedFromSpoke(x.base) })))
+    risks = riskLines(found)
+    // What the remote or the process said goes to the audit log only, one line per finding; the order carries fixed phrases.
+    for (const f of found) await log($, 'protection', callSign, `${f.repo} ${f.branch} ${f.status}${f.raw ? `: ${f.raw}` : ''}`).catch(() => undefined)
+  } catch {
+    risks = [CHECK_FAILED_LINE]
+  }
+  let spawned: Awaited<ReturnType<EngineInterface['agent']['spawn']>>
+  try {
     spawned = await $.agent.spawn({
       prompt: staffingOrder({ front, ...(project ? { project } : {}), callSign, ...(mark ? { label: mark } : {}), siblings, root, hub, spokes: spokes.map(x => x.file), cwd, budget, progress: `${frontDir}/progress.md`, clone: { home: cloneHome, fronts: cloneFronts }, risks }),
       description: `${callSign} console`,

@@ -25,6 +25,11 @@ export const protectedBody = (over: Record<string, unknown> = {}): string => JSO
 export const adminsNotEnforced = (): string => protectedBody({ enforce_admins: flag('enforce_admins', false) })
 export const forcePushesAllowed = (): string => protectedBody({ allow_force_pushes: { enabled: true } })
 export const deletionsAllowed = (): string => protectedBody({ allow_deletions: { enabled: true } })
+/** Administrators enforced, but no pull request required, no push restriction and no lock: a direct push still lands. */
+export const directPushesAllowed = (): string => protectedBody({ required_pull_request_reviews: undefined })
+/** The same, closed by a push restriction (an organization repository's `restrictions`), or by a locked branch. */
+export const pushesRestricted = (): string => protectedBody({ required_pull_request_reviews: undefined, restrictions: { users: [], teams: [], apps: [] } })
+export const branchLocked = (): string => protectedBody({ required_pull_request_reviews: undefined, lock_branch: { enabled: true } })
 
 export const ok = (stdout: string): Reply => ({ exitCode: 0, stdout, stderr: '' })
 
