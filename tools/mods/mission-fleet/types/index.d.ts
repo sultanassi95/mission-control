@@ -65,7 +65,14 @@ export type PollItem = {
   askedAt?: string
   /** The Controller wrote it `urgent:`: asked before older questions. */
   urgent?: true
+  /**
+   * Who reads it: `founder` reaches the founder (the app's cards, Flight's AskUserQuestion); `engineering` is Flight's
+   * own to decide or run and never reaches the founder. Absent on an item stored before MC-175, which reads as `founder`.
+   */
+  audience?: 'founder' | 'engineering'
   decidedAt?: string
+  /** Who closed it: Flight deciding itself, the founder (typed, from the app, or through Flight's question), or relayed (Flight's tool passing on the founder's chat answer to a founder question). The Controller is told by whom. Absent reads as the founder. */
+  decidedBy?: 'Flight' | 'founder' | 'relayed'
   note?: string
   /** When the Controller that raised it was sent how it was closed; it is sent at most once. */
   outcomeToldAt?: string

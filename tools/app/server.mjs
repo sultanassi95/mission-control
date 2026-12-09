@@ -559,7 +559,8 @@ function dropStale(entry) {
 // questions, which Flight asks, and their open to-dos) and whether Flight is working. The count is
 // named gates for the client, which reads it as "N waiting"; the page's waiting() counts the same.
 async function flightsSummary() {
-  const summarise = s => ({ busy: Boolean(s?.fleet?.flight?.busy), gates: (s?.fleet?.questions ?? []).length + (s?.fleet?.todos ?? []).length })
+  // The snapshot sends no engineering item; the audience filter is defence in depth, as in the page's own.
+  const summarise = s => ({ busy: Boolean(s?.fleet?.flight?.busy), gates: [...(s?.fleet?.questions ?? []), ...(s?.fleet?.todos ?? [])].filter(p => p.audience !== 'engineering').length })
   return Promise.all(
     flights().map(async e => {
       if (e.name === SESSION) return { name: e.name, profile: e.profile, self: true, ...summarise(state) }

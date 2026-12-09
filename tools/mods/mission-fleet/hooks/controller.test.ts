@@ -14,7 +14,7 @@ test('the controller prompt carries the status format and the hard limits', () =
 test('the controller prompt asks each decision as its own question with options, and keeps notes and to-dos apart', () => {
   for (const line of ['decisions:', 'notes:', 'for you to do:', 'contract:']) expect(CONTROLLER_PROMPT).toContain(line)
   // The exact shape the parser reads (parseDecision in loops.ts).
-  expect(CONTROLLER_PROMPT).toContain('- <question> | 1) <option>: <what it does> | 2) <option>: <what it does>')
+  expect(CONTROLLER_PROMPT).toContain('"- [urgent: ]<audience>: <question> | 1) <option>: <what it does> | 2) <option>: <what it does>"')
   expect(CONTROLLER_PROMPT).toContain('one you leave out is withdrawn')
   // The founder is reached only through these lines, still.
   expect(CONTROLLER_PROMPT).toContain('You cannot ask the founder directly')
@@ -22,7 +22,7 @@ test('the controller prompt asks each decision as its own question with options,
 
 test('the controller prompt has a Controller do what it can and ask only for what it cannot (MC-170)', () => {
   expect(CONTROLLER_PROMPT).toContain('Do it yourself when you can, screenshots and hand-tests a browser can run included')
-  for (const kind of ['a decision that is the founder\'s', 'a step you cannot take', 'cannot undo', 'a merge', 'a production write', 'a message to a third party']) expect(CONTROLLER_PROMPT).toContain(kind)
+  for (const kind of ['a decision that is not yours to make (the founder\'s, marked founder:, or an engineering one that crosses Controllers, marked engineering:)', 'a step you cannot take', 'cannot undo', 'a merge', 'a production write', 'a message to a third party']) expect(CONTROLLER_PROMPT).toContain(kind)
   expect(CONTROLLER_PROMPT).toContain('Never repeat an open to-do')
   // A changed to-do opens beside the old one, so the brief names the old one for the founder to dismiss.
   expect(CONTROLLER_PROMPT).toContain('say under notes: which open to-do it replaces')
@@ -37,6 +37,20 @@ test('the controller prompt says an answered, checked-off or dismissed item is c
   const lines = CONTROLLER_PROMPT.split('\n')
   const at = lines.indexOf('Add these only when they have content:')
   expect(lines.slice(at + 1, at + 5).map(l => l.split(':')[0])).toEqual(['decisions', 'notes', 'for you to do', 'contract'])
+})
+
+test('the controller prompt has each decision marked founder or engineering, names an example of each, and sends a Flight step as flight: (MC-175)', () => {
+  expect(CONTROLLER_PROMPT).toContain('where <audience> is "founder" or "engineering"')
+  expect(CONTROLLER_PROMPT).toContain('"founder:" is the founder\'s: product, strategy, money, risk, and anything irreversible or outward-facing')
+  expect(CONTROLLER_PROMPT).toContain('"engineering:" is how the work is built: removing a worktree, where an endpoint reads from')
+  expect(CONTROLLER_PROMPT).toContain('the founder is never asked one')
+  expect(CONTROLLER_PROMPT).toContain('name money, a merge, a push to a base or deploy branch, a deploy, a deletion, a credential, production or a message to a third party goes to the founder whatever its marker')
+  expect(CONTROLLER_PROMPT).toContain('An unmarked decision is read as engineering and goes to Flight alone, so mark every founder decision "founder:"')
+  expect(CONTROLLER_PROMPT).toContain('- engineering: Where does the endpoint read its rows from? | 1) The replica:')
+  expect(CONTROLLER_PROMPT).toContain('- founder: Spend $40 a month on the paid tier? | 1) Yes:')
+  expect(CONTROLLER_PROMPT).toContain('or Flight\'s (a rebuild, an import, a search), each "- flight: <action> <link>"')
+  expect(CONTROLLER_PROMPT).toContain('Flight runs and closes its own, and the founder never sees them.')
+  expect(CONTROLLER_PROMPT).toContain('A line with no "flight:" is the founder\'s.')
 })
 
 const ORDER = {
