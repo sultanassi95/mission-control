@@ -96,8 +96,11 @@ export type AuditEntry = { at: string; op: string; target: string; result: strin
  */
 export type Slots = Record<string, number>
 
+/** A sub-agent the session started itself, as the fleet tracks it for the Agents tab. Times are epoch milliseconds; endedAt is set once it ended. */
+export type SubAgent = { id: string; name: string; model?: string; status: string; startedAt: number; endedAt?: number }
+
 declare module 'claude-code' {
   interface PluginState {
-    'mission-fleet': { consoles: Console[]; audit: AuditEntry[]; reserving: Reservation[]; lineage: Lineage[]; loops: LoopEntry[]; poll: PollItem[]; pending: PendingAdvisory[]; pollSeq: number; watches: PrWatch[]; appCleared: ClearedSession | null }
+    'mission-fleet': { consoles: Console[]; audit: AuditEntry[]; reserving: Reservation[]; lineage: Lineage[]; loops: LoopEntry[]; poll: PollItem[]; pending: PendingAdvisory[]; pollSeq: number; watches: PrWatch[]; appCleared: ClearedSession | null; subagents: SubAgent[] }
   }
 }

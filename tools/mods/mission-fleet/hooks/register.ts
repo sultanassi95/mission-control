@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register } from 'claude-code'
+import type { AgentInfo, EngineInterface, Register } from 'claude-code'
 
-import type { AuditEntry, ClearedSession, Console, Lineage, LoopEntry, PendingAdvisory, PollItem, PrWatch, Reservation, Slots } from '../types'
+import type { AuditEntry, ClearedSession, Console, Lineage, LoopEntry, PendingAdvisory, PollItem, PrWatch, Reservation, Slots, SubAgent } from '../types'
 
 import { commonDir, CONTROLLER_PROMPT, CONTROLLER_TYPE, DEFAULT_BUDGET, EFFORTS, isInsideRelative, MODEL_IDS, modelForms, resolveModel, spokeField, spokePath, staffingOrder } from './controller'
 
@@ -13,9 +13,11 @@ import { workflowCheck } from './workflow'
 import { fleetSelfApproval, isRelayedVerb, protectedFromSpoke, leadingCd, registersWorktree, RELAY_TTL, shellAfter, splitRelayCode, spendRelayCode, toolRefusal, unpinnedGitGh } from './guards'
 import type { CloneScope, RelayCodes } from './guards'
 import { advisoryText, answerWord, askPrompt, audienceAfterRelist, asSlots, callSignOf, choiceOf, decidePrompt, decisionAudience, decisionText, dependentsOf, freeSign, isAsked, headerVerdict, isNothing, latestStatus, liveSeat, matchAnswers, migratePoll, newTodos, nextAsks, nextForFlight, optionsOf, outcomeText, parseReport, parseStatus, placeSlots, plainReason, POLL_ID, pollId, prSignature, prsIn, routeOf, sameItem, todoAudience } from './loops'
-import { ACTIVE_STATUS, claimsSign, holdsSeat, isLive, isStaffing, listState, seatFlags, signsTaken, stoodDownOf, withoutGone } from './seats'
+import { ACTIVE_STATUS, claimsSign, holdsSeat, isLive, isStaffing, listState, placeAgent, seatFlags, signsTaken, stoodDownOf, withoutGone } from './seats'
 import type { StoredPollItem } from './loops'
 import type { Role as GuardRole } from './guards'
+import { agentName, agentRows, consoleLive, sameAgents, trackAgents } from './subagents'
+import type { Spawn } from './subagents'
 
 const consoles = atom({ plugin: 'mission-fleet', key: 'consoles' } as const, [] as Console[])
 const audit = atom({ plugin: 'mission-fleet', key: 'audit' } as const, [] as AuditEntry[])
@@ -26,6 +28,26 @@ const poll = atom({ plugin: 'mission-fleet', key: 'poll' } as const, [] as PollI
 const pending = atom({ plugin: 'mission-fleet', key: 'pending' } as const, [] as PendingAdvisory[])
 const pollSeq = atom({ plugin: 'mission-fleet', key: 'pollSeq' } as const, 0)
 const watches = atom({ plugin: 'mission-fleet', key: 'watches' } as const, [] as PrWatch[])
+// The sub-agents this session started itself (no Controller owns them): live ones, and ended ones for an hour, the latest forty.
+// The Agents tab reads them from the snapshot; subagents.ts holds the rules.
+const subagents = atom({ plugin: 'mission-fleet', key: 'subagents' } as const, [] as SubAgent[])
+// When each agent started and the model it ran on, noted as its spawn goes through: the engine's agent list carries neither.
+const spawnNotes = new Map<string, Spawn>()
+// Each console's engine status as of the last read of the agent list, by agent id, for a push made while the list cannot be read.
+const lastLive = new Map<string, string>()
+function noteSpawn(agentId: string, model: string | undefined, at: number) {
+  spawnNotes.delete(agentId)
+  spawnNotes.set(agentId, { at, ...(model ? { model } : {}) })
+  while (spawnNotes.size > 200) spawnNotes.delete(spawnNotes.keys().next().value as string)
+}
+/**
+ * A spawn that went through, noted for the Agents tab, and returned exactly as the chain answered it. A refused spawn has no
+ * agent id and is not noted; a Controller's own agent is the Consoles tab's. The clock read cannot fail the spawn.
+ */
+async function notedSpawn<R extends { agentId?: string | undefined; model?: string | undefined }>($: EngineInterface, e: { subagentType: string }, started: R): Promise<R> {
+  if (started.agentId && e.subagentType !== `mission-fleet:${CONTROLLER_TYPE}`) noteSpawn(started.agentId, started.model, await $.clock.now().catch(() => Date.now()))
+  return started
+}
 // What this process's last /clear left: the cleared id and the marker's nonce. Held by the host for this process
 // alone, so it reaches a reload of this plugin (index.d.ts:3347-3352) and never another session.
 const appCleared = atom({ plugin: 'mission-fleet', key: 'appCleared' } as const, null as ClearedSession | null)
@@ -55,7 +77,7 @@ const SLOTS_KEY = 'callSignSlots'
 let slotChain: Promise<unknown> = Promise.resolve()
 
 // The app bridge: one server per session, started by /console app.
-type App = { port?: number; token: string; key: string; stop: () => Promise<unknown>; stateFile: string; httpOk?: boolean; name?: string; profile?: string; tokenFile?: string; ended?: Promise<void> }
+type App = { port?: number; token: string; key: string; stop: () => Promise<unknown>; stateFile: string; httpOk?: boolean; name?: string; profile?: string; tokenFile?: string; ended?: Promise<void>; looked?: boolean }
 let app: App | undefined
 // What the app shows about Flight itself: is a turn running, is it waiting on a question at the terminal.
 let flightBusy = false
@@ -397,7 +419,9 @@ export const register: Register = on => {
     }
   }).catch(($, e, next) => (next.called ? next(e) : { deny: 'the fleet guard could not judge this call; run it again' }))
 
-  // The back-room budget, and Controllers staffed only through the console.
+  // The back-room budget, and Controllers staffed only through the console. A spawn that passes with no budget to keep (the
+  // session's own, or one under an agent no Controller owns) is noted for the Agents tab once it went through; the note
+  // reads the result and returns it as it came.
   on('agent.spawn', async ($, e, next) => {
     if (e.subagentType === `mission-fleet:${CONTROLLER_TYPE}` && next.origin.plugin !== 'mission-fleet') {
       return { deny: 'Controllers are staffed only through /console staff.' }
@@ -442,7 +466,7 @@ export const register: Register = on => {
       if (started.agentId) keepUnguarded(started.agentId)
       return started
     }
-    if (!e.parentAgentId) return next(e)
+    if (!e.parentAgentId) return notedSpawn($, e, await next(e))
     const role = await roleOf($, e.parentAgentId)
     if (!role) {
       // An agent the fleet cannot place and the engine does not list (a retried workflow agent, say) starts nothing while a Controller's workflow runs.
@@ -450,7 +474,7 @@ export const register: Register = on => {
         await log($, 'guard', 'unplaced', `spawn denied under agent ${e.parentAgentId} while a Controller workflow runs`)
         return { deny: 'An agent the fleet cannot place starts no agent while a Controller\'s workflow runs.' }
       }
-      return next(e)
+      return notedSpawn($, e, await next(e))
     }
     const c = role.console
     const live = liveBackRoom(await $.agent.list(), c) + workflowHeld(c)
@@ -895,22 +919,8 @@ async function roleOf($: EngineInterface, agentId: string): Promise<Role | undef
   const fleet = await read($, consoles)
   if (fleet.length === 0) return undefined
   const agents = await $.agent.list()
-  const byId = new Map(agents.map(a => [a.id, a]))
   const recorded = new Map((await read($, lineage)).map(l => [l.agentId, l.parentId]))
-  const consoleOf = (id: string) => {
-    const byAgent = fleet.find(c => c.agentId !== '' && c.agentId === id)
-    if (byAgent) return byAgent
-    // While staffing, before its id is written: only an agent Flight's own loop started, under the reserved name.
-    const a = byId.get(id)
-    return a && a.parentId === undefined && a.name ? fleet.find(c => isStaffing(c) && c.agentId === '' && c.name === a.name) : undefined
-  }
-  let cursor: string | undefined = agentId
-  for (let depth = 0; cursor !== undefined && depth < 32; depth++) {
-    const owner = consoleOf(cursor)
-    if (owner) return { kind: depth === 0 ? 'controller' : 'back room', console: owner }
-    cursor = byId.get(cursor)?.parentId ?? recorded.get(cursor)
-  }
-  return undefined
+  return placeAgent(agents, fleet, recorded, agentId)
 }
 
 /** Active agents beneath a console's Controller, at any depth. */
@@ -1977,11 +1987,34 @@ function withSpoken(messages: { role: string; text: string }[]) {
   return out
 }
 
+/**
+ * The Agents tab's rows: the agents the engine lists that no Controller owns (a Controller, or anything beneath
+ * one, is the Consoles tab's), tracked so an ended one stays for an hour. The tracked list is written back only
+ * when it changed. A store that cannot be read shows the live list alone for that push and is not written, so the kept ended
+ * agents are not lost for good. The first look of each app start is `fresh`: the stored list outlived the app (the app
+ * object is new at every start, `looked` marks its first look).
+ */
+async function subAgents($: EngineInterface, current: App, agents: AgentInfo[], fleet: Console[], redact: (t: string) => string) {
+  const recorded = new Map((await read($, lineage)).map(l => [l.agentId, l.parentId]))
+  const own = agents.filter(a => placeAgent(agents, fleet, recorded, a.id) === undefined).map(a => ({ id: a.id, name: agentName(a, redact), status: a.status }))
+  let kept: SubAgent[] = []
+  let readable = true
+  try {
+    kept = await read($, subagents)
+  } catch {
+    readable = false
+  }
+  const next = trackAgents(kept, own, spawnNotes, await $.clock.now().catch(() => Date.now()), !current.looked)
+  current.looked = true
+  if (readable && !sameAgents(kept, next)) await update($, subagents, () => next).catch(() => undefined)
+  return agentRows(next)
+}
+
 /** What the app shows: the fleet, the poll, the loops and the commands the session can run. */
-async function snapshot($: EngineInterface) {
+async function snapshot($: EngineInterface, current: App) {
   // Placing slots here too gives a colour to a console staffed before slots were kept.
   const [fleet, items, traffic, agents, commands, messages, kept] = await Promise.all([
-    read($, consoles), read($, poll), read($, loops), $.agent.list(), $.command.list().catch(() => []), $.session.messages().catch(() => []), keepSlots($).catch(() => undefined),
+    read($, consoles), read($, poll), read($, loops), $.agent.list().catch(() => undefined), $.command.list().catch(() => []), $.session.messages().catch(() => []), keepSlots($).catch(() => undefined),
   ])
   // The app link carries its token: never send it back into the page or the state file.
   const secret = app?.token
@@ -1990,6 +2023,10 @@ async function snapshot($: EngineInterface) {
     out = out.replace(/([?&]t=)[0-9a-f]{16,}/gi, '$1<token>').replace(/\b[0-9a-f]{48}\b/gi, '<token>')
     return out
   }
+  // The engine's list not read: the page is told so, never handed an empty list that reads as "no sub-agents".
+  const subs = agents === undefined ? undefined : await subAgents($, current, agents, fleet, redact)
+  // A Controller's status while the list is unread is the last one read, so the Consoles tab keeps showing it as it was.
+  const liveOf = consoleLive(lastLive, fleet, agents)
   return {
     flight: {
       // A turn that never reported its end (an abort) stops counting as busy after 15 minutes.
@@ -2008,8 +2045,11 @@ async function snapshot($: EngineInterface) {
     // it came in, and the newest message's first line when that message is not the report, so a reply never hides the report.
     consoles: fleet.map(c => {
       const { report, reportAt, said } = latestStatus(traffic, c.callSign, { since: c.staffedAt, redact })
-      return { ...c, ...seatFlags(c), live: agents.find(a => a.id === c.agentId)?.status ?? null, report, ...(reportAt !== undefined ? { reportAt } : {}), ...(said !== undefined ? { said } : {}) }
+      return { ...c, ...seatFlags(c), live: liveOf(c.agentId), report, ...(reportAt !== undefined ? { reportAt } : {}), ...(said !== undefined ? { said } : {}) }
     }),
+    // The session's own sub-agents, apart from the Controllers (the Agents tab); agentsListed false: the engine's list was not read.
+    agents: subs ?? [],
+    agentsListed: subs !== undefined,
     // What waits on the founder: each Controller's open question (which Flight asks) and to-do.
     // A question's stoodDown is not a console's: it says no console holds a seat for the item (liveSeat), so Flight will not ask it.
     // Only the founder's: an engineering item (routeOf) is Flight's alone and never reaches a founder card.
@@ -2032,7 +2072,7 @@ async function pushState($: EngineInterface, current: App) {
 }
 
 async function pushStateNow($: EngineInterface, current: App) {
-  const body = JSON.stringify(await snapshot($))
+  const body = JSON.stringify(await snapshot($, current))
   if (current.port && current.httpOk !== false) {
     try {
       const r = await $.http.fetch(`http://127.0.0.1:${current.port}/bridge/state`, { method: 'POST', headers: { 'x-bridge-key': current.key, 'Content-Type': 'application/json' }, body })

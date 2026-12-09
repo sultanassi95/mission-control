@@ -2,8 +2,8 @@
 
 ```mermaid
 flowchart LR
-  T[public/tokens.css + tokens.json] --> C[components: tab bar, sheet, card, question card, to-do card, chip, composer]
-  C --> V[views: Flight, Consoles, Loops]
+  T[public/tokens.css + tokens.json] --> C[components: tab bar, sheet, card, agent row, question card, to-do card, chip, composer]
+  C --> V[views: Flight, Consoles, Loops, Agents]
   V --> S[state matrix]
 ```
 
@@ -90,10 +90,11 @@ moves under `prefers-reduced-motion: reduce`.
 
 | Component | States | Pattern it follows | Notes |
 |---|---|---|---|
-| Tab bar | default, selected, badge, focus | iOS tab bar / Material navigation bar (3 destinations) | bottom, thumb zone; the tab list sits inside a `nav` named "Views"; the Flight tab's badge (its number hidden from screen readers, which read ", 3 waiting" with the tab's name) = what waits on the founder: the Controllers' open questions (Flight asks them) and open to-dos |
+| Tab bar | default, selected, badge, focus | iOS tab bar / Material navigation bar (4 destinations: Flight, Consoles, Loops, Agents) | bottom, thumb zone; the tab list sits inside a `nav` named "Views"; the Flight tab's badge (its number hidden from screen readers, which read ", 3 waiting" with the tab's name) = what waits on the founder: the Controllers' open questions (Flight asks them) and open to-dos |
 | Composer | empty, typing, with attachments, sending, queued, refused | messaging composer | `/` opens the command sheet; the paperclip attaches files (Attachments); Enter sends on desktop. A queued message shows as the founder's bubble until Flight's transcript holds it, or until the fleet answers its op itself (a console command such as list); a slash command reads back as typed, never as the engine's command tags |
 | Command sheet | open, filtered, empty result | bottom sheet + search | grouped by source; "at the Mac" mark for terminal menus |
 | Console card | running, waiting, idle, stood down, failed, focus | list card with a state stripe | stripe + pill, never colour alone |
+| Agent row | running, starting, waiting, idle, finished (done, failed, stopped), ended, long name | `.card` with a state stripe, in the Agents tab | one row per sub-agent the session itself started, never a Controller or a Controller's back room (those are the Consoles tab's). The head is the name, or the first line of its task when it has none, in `.task` (three lines, then an ellipsis; an unbroken word wraps anywhere), then a state pill; the meta line is the model in a `.tag` (left out when the engine never said), then "started 10:42 · 3 min" while it runs and "ran 12 min · ended 10:54" once it ended. Not a button: nothing is steered from here. Stripe and pill carry the state, the label always says it: Starting and Running use `--run`, Waiting (held on work it owns, never on the founder), Idle and Ended (left the engine's list, outcome unknown) use `--idle`, Done `--done`, Failed and Stopped `--fail` |
 | Console sheet | default, retuning, confirming stand-down | bottom sheet | Call, Retune, Stand down; destructive action confirms in-page |
 | To-do card | open, sending Done | action card in the Flight tab, beneath the messages, oldest first | `.gate.todo`: an action only the founder can take. The meta line is the call-sign chip, then `· id · time`; the title in regular weight with its links live; Done (`.go.secondary`) checks it off and tells the Controller that left it, and the card leaves; the report it came from sits behind a details row, "The report it came from" |
 | Waiting questions | one, several, urgent | `.notice` in the Flight tab, above Flight's question | a named section, not a live region (a new question never re-reads the rest): the Controllers' open questions Flight has not asked yet, a list item each: the call-sign chip, "asks" ("asks (urgent)"), the question; then "Flight asks it here when its turn ends." A question on the Question card below is not listed again |
@@ -131,11 +132,60 @@ not shown over it.
 | Attachment tray | hidden | the items lock (remove buttons, the paperclip and the draft disabled) and the hint reads "Sending 2 of 3…" | a refused pick names each file and why in one toast; a failed upload names the file and the server's reason and keeps the tray for a retry, which does not send a stored file twice | names end in an ellipsis, the full name kept in the remove button's name; ten items scroll in their own row | LTR | 320 px: the row scrolls sideways with no page scroll |
 | Consoles | "No consoles staffed." + the `/console staff` hint | four grey summary tiles | as Flight; a call sign with no slot gets the idle chip | task text wraps to 3 lines; the sheet shows all | LTR | 320 px |
 | Loops | "No loop traffic yet." | none (data arrives with state) | as Flight | first line only; tap expands; a row's route names each known Controller with its chip | LTR | 320 px, filter chips scroll sideways in their own row |
+| Agents | "No sub-agents yet. Ones this session starts for a prompt appear here while they run, and for an hour after they end." | before the first state: "Checking the fleet…" (data arrives with state) | the engine's agent list could not be read: a `.notice`, "The engine's agent list is not available, so sub-agents are not shown. Consoles and Loops are unaffected.", and no rows; a snapshot from a mod that sends no list reads the same | a name wraps to 3 lines then ends in an ellipsis, an unbroken word wraps anywhere; running rows first (newest first), then a "Finished in the last hour" group (newest first, at most 40); a model the engine never named is left out | LTR | 320 px, one column; from 1024 px the rows sit in one column at `--read` like Loops |
 | Header and sessions sheet | no session listed: the front door's own Flight is shown unnamed, switcher hidden, the remembered session kept and nothing said about it, and the next listing that names a session decides as on open; a sheet left open reads "No session is running. Type /console app <name> in a Claude session." | before the first listing: no session named, switcher hidden, link line "Connecting to Flight…"; a send waits with "Still connecting to Flight. Try again in a moment." | Mac unreachable: link line "Not connected: sign in to Tailscale, or open the link /console app printed", switcher hidden; an open sessions sheet reads "Can't reach the Mac to list sessions; trying again."; the Mac reached but the current session's Flight not answering: link line "Flight not answering; retrying", the cause first so a narrow header still shows it; a remembered or current session that stopped: one line, "Engine is not running; showing Work." | many sessions: the sheet lists every one and scrolls; a long name ends in an ellipsis in the header button and wraps in its row | LTR | 320 px: title, switcher and menu stay on one line |
+
+## Agents tab comp
+
+The Agents tab lists the sub-agents this session started for the founder's prompts, apart from the Controllers: a Controller holds a scope, a repository grant and questions (Consoles); a sub-agent holds one task. The mod's snapshot carries `agents` (id, name, model, status, startedAt, endedAt) and `agentsListed`; the page draws only that. A finished agent stays for sixty minutes, the last forty kept.
+
+```mermaid
+stateDiagram-v2
+  [*] --> NoList: agentsListed is not true
+  [*] --> Empty: listed, no rows
+  [*] --> Rows: listed, rows
+  Rows --> OneLive: one running row
+  Rows --> Many: several rows
+  Rows --> Finished: ended rows, kept 60 min
+  Rows --> LongName: a name past three lines
+```
+
+The six states at 390 px (light and dark use the same tokens; a row is a `.card`, its state a `.pill`, its model a `.tag`, a group a `.section-label`):
+
+```
+1 EMPTY                               2 ONE LIVE
++-----------------------------------+ +-----------------------------------+
+| No sub-agents yet. Ones this      | | RUNNING                           |
+| session starts for a prompt       | | |# Read the transcript   Running  |
+| appear here while they run, and   | | |# [sonnet] started 10:42 · 3 min |
+| for an hour after they end.       | +-----------------------------------+
++-----------------------------------+
+
+3 MANY                                4 FINISHED
++-----------------------------------+ +-----------------------------------+
+| RUNNING                           | | FINISHED IN THE LAST HOUR         |
+| |# probe batch 3         Running  | | |# probe batch 1         Done     |
+| |# probe batch 2         Running  | | |# [haiku] ran 12 min · ended 10:54|
+| |# research agent        Idle     | | |# reader                Failed   |
+| FINISHED IN THE LAST HOUR         | | |# scout                 Ended    |
+| |# probe batch 1         Done     | | |# ran 20 min · ended 10:30        |
++-----------------------------------+ +-----------------------------------+
+
+5 LONG NAME                           6 NO ENGINE LIST
++-----------------------------------+ +-----------------------------------+
+| RUNNING                           | | The engine's agent list is not    |
+| |# Compare every row of the       | | available, so sub-agents are not  |
+| |# quarterly export against the   | | shown. Consoles and Loops are     |
+| |# ledger and report each ...     | | unaffected.                       |
+| |# [opus] started 09:12 · 1 h     | +-----------------------------------+
++-----------------------------------+
+```
+
+`|#` is the row's state stripe. A row that left the engine's list reads Ended with the same "ran ... · ended ..." line as any finished one; the page draws no further line about the outcome being unknown, so the pill word is all it says. The model tag shows whatever model id the engine reports, an alias or a full id, as given. Nothing new is drawn: `--raised`, `--line`, `--r-card`, `--s2` to `--s4`, `--t-sm` and `--t-xs` with their `--lh-*`, the state colours of the table above, and the existing `.card` and its stripe, `.pill`, `.tag`, `.section-label`, `.empty`, `.notice` and `.sys`. The tab icon is a parent node over two child nodes, stroke only like the other three, `aria-hidden`; the tab's own text names it "Agents". Each group is a list labelled "Running sub-agents" or "Finished sub-agents", under its visible group label; a row is not a control, so it takes no focus.
 
 ## Desktop (1024 px and wider)
 
-The three destinations move to a left navigation rail (`--rail`) with the Flight badge beside its label; Flight's conversation and composer sit at a reading width (`--read`); Consoles lays its cards in columns (`--card-min`); sheets float as centred panels. Below 1024 px the phone layout is unchanged.
+The four destinations move to a left navigation rail (`--rail`) with the Flight badge beside its label; Flight's conversation and composer sit at a reading width (`--read`); Consoles lays its cards in columns (`--card-min`); Agents keeps one column of rows at `--read`, as Loops does; sheets float as centred panels. Below 1024 px the phone layout is unchanged.
 
 ## Sessions
 

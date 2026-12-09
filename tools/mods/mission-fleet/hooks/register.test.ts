@@ -3470,3 +3470,154 @@ test('an answer whose question text equals an item\'s title but carries no heade
   expect(lines).toContain('\task\tMI8\tanswer not delivered: the question asked is not the item\'s own text')
   expect(lines).not.toContain('\troute\tMI7')
 })
+
+// ---- The Agents tab's list (MC-217) ----
+
+type PushedAgent = { id: string; name: string; model?: string; status: string; startedAt: string; endedAt?: string }
+type AgentsState = { agents: PushedAgent[]; agentsListed: boolean; consoles: { callSign: string; live: string | null }[] }
+const listedAgent = (id: string, status: string, extra: Record<string, unknown> = {}) => ({ id, status: status as 'running', description: '', type: 'Explore', ...extra })
+
+// An app run whose engine agent list is whatever `world.agents` holds, and fails while `world.fail` is set. The clock is the
+// case's own: `now` moves only when a `step` says so, and the push loop's wait is held until then, so a step of any length is
+// exactly one push (a mocked clock would resolve the loop's 2 s wait about 1,800 times to cross an hour).
+// Each `step` moves the time on and returns the one state the page was pushed for it.
+// deno-lint-ignore no-explicit-any
+const agentsApp = async ($: Engine, on: any, world: { agents: unknown[]; fail: boolean }, consoles: Console[], body: (step: (ms: number) => Promise<AgentsState>) => Promise<void>) => {
+  portfolio(on)
+  let now = Date.parse('2026-12-09T10:00:00.000Z')
+  // The push loop's own wait (2 s) is held for a step to release; every other wait (the app start's 8 s race, a long watch
+  // wait) is held until the case ends, so it can neither fire early nor stand in for the push loop's.
+  const sleepers: (() => void)[] = []
+  const others: (() => void)[] = []
+  on('clock.now', () => ({ value: now }))
+  on('clock.sleep', async (_$: unknown, e: { ms: number }) => {
+    await new Promise<void>(resolve => (e.ms === 2000 ? sleepers : others).push(resolve))
+    return { value: undefined }
+  })
+  seed(on, { consoles })
+  const held: Record<string, unknown> = {}
+  on('store.get', (_$: unknown, e: { key: string }) => ({ value: held[e.key] }))
+  on('store.set', (_$: unknown, e: { key: string; value: unknown }) => {
+    held[e.key] = e.value
+    return { value: undefined }
+  })
+  on('store.delete', (_$: unknown, e: { key: string }) => {
+    delete held[e.key]
+    return { value: undefined }
+  })
+  on('session.id', () => ({ value: 'sid-1' }))
+  on('agent.list', () => {
+    if (world.fail) throw new Error('engine list down')
+    return { value: world.agents }
+  })
+  on('process.run', () => ({ value: { exitCode: 0, stdout: '/p/tools/mods/mission-fleet\n', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  let end: () => void = () => undefined
+  const ended = new Promise<void>(resolve => (end = resolve))
+  on('process.spawn', async function* () {
+    yield { stream: 'stdout' as const, text: '{"type":"ready","port":4999,"name":"demo","profile":"demo"}\n' }
+    await ended
+    return { value: { code: 0, signal: null } }
+  })
+  const pushed: string[] = []
+  on('http.fetch', (_$: unknown, e: { url: string; init?: { body?: unknown } }) => {
+    if (e.url.endsWith('/bridge/state')) pushed.push(String(e.init?.body ?? ''))
+    return { value: { status: 204, ok: true, headers: {}, text: '' } }
+  })
+  try {
+    expect((await person($, 'app')).text).toContain('Mission Control App')
+    await until(() => pushed.length > 0)
+    expect(pushed.length).toBeGreaterThan(0)
+    const step = async (ms: number) => {
+      // The loop waits once it has pushed; move the time on, then let that wait go for the next push.
+      await until(() => sleepers.length > 0)
+      const before = pushed.length
+      now += ms
+      sleepers.splice(0).forEach(release => release())
+      await until(() => pushed.length > before)
+      expect(pushed.length).toBe(before + 1)
+      return JSON.parse(pushed.at(-1) as string) as AgentsState
+    }
+    await body(step)
+  } finally {
+    end()
+    await person($, 'app stop')
+    // Nothing is left waiting on a clock that no longer moves.
+    for (const held of [sleepers, others]) held.splice(0).forEach(release => release())
+  }
+}
+
+test('the snapshot lists the session\'s own sub-agents in the declared shape, redacted, and never a Controller or an agent beneath one', async ($, on) => {
+  const world = {
+    agents: [
+      listedAgent('f1', 'running', { type: 'mission-fleet:controller' }),
+      listedAgent('f2', 'running', { parentId: 'f1' }),
+      listedAgent('s1', 'running', { name: 'reader' }),
+      listedAgent('s2', 'idle', { description: '\nRead the notes\nthen stop', type: 'general-purpose' }),
+      listedAgent('s3', 'running', { name: 'open http://h/?t=0123456789abcdef0123456789abcdef' }),
+    ],
+    fail: false,
+  }
+  await agentsApp($, on, world, [FK], async step => {
+    const s = await step(2000)
+    expect(s.agentsListed).toBe(true)
+    expect(s.agents.map(a => a.id).sort()).toEqual(['s1', 's2', 's3'])
+    const by = Object.fromEntries(s.agents.map(a => [a.id, a]))
+    expect(by.s1).toEqual({ id: 's1', name: 'reader', status: 'running', startedAt: '2026-12-09T10:00:00.000Z' })
+    expect(by.s2).toEqual({ id: 's2', name: 'Read the notes', status: 'idle', startedAt: '2026-12-09T10:00:00.000Z' })
+    expect(by.s3?.name).toBe('open http://h/?t=<token>')
+    expect(JSON.stringify(s)).not.toContain('0123456789abcdef0123456789abcdef')
+    // The Controller is still the Consoles tab's, marked live from the same list.
+    expect(s.consoles.find(c => c.callSign === 'FIELDKIT')?.live).toBe('running')
+  })
+})
+
+test('when the engine\'s agent list cannot be read the snapshot says so and carries no rows, and the next push that reads it lists them again', async ($, on) => {
+  // f1 is FIELDKIT's own agent: listed by the engine, never a row of the Agents tab.
+  const world = { agents: [listedAgent('s1', 'running', { name: 'reader' }), listedAgent('f1', 'running', { name: 'console-fieldkit' })], fail: false }
+  await agentsApp($, on, world, [FK], async step => {
+    const read = await step(2000)
+    expect(read.agentsListed).toBe(true)
+    expect(read.agents.map(a => a.id)).toEqual(['s1'])
+    expect(read.consoles.find(c => c.callSign === 'FIELDKIT')?.live).toBe('running')
+    world.fail = true
+    const down = await step(2000)
+    expect(down.agentsListed).toBe(false)
+    expect(down.agents).toEqual([])
+    // The Consoles tab's own rows are still pushed, and the Controller keeps the status it had at the last read.
+    expect(down.consoles.find(c => c.callSign === 'FIELDKIT')?.live).toBe('running')
+    world.fail = false
+    const back = await step(2000)
+    expect(back.agentsListed).toBe(true)
+    expect(back.agents.map(a => a.id)).toEqual(['s1'])
+    // A read that no longer lists the Controller's agent clears the status it had.
+    world.agents = [listedAgent('s1', 'running', { name: 'reader' })]
+    expect((await step(2000)).consoles.find(c => c.callSign === 'FIELDKIT')?.live).toBeNull()
+  })
+})
+
+test('a finished sub-agent stays listed after the engine drops it, for sixty minutes, and then leaves', async ($, on) => {
+  const world = { agents: [listedAgent('s1', 'running', { name: 'reader' })], fail: false }
+  await agentsApp($, on, world, [], async step => {
+    expect((await step(2000)).agents[0]).toMatchObject({ id: 's1', status: 'running' })
+    world.agents = [listedAgent('s1', 'completed', { name: 'reader' })]
+    const done = (await step(2000)).agents[0] as PushedAgent
+    expect(done).toMatchObject({ id: 's1', status: 'completed', startedAt: '2026-12-09T10:00:00.000Z' })
+    expect(Date.parse(done.endedAt as string)).toBeGreaterThan(Date.parse(done.startedAt))
+    // The engine drops the agent from its list; the row stays, with its end.
+    world.agents = []
+    expect((await step(58 * 60_000)).agents).toEqual([done])
+    // Past an hour from its end it is gone.
+    expect((await step(3 * 60_000)).agents).toEqual([])
+  })
+})
+
+test('at most forty finished sub-agents are listed, and a live one is listed besides', async ($, on) => {
+  const finished = Array.from({ length: 45 }, (_, i) => listedAgent(`e${String(i).padStart(2, '0')}`, 'completed', { name: `done ${i}` }))
+  const world = { agents: [...finished, listedAgent('live1', 'running', { name: 'still going' })], fail: false }
+  await agentsApp($, on, world, [], async step => {
+    const s = await step(2000)
+    expect(s.agents.filter(a => a.endedAt !== undefined)).toHaveLength(40)
+    expect(s.agents.filter(a => a.endedAt === undefined).map(a => a.id)).toEqual(['live1'])
+    expect(s.agents).toHaveLength(41)
+  })
+})
