@@ -909,13 +909,18 @@ async function guardScope($: EngineInterface, c: Console, text: string, start: s
   return { clone, worktrees }
 }
 
+/** The prefix the engine puts before a refusal from `$.fs.stat`: `<plugin>: $.fs.stat: `, as in `mission-fleet: $.fs.stat: ENOENT /a/b`. */
+const STAT_REFUSAL_PREFIX = /^[^:]*: \$\.fs\.stat: /
+
 /** True for the engine's answer that a path is not there: its `ENOENT`, or `ENOTDIR` when a folder on the way is a file. */
 function isNotThere(error: unknown): boolean {
   const code = (error as { code?: unknown } | undefined)?.code
   if (typeof code === 'string') return code === 'ENOENT' || code === 'ENOTDIR'
-  // Without a code the message is the answer only when it opens with it, as Node's `ENOENT: ...` does: a message that
-  // names a path holding the word (a folder called ENOENT) is not one.
-  return /^(ENOENT|ENOTDIR)\b/.test(String((error as { message?: unknown } | undefined)?.message ?? error))
+  // The engine rejects with a HooksError that carries no code; its message is the engine's prefix, then the answer.
+  // The answer counts only when it opens with the errno, so a message that names a path holding the word (a folder
+  // called ENOENT, refused with EACCES) is not one.
+  const message = String((error as { message?: unknown } | undefined)?.message ?? error)
+  return /^(ENOENT|ENOTDIR)\b/.test(message.replace(STAT_REFUSAL_PREFIX, ''))
 }
 
 /**
