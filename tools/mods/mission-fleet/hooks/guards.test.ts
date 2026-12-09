@@ -281,20 +281,20 @@ test('paths and push destinations are normalised before comparison', () => {
 // 2.8 to 3.5, so CI noise (2.8 seen on the linear guard) could not be told from the defect. Eight apart, the linear guard reads
 // about 6.6 and the planted quadratic about 26 (best of three on an M-series Mac), and the bar of 13 sits between them with room
 // on both sides. The two sizes alternate so a slow spell hits both, each is warmed by its own refusal check first, and the best of
-// the rounds is kept. Rounds stop at five, or after the third once half a second is spent on a shape, so a slow runner still finishes the three shapes inside 5 s.
+// the rounds is kept. Rounds stop at five, or after the third once half a second is spent.
 // The hook always passes the console's directory and, since MC-149, a resolver, and each git call on the line is then pinned and judged
 // against what ran before it. That call was quadratic while the bare one was linear, and a test of the bare one alone could not see it
-// (MC-218), so each shape is measured as the hook calls it: bare, scoped with a resolver, and scoped behind a leading cd.
-test('a very long command is handled in linear time, bare and as the hook calls it', () => {
-  const scope = '/w/fronts/acme/api'
-  const lineOf = (n: number) => 'git status && '.repeat(n) + 'git push origin main'
-  const behindCd = (n: number) => `cd ${scope} && ${lineOf(n)}`
-  const shapes: [string, (command: string) => string | undefined, (n: number) => string][] = [
-    ['bare', command => shellRefusal('controller', command, []), lineOf],
-    ['scoped with a resolver', command => shellRefusal('controller', command, [], scope, undefined, scope, [], p => p), lineOf],
-    ['scoped behind a cd', command => shellRefusal('controller', command, [], scope, undefined, scope, [], p => p), behindCd],
-  ]
-  for (const [label, call, build] of shapes) {
+// (MC-218), so each shape is measured as the hook calls it: bare, scoped with a resolver, and scoped behind a leading cd. Each shape is
+// its own case, so each has the whole 5 s a case is given: on a CI runner the three in one case took 7.4 s.
+const linearScope = '/w/fronts/acme/api'
+const linearLineOf = (n: number) => 'git status && '.repeat(n) + 'git push origin main'
+const linearShapes: [string, (command: string) => string | undefined, (n: number) => string][] = [
+  ['bare', command => shellRefusal('controller', command, []), linearLineOf],
+  ['scoped with a resolver', command => shellRefusal('controller', command, [], linearScope, undefined, linearScope, [], p => p), linearLineOf],
+  ['scoped behind a cd', command => shellRefusal('controller', command, [], linearScope, undefined, linearScope, [], p => p), n => `cd ${linearScope} && ${linearLineOf(n)}`],
+]
+for (const [label, call, build] of linearShapes) {
+  test(`a very long command is handled in linear time, ${label}`, () => {
     const small = build(2500)
     const large = build(20000)
     expect(`${label}: ${call(small)}`).toContain('base or deploy branch')
@@ -314,8 +314,8 @@ test('a very long command is handled in linear time, bare and as the hook calls 
     }
     const ratio = bestLarge / bestSmall
     expect(`${label}: ${ratio < 13 ? 'linear' : `ratio ${ratio.toFixed(1)}`}`).toBe(`${label}: linear`)
-  }
-})
+  })
+}
 
 // mentionsTaskOutput skips the views for a text that cannot hold a path. Every text built from these pieces, up to three of them,
 // gets the same answer from the skip as from the full check: ASCII with and without a separator, a backslash path, a fullwidth
