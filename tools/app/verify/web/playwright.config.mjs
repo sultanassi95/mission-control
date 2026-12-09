@@ -12,6 +12,8 @@
 //   themes   "light" and/or "dark", applied by emulating prefers-color-scheme
 //   tokens   path to the DTCG token file, relative to verify.config.json
 //   pairs    [{ "name", "fg", "bg", "class": "text" | "large" | "ui" }], token names
+//   axeTags  optional ["axe tag", ...] the axe spec runs; default the four WCAG tags
+//            (wcag2a, wcag2aa, wcag21a, wcag21aa); add "best-practice" for rules such as region
 //   axeKnown optional { "<view name>": ["axe rule id", ...] }: violations already
 //            recorded for a view, tolerated until fixed; anything else fails
 //
@@ -36,6 +38,7 @@ import { defineConfig } from '@playwright/test'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const CLASSES = ['text', 'large', 'ui']
+const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']
 
 function list(env, fallback, parse = x => x) {
   const raw = process.env[env]
@@ -54,6 +57,7 @@ export function loadConfig() {
     themes: list('VERIFY_WEB_THEMES', raw.themes ?? []),
     tokens: process.env.VERIFY_WEB_TOKENS ? resolve(process.env.VERIFY_WEB_TOKENS) : resolve(dirname(file), raw.tokens ?? ''),
     pairs: raw.pairs ?? [],
+    axeTags: raw.axeTags ?? WCAG_TAGS,
     axeKnown: raw.axeKnown ?? {},
   }
   for (const t of cfg.themes) if (t !== 'light' && t !== 'dark') throw new Error(`verify-web: theme "${t}" is neither light nor dark`)
@@ -61,6 +65,7 @@ export function loadConfig() {
     if (!/^[A-Za-z0-9_-]+$/.test(v.name ?? '')) throw new Error(`verify-web: a view's name must match [A-Za-z0-9_-]+ (it names its baseline file): ${JSON.stringify(v)}`)
     if (typeof v.path !== 'string' || !v.path.startsWith('/') || v.path.startsWith('//')) throw new Error(`verify-web: view "${v.name}" path must start with a single "/": ${JSON.stringify(v.path)}`)
   }
+  if (!Array.isArray(cfg.axeTags) || !cfg.axeTags.length || cfg.axeTags.some(t => typeof t !== 'string' || !t)) throw new Error(`verify-web: axeTags must be a non-empty list of axe tag names: ${JSON.stringify(cfg.axeTags)}`)
   for (const p of cfg.pairs) {
     if (!p.name || !p.fg || !p.bg) throw new Error(`verify-web: a pair needs name, fg and bg: ${JSON.stringify(p)}`)
     if (!CLASSES.includes(p.class)) throw new Error(`verify-web: pair "${p.name}" class must be one of ${CLASSES.join(', ')}`)

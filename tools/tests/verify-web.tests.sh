@@ -220,6 +220,21 @@ site_cfg bad '{ "bad": ["color-contrast"] }'
 VERIFY_WEB_CONFIG="$W/site-bad.json" pw axe.spec.mjs > "$W/x4.out" 2>&1; rc=$?
 verdict "NEGATIVE CONTROL: axeKnown listing a different rule leaves image-alt fatal" 1 "$W/x4.out" "$rc" 'image-alt' '(^|[^0-9])1 failed'
 
+# the region rule is a best-practice rule: it runs only when the config's axeTags names that tag
+printf '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Scratch</title><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><main><h1>Scratch page</h1></main><p>Outside every landmark</p></body></html>\n' > "$W/site/loose.html"
+loose_cfg() { printf '{ "baseURL": "http://127.0.0.1:%s", "views": [{ "name": "loose", "path": "/loose.html" }], "sizes": [390], "themes": ["light"], "tokens": "%s", "pairs": [], "axeTags": %s }\n' "$SP" "$W/b-tokens.json" "$1" > "$W/site-loose.json"; }
+printf '{ "baseURL": "http://127.0.0.1:%s", "views": [{ "name": "loose", "path": "/loose.html" }], "sizes": [390], "themes": ["light"], "tokens": "%s", "pairs": [] }\n' "$SP" "$W/b-tokens.json" > "$W/site-loose.json"
+VERIFY_WEB_CONFIG="$W/site-loose.json" pw axe.spec.mjs > "$W/x5.out" 2>&1; rc=$?
+verdict "with no axeTags the default is the four WCAG tags, so content outside a landmark passes" 0 "$W/x5.out" "$rc" '1 passed'
+loose_cfg '["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "best-practice"]'
+VERIFY_WEB_CONFIG="$W/site-loose.json" pw axe.spec.mjs > "$W/x6.out" 2>&1; rc=$?
+verdict "NEGATIVE CONTROL: with best-practice in axeTags axe fails content outside every landmark and names region" 1 "$W/x6.out" "$rc" 'region: p' '(^|[^0-9])1 failed'
+for bad_tags in '[]' '"best-practice"' '[""]'; do
+  loose_cfg "$bad_tags"
+  VERIFY_WEB_CONFIG="$W/site-loose.json" pw contrast.spec.mjs > "$W/x7.out" 2>&1; rc=$?
+  verdict "NEGATIVE CONTROL: axeTags $bad_tags is refused by the loader" 1 "$W/x7.out" "$rc" 'verify-web: axeTags must be a non-empty list'
+done
+
 SNAPS2="$W/snaps2"
 VERIFY_WEB_CONFIG="$W/site-good.json" VERIFY_WEB_SNAPSHOTS="$SNAPS2" pw snapshot.spec.mjs --update-snapshots > "$W/s1.out" 2>&1; rc=$?
 verdict "a scratch baseline is recorded" 0 "$W/s1.out" "$rc" '1 passed'
