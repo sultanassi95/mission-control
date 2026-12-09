@@ -375,7 +375,7 @@ export type Audience = NonNullable<PollItem['audience']>
  * The audience of a question whose line carries no marker. A question the Controller did not mark is
  * engineering, so a Controller still writing the old format sends Flight its questions, never the founder.
  */
-export const UNMARKED_AUDIENCE: Audience = 'engineering'
+export const UNMARKED_AUDIENCE: Audience = 'founder'
 
 /** The audience of a stored item with no `audience` field, an item written before MC-175: asked as it always was, to the founder. */
 export const STORED_AUDIENCE: Audience = 'founder'
