@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { FLIGHT_ONLY_FILES, fleetSelfApproval, isFlightOnly, isRelayedVerb, RELAY_TTL, splitRelayCode, spendRelayCode, isShellLikeTool, mentionsFlightFile, pinnedDir, protectedFromSpoke, pushDestination, registersWorktree, shellAfter, shellRefusal, tokenize, toolRefusal, unpinnedGitGh } from './guards'
+import { FLIGHT_ONLY_FILES, fleetSelfApproval, isFlightOnly, isRelayedVerb, mentionsTaskOutput, normaliseText, RELAY_TTL, splitRelayCode, spendRelayCode, isShellLikeTool, mentionsFlightFile, pinnedDir, protectedFromSpoke, pushDestination, registersWorktree, shellAfter, shellRefusal, tokenize, toolRefusal, unpinnedGitGh } from './guards'
 import type { CloneScope, PathResolver, RelayCodes } from './guards'
 
 const C = (cmd: string, prot: string[] = []) => shellRefusal('controller', cmd, prot)
@@ -308,9 +308,10 @@ test('timing probe on this runner', () => {
     return Math.round(fastest)
   }
   const rows: string[] = []
-  for (const n of [2500, 5000, 10000, 20000, 40000]) {
+  for (const n of [5000, 20000]) {
     const line = lineOf(n)
-    rows.push(`n=${n} base=${bestOf(() => line.split(' ').join('+').length)} tokenize=${bestOf(() => tokenize(line))} refusal=${bestOf(() => shellRefusal('controller', line, []))}`)
+    const words = line.split(' ')
+    rows.push(`n=${n} tokenize=${bestOf(() => tokenize(line))} nfkcWhole=${bestOf(() => line.normalize('NFKC').length)} nfkcWords=${bestOf(() => words.map(w => w.normalize('NFKC')).length)} lowerWords=${bestOf(() => words.map(w => w.toLowerCase()).length)} textWhole=${bestOf(() => normaliseText(line).length)} textWords=${bestOf(() => words.map(normaliseText).length)} taskWords=${bestOf(() => words.some(mentionsTaskOutput))} refusal=${bestOf(() => shellRefusal('controller', line, []))}`)
   }
   expect(rows.join(' | ')).toBe('')
 })
