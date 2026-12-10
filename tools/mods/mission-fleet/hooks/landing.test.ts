@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { judgedOnDisk, LANDING_ROUNDS } from './landing'
+import { judgedOnDisk, LANDING_ROUNDS, statNotThere } from './landing'
 import { PathNotAnswered, toolRefusal } from './guards'
 import type { PathResolver } from './guards'
 
@@ -123,4 +123,26 @@ test('a path the engine could not answer is refused, and a path it answered as n
     judgedOnDisk(landsAt, resolve => toolRefusal('controller', 'Bash', { command: 'cat /x/A/f.txt' }, ['main'], '/x/A', undefined, undefined, [], undefined, resolve))
   expect(`broken: ${(await read(broken)) ?? 'allowed'}`).toContain('arrive by notification')
   expect(`not there: ${(await read(async () => undefined)) ?? 'allowed'}`).toBe('not there: allowed')
+})
+
+test('the engine\'s own answer for a missing path, "$.fs.stat(<path>) failed: ENOENT", reads as not there only whole and for the path asked (MC-239)', () => {
+  // Read live under engine 2.1.296 on 2026-12-10, when every word a Controller typed that was not on disk was refused:
+  // a HooksError with no code, this message, keys message, name, stack, line, column.
+  const live = (text: string) => Object.assign(new Error(text), { name: 'HooksError' })
+  const asked = '/p/fronts/fieldkit/hello'
+  expect(statNotThere(live(`mission-fleet: $.fs.stat(${asked}) failed: ENOENT`), asked)).toBe(true)
+  expect(statNotThere(live(`mission-fleet: $.fs.stat(${asked}) failed: ENOTDIR`), asked)).toBe(true)
+  // Not the engine's answer for this path: another path, another errno, and a path crafted to end in the words.
+  expect(statNotThere(live(`mission-fleet: $.fs.stat(/elsewhere) failed: ENOENT`), asked)).toBe(false)
+  expect(statNotThere(live(`mission-fleet: $.fs.stat(${asked}) failed: EACCES`), asked)).toBe(false)
+  const crafted = '/p/fronts/fieldkit/x) failed: ENOENT'
+  expect(statNotThere(live(`mission-fleet: $.fs.stat(${crafted}) failed: EACCES`), crafted)).toBe(false)
+  // A hook's refusal counts only when it opens with the errno; a folder named ENOENT refused with EACCES does not.
+  expect(statNotThere(live('mission-fleet: $.fs.stat: ENOENT /p/fronts/fieldkit/ghost/x.md'), '/p/fronts/fieldkit/ghost/x.md')).toBe(true)
+  expect(statNotThere(live('mission-fleet: $.fs.stat: EACCES /p/fronts/fieldkit/ENOENT/x.md'), '/p/fronts/fieldkit/ENOENT/x.md')).toBe(false)
+  expect(statNotThere(live(`mission-fleet: $.fs.stat: $.fs.stat(${asked}) failed: ENOENT`), asked)).toBe(false)
+  // No answer at all, and an error that names its code.
+  expect(statNotThere(live('no implementation for fs.stat'), asked)).toBe(false)
+  expect(statNotThere(Object.assign(new Error('x'), { code: 'ENOENT' }), asked)).toBe(true)
+  expect(statNotThere(Object.assign(new Error('x'), { code: 'EACCES' }), asked)).toBe(false)
 })
