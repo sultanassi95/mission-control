@@ -6,7 +6,7 @@ import type { AuditEntry, ClearedSession, Console, Lineage, LoopEntry, PendingAd
 import { commonDir, CONTROLLER_PROMPT, CONTROLLER_TYPE, DEFAULT_BUDGET, EFFORTS, isInsideRelative, MODEL_IDS, modelForms, resolveModel, spokeField, spokePath, staffingOrder } from './controller'
 
 const APP_PORT = 4777
-import { judgedOnDisk } from './landing'
+import { judgedOnDisk, statNotThere } from './landing'
 import { CHECK_FAILED_LINE, checkBases, replyOf, riskLines, riskReply, usableDirs } from './protection'
 import type { Run as ProtectionRun } from './protection'
 import { workflowCheck } from './workflow'
@@ -909,20 +909,6 @@ async function guardScope($: EngineInterface, c: Console, text: string, start: s
   return { clone, worktrees }
 }
 
-/** The prefix the engine puts before a refusal from `$.fs.stat`: `<plugin>: $.fs.stat: `, as in `mission-fleet: $.fs.stat: ENOENT /a/b`. */
-const STAT_REFUSAL_PREFIX = /^[^:]*: \$\.fs\.stat: /
-
-/** True for the engine's answer that a path is not there: its `ENOENT`, or `ENOTDIR` when a folder on the way is a file. */
-function isNotThere(error: unknown): boolean {
-  const code = (error as { code?: unknown } | undefined)?.code
-  if (typeof code === 'string') return code === 'ENOENT' || code === 'ENOTDIR'
-  // The engine rejects with a HooksError that carries no code; its message is the engine's prefix, then the answer.
-  // The answer counts only when it opens with the errno, so a message that names a path holding the word (a folder
-  // called ENOENT, refused with EACCES) is not one.
-  const message = String((error as { message?: unknown } | undefined)?.message ?? error)
-  return /^(ENOENT|ENOTDIR)\b/.test(message.replace(STAT_REFUSAL_PREFIX, ''))
-}
-
 /**
  * Where the engine says a path lands (every link followed), or undefined when the engine answers that it leads nowhere:
  * `$.fs.stat` rejects `ENOENT` for a missing path, resolves without a `realPath` for a link whose target is gone, and
@@ -935,7 +921,7 @@ const landsAt = ($: EngineInterface) => async (path: string): Promise<string | u
   try {
     stat = await $.fs.stat(path, { resolve: true })
   } catch (error) {
-    if (isNotThere(error)) return undefined
+    if (statNotThere(error, path)) return undefined
     throw error
   }
   if (stat.realPath !== undefined) return stat.realPath

@@ -4,6 +4,32 @@ import type { PathResolver } from './guards'
 /** The most rounds of asking the disk a judgement gets before it is judged with only the answers it has. */
 export const LANDING_ROUNDS = 6
 
+/** The prefix the engine puts before a hook's refusal of `$.fs.stat`: `<plugin>: $.fs.stat: `, as in `mission-fleet: $.fs.stat: ENOENT /a/b`. */
+const STAT_REFUSAL_PREFIX = /^[^:]*: \$\.fs\.stat: /
+/**
+ * The engine's own failure from `$.fs.stat`, whole: `<plugin>: $.fs.stat(<path>) failed: <errno>`, as in
+ * `mission-fleet: $.fs.stat(/a/b) failed: ENOENT` (read live under engine 2.1.296 on 2026-12-10). The path between the
+ * parentheses must be the path that was asked and the errno must end the message, so neither a path that holds the
+ * words nor a refusal from a hook above that ends in them can stand in for the engine's answer.
+ */
+const STAT_FAILED = /^[^:]*: \$\.fs\.stat\((.*)\) failed: (ENOENT|ENOTDIR)$/
+
+/**
+ * True for the engine's answer that `path` is not there: its `ENOENT`, or `ENOTDIR` when a folder on the way is a file.
+ * A code names it when the error carries one. The engine's HooksError carries none: its own failure is read whole, with
+ * the asked path in place, and a hook's refusal counts only when it opens with the errno, so a refusal that names a path
+ * holding the word (a folder called ENOENT, refused with EACCES) is not one. Anything else is no answer, and the guard
+ * refuses rather than guess.
+ */
+export function statNotThere(error: unknown, path: string): boolean {
+  const code = (error as { code?: unknown } | undefined)?.code
+  if (typeof code === 'string') return code === 'ENOENT' || code === 'ENOTDIR'
+  const message = String((error as { message?: unknown } | undefined)?.message ?? error)
+  const failed = STAT_FAILED.exec(message)
+  if (failed) return failed[1] === path
+  return /^(ENOENT|ENOTDIR)\b/.test(message.replace(STAT_REFUSAL_PREFIX, ''))
+}
+
 /**
  * Runs a pure judgement that wants to know where paths land on disk. A hooks module has no file system of its own,
  * only the engine's `$.fs.stat`, which is asynchronous, so the judgement runs with a resolver that records the paths
