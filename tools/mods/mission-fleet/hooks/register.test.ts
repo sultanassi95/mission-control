@@ -59,7 +59,7 @@ const DIRS: Record<string, { name: string; kind: 'file' | 'dir'; size: number }[
 // other path is not there and rejects ENOENT, as the engine's does. A path lands as itself with `.` and `..` folded, except
 // a `links` path, which lands where it leads, and a `missing` one beneath a folder of the world, which is not there.
 const WORLD = ['/p/fronts/fieldkit', '/p/fronts/kiln', '/p/fronts/shelf', '/p/fronts/globex', '/p/fronts/mission-control', '/p/fronts/field kit']
-type Disk = { links?: Record<string, string>; missing?: string[]; present?: string[]; fail?: string[]; notdir?: string[]; withheld?: string[] }
+type Disk = { links?: Record<string, string>; missing?: string[]; present?: string[]; fail?: string[]; notdir?: string[]; withheld?: string[]; failed?: string[] }
 // deno-lint-ignore no-explicit-any
 const diskOn = (on: any, disk: Disk = {}) => {
   on('fs.stat', (_$: unknown, e: { path: string; resolve: boolean }) => {
@@ -74,6 +74,11 @@ const diskOn = (on: any, disk: Disk = {}) => {
     }
     const under = (list: string[] | undefined) => (list ?? []).some(m => real === m || real.startsWith(`${m}/`))
     // An OS refusal answers with its errno, a file where a folder should be with ENOTDIR, and a path a hook above withheld resolves with no realPath.
+    // The engine's own stat of a missing path rejects `<plugin>: $.fs.stat(<path>) failed: ENOENT`, the errno last (read live
+    // under engine 2.1.296, MC-239). Under the test runner nothing beneath the plugin answers fs.stat, so the fixture denies
+    // with that tail; the engine's wrap then reads `<plugin>: $.fs.stat: $.fs.stat(<path>) failed: ENOENT`, which ends as the
+    // live message does.
+    if (under(disk.failed)) return { deny: `$.fs.stat(${e.path}) failed: ENOENT` }
     if (under(disk.fail)) return { deny: `EACCES ${e.path}` }
     if (under(disk.notdir)) return { deny: `ENOTDIR ${e.path}` }
     if (under(disk.withheld)) return { value: { kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false } }
@@ -2461,6 +2466,19 @@ test('an engine error that is not "not there" is refused as unanswered, and ENOE
   }
   const viaRead = await $.tool.check({ tool: 'Read', input: { file_path: '/p/fronts/fieldkit/locked/x.md' }, agentId: 'f1' } as Parameters<Engine['tool']['check']>[0])
   expect(viaRead.decision).toBe('deny')
+})
+
+test('the engine\'s own answer for a missing path, "$.fs.stat(<path>) failed: ENOENT", keeps the parent fallback (MC-239)', async ($, on) => {
+  // The fixture's hook deny reads `<plugin>: $.fs.stat: ENOENT <path>`; the live engine's own stat of a missing path reads
+  // `<plugin>: $.fs.stat(<path>) failed: ENOENT`, the errno last. Read live under engine 2.1.296 on 2026-12-10, when every
+  // word a Controller typed that was not on disk was refused: the check read the errno at the front only.
+  portfolio(on, false, { failed: ['/p/fronts/fieldkit/nowhere'] })
+  seed(on, { consoles: [FK] })
+  on('agent.list', () => ({ value: [] }))
+  on('tool.check', () => ({ decision: 'allow' as const }))
+  const judged = await bashBy($, 'cat /p/fronts/fieldkit/nowhere/x.md')
+  expect(`${judged.decision} ${judged.reason ?? ''}`).toBe('allow ')
+  expect((await bashBy($, 'echo hello')).decision).toBe('allow')
 })
 
 test('a Controller on a front with no folder of its own under fronts/ is not refused an in-scope pin (MC-149)', async ($, on) => {

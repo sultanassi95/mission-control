@@ -6,7 +6,15 @@ changes should never reach you silently.
 
 ## Unreleased (pre-publish)
 
-- 2026-12-09 (latest): **an unmarked Controller question now goes to Flight,
+- 2026-12-10 (latest): **a fleet agent's word that is not on disk is judged
+  again, not refused** (MC-239). The guard's task output rule asks the engine
+  where a path lands; the engine's own answer for a missing path reads
+  `$.fs.stat(<path>) failed: ENOENT`, the errno last, while the rule read it
+  at the front only, so after the 2026-12-09 release every Controller command
+  naming a word not on disk, `echo hello` among them, was refused. The rule
+  now reads the errno in that shape too, and a test models it. Pull, and a
+  Controller's plain words are allowed again.
+- 2026-12-09: **an unmarked Controller question now goes to Flight,
   not to your poll** (MC-175). A status check marks each decision `founder:` or
   `engineering:` (`flight:` also reads as engineering) and each to-do `flight:`
   when Flight runs it. An engineering question, and a decision with no marker,

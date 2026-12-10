@@ -911,6 +911,12 @@ async function guardScope($: EngineInterface, c: Console, text: string, start: s
 
 /** The prefix the engine puts before a refusal from `$.fs.stat`: `<plugin>: $.fs.stat: `, as in `mission-fleet: $.fs.stat: ENOENT /a/b`. */
 const STAT_REFUSAL_PREFIX = /^[^:]*: \$\.fs\.stat: /
+/**
+ * The engine's own failure from `$.fs.stat`: `<plugin>: $.fs.stat(<path>) failed: <errno>`, as in
+ * `mission-fleet: $.fs.stat(/a/b) failed: ENOENT` (read live under engine 2.1.296). The errno is the message's last word,
+ * after the path, so a path that holds the word (a folder called ENOENT) cannot stand in for it.
+ */
+const STAT_FAILED_ERRNO = /\) failed: (ENOENT|ENOTDIR)$/
 
 /** True for the engine's answer that a path is not there: its `ENOENT`, or `ENOTDIR` when a folder on the way is a file. */
 function isNotThere(error: unknown): boolean {
@@ -920,6 +926,7 @@ function isNotThere(error: unknown): boolean {
   // The answer counts only when it opens with the errno, so a message that names a path holding the word (a folder
   // called ENOENT, refused with EACCES) is not one.
   const message = String((error as { message?: unknown } | undefined)?.message ?? error)
+  if (STAT_FAILED_ERRNO.test(message)) return true
   return /^(ENOENT|ENOTDIR)\b/.test(message.replace(STAT_REFUSAL_PREFIX, ''))
 }
 
