@@ -1,7 +1,7 @@
 ---
 repo: mission-control
 derived: 2026-12-07
-sources_checked: 2026-12-07
+sources_checked: 2026-12-09
 status: draft
 ---
 
@@ -14,35 +14,39 @@ file:line; an absent tool names the manifest checked.
 
 | Check | Command (check form) | Source |
 |---|---|---|
-| Toolchain | absent - no `package.json`, `.nvmrc` or `.tool-versions` is tracked: the root allowlist ignores everything but `framework/`, `tools/`, `docs/`, `.github/`, `.claude/skills/` and seven named root files, so a root manifest would be ignored, and a search of the whole tree found none; each suite names its own runtime (bash, python3, bun, node, claude, jq) | .gitignore:4-24 |
+| Toolchain | absent - no `package.json`, `.nvmrc` or `.tool-versions` is tracked: the root allowlist ignores everything but `framework/`, `tools/`, `docs/`, `.github/`, `.claude/skills/` and eight named root files, so a root manifest would be ignored, and a search of the whole tree found none; each suite names its own runtime (bash, python3, bun, node, claude, jq) | .gitignore:4-26 |
 | Typecheck | `bash tools/check-mod-types.sh [MOD] --types <a copy's .claude-plugin/types>`; MOD defaults to `tools/mods/mission-fleet`; exit 2 means it could not run | tools/check-mod-types.sh:4, tools/check-mod-types.sh:6 |
 | Typecheck pin | TypeScript 5.6.3, fetched through `npx` | tools/check-mod-types.sh:19 |
 | Lint | absent - no lint config or script: the tree has no root manifest, and the mod's only config extends the engine's (`tsconfig.json`) | tools/mods/mission-fleet/tsconfig.json:2 |
 | Format | absent - same manifests checked as Lint; no formatter config ships | tools/mods/mission-fleet/tsconfig.json:2 |
 | References | `bash tools/check-refs.sh` | tools/check-refs.sh:3 |
+| Skill counts | `bash tools/check-counts.sh` | tools/check-counts.sh:3 |
 | Ignore rules | `bash tools/check-ignores.sh` | tools/check-ignores.py:4 |
 | Publish sweep | `LEAK_SWEEP_PRIVATE_LIST=<the operator's private list> bash tools/leak-sweep.sh promote`; without a list it exits 2 | tools/leak-sweep.sh:5, tools/leak-sweep.sh:17-18 |
 | Publish sweep, CI form | `LEAK_SWEEP_PRIVATE_LIST=/dev/null bash tools/leak-sweep.sh promote` | .github/workflows/leak-sweep.yml:28 |
-| Token ratchet | `bash tools/token-lint.sh tools/app` | tools/README.md:606-607 |
+| Token ratchet | `bash tools/token-lint.sh tools/app` | tools/README.md:924-925 |
+| Witness registry | `bash tools/witness.sh verify` | tools/witness.sh:4 |
+| Tests, every suite | `bash tools/suites.sh`; the mod suites separately, on node 22: `bash tools/suites.sh --mods` | tools/suites.sh:2-7 |
 | Tests, shell | `bash tools/tests/<name>.tests.sh`, one file per tool | tools/tests/leak-guard.tests.sh:4 |
 | Tests, docs viewer | `MC_MMDC=<path to mmdc> bash tools/tests/docs-viewer-degraded.tests.sh`; exits 2 without it | tools/tests/docs-viewer-degraded.tests.sh:13 |
-| Tests, skills | `bun test tools/tests/skill-coverage.test.ts`, from the repository root | tools/tests/skill-coverage.test.ts:1 |
+| Tests, skills | `bun test ./tools/tests/skill-coverage.test.ts`, run as a ./ file path from a checkout root (a bare path is a name filter) | tools/tests/skill-coverage.test.ts:1 |
 | Tests, app | `node --test tools/tests/app-*.tests.mjs`; one file: node --test tools/tests/app-badge.tests.mjs | tools/tests/app-badge.tests.mjs:3 |
-| Tests, mod mission-fleet | `DISABLE_TELEMETRY=1 claude plugin test tools/mods/mission-fleet` | tools/README.md:543-548 |
-| Tests, mod spend-recorder | `DISABLE_TELEMETRY=1 claude plugin test tools/mods/spend-recorder` | tools/README.md:587-591 |
+| Tests, a tool's own node test | `node --test tools/tests/token-ledger.test.mjs`; every `tools/tests/*.test.mjs` runs under `bash tools/suites.sh` | tools/suites.sh:96, tools/suites.sh:120 |
+| Tests, mod mission-fleet | `DISABLE_TELEMETRY=1 claude plugin test tools/mods/mission-fleet` | tools/README.md:805-811 |
+| Tests, mod spend-recorder | `DISABLE_TELEMETRY=1 claude plugin test tools/mods/spend-recorder` | tools/README.md:849-853 |
 
 ## Idioms
 
 - **Naming:** a tool is `tools/<tool>.sh`. The python-backed tools
-  (`check-refs`, `check-ignores`, `check-fronts`, `record-check`, `dod-check`,
+  (`check-refs`, `check-counts`, `check-ignores`, `check-fronts`, `record-check`, `dod-check`,
   `token-lint`, `epic-coverage`) are a thin entry that execs `tools/<tool>.py`; the others
   (`leak-sweep`, `leak-guard`, `check-mod-types`, `status-after-pipe-guard`,
-  `front-context`) are full bash. A `.ps1` twin exists for some. A tool's suite
+  `front-context`, `suites`) are full bash. A `.ps1` twin exists for some. A tool's suite
   is `tools/tests/<tool>.tests.sh`; app suites are `app-<name>.tests.mjs`; a
   mod's tests sit beside the code as `hooks/<name>.test.ts`; a skill is
-  `.claude/skills/<name>/SKILL.md` - tools/check-refs.sh:4,
+  `.claude/skills/<name>/SKILL.md` - tools/check-refs.sh:5,
   tools/check-ignores.sh:4, tools/check-fronts.sh:4, tools/token-lint.sh:5,
-  tools/epic-coverage.sh:5, tools/record-check.sh:5, tools/dod-check.sh:6,
+  tools/epic-coverage.sh:5, tools/record-check.sh:6, tools/dod-check.sh:7,
   tools/leak-sweep.sh:19, tools/leak-guard.sh:6,
   tools/check-mod-types.sh:18, tools/status-after-pipe-guard.sh:14,
   tools/front-context.sh:6, tools/tests/token-lint.tests.sh:5,
@@ -51,22 +55,22 @@ file:line; an absent tool names the manifest checked.
   .claude/skills/standards-adopt/SKILL.md:2.
 - **Shell safety:** `set -uo pipefail` in the hooks, `check-mod-types` and most
   suites (the leak-guard suite is the exception, at `set -u`); `set -eu` or `set -euo pipefail` in `leak-sweep`, `token-lint` and
-  `epic-coverage`. The python entry wrappers of the five check tools (`check-refs`,
-  `check-ignores`, `check-fronts`, `record-check`, `dod-check`) run
-  `python3 -I`; `token-lint` and `epic-coverage` run plain `python3` -
+  `epic-coverage`. The python entry wrappers of the six check tools (`check-refs`,
+  `check-counts`, `check-ignores`, `check-fronts`, `record-check`, `dod-check`) run
+  `python3 -I` (`check-refs`, `check-counts`, `record-check` and `dod-check` add `-B`, since they load a sibling module); `token-lint` and `epic-coverage` run plain `python3` -
   tools/leak-guard.sh:6, tools/check-mod-types.sh:18,
-  tools/tests/leak-guard.tests.sh:5, tools/leak-sweep.sh:19, tools/token-lint.sh:4, tools/check-refs.sh:4, tools/token-lint.sh:5,
-  tools/epic-coverage.sh:5, tools/record-check.sh:5, tools/dod-check.sh:6.
+  tools/tests/leak-guard.tests.sh:5, tools/leak-sweep.sh:19, tools/token-lint.sh:4, tools/check-refs.sh:5, tools/check-counts.sh:5, tools/token-lint.sh:5,
+  tools/epic-coverage.sh:5, tools/record-check.sh:6, tools/dod-check.sh:7.
 - **Error handling:** exit 0 clean, 1 findings, 2 cannot run; a check that
   cannot run is reported and never counted as a pass -
-  tools/check-mod-types.sh:14-17, tools/check-refs.py:29-30,
+  tools/check-mod-types.sh:14-17, tools/check-refs.py:53-54,
   tools/leak-sweep.sh:35-36.
 - **Logging and metrics:** one fixed-prefix result line per run
   (`CHECK-REFS CLEAN:`, `CHECK-REFS FAILED:`, `CHECK-MOD-TYPES CLEAN:`) and
   `file:line` per finding, diagnostics on stderr; an absent optional tool
   prints one `DEGRADED: <tool> unavailable - <what was skipped>` line.
   Metrics: none observed in `tools/*.sh` and `tools/*.py` -
-  tools/check-refs.py:77, tools/check-refs.py:79, tools/check-mod-types.sh:66,
+  tools/check-refs.py:145, tools/check-refs.py:147, tools/check-mod-types.sh:66,
   framework/engineering-standard.md:125-126,
   .claude/skills/docs-viewer/SKILL.md:72.
 - **Test layout:** a `t <name> <want exit> <command>` runner that counts
@@ -125,9 +129,9 @@ file:line; an absent tool names the manifest checked.
   tools/leak-sweep.sh:2-4, .github/workflows/leak-sweep.yml:32-34.
 - A source in this file moved: `check-refs` resolves the path but not the line
   after it, so a drifted `file:line` is invisible to it; was each cited line
-  re-read and `sources_checked` updated? tools/check-refs.py:9.
+  re-read and `sources_checked` updated? tools/check-refs.py:28.
 - A new python entry wrapper: does it copy `python3 -I` (check-refs) or plain
-  `python3` (token-lint)? tools/check-refs.sh:4, tools/token-lint.sh:5.
+  `python3` (token-lint)? tools/check-refs.sh:5, tools/token-lint.sh:5.
 
 ### The skeptic
 
@@ -149,19 +153,21 @@ file:line; an absent tool names the manifest checked.
 
 ## Sources
 
-- .gitignore:4-24 - the root allowlist: only framework, tools, docs, CI, skills and the seven named root files are tracked
+- .gitignore:4-26 - the root allowlist: only framework, tools, docs, CI, skills and the eight named root files are tracked
 - tools/mods/mission-fleet/tsconfig.json:2 - the mod's only config extends the engine's
 - tools/check-mod-types.sh:4 - typecheck usage
 - tools/check-mod-types.sh:14-17 - exit 0, 1, 2 and "cannot run is never a pass"
 - tools/check-mod-types.sh:19 - TypeScript 5.6.3 pin
 - tools/check-mod-types.sh:66 - the `CHECK-MOD-TYPES CLEAN:` line
 - tools/check-refs.sh:3 - check-refs usage
-- tools/check-refs.sh:4 - `exec python3 -I` wrapper
+- tools/check-counts.sh:3 - check-counts usage
+- tools/check-refs.sh:5 - `exec python3 -I` wrapper
+- tools/check-counts.sh:5 - `exec python3 -I -B` wrapper
 - tools/check-refs.py:4-5 - what check-refs checks and its exit codes
-- tools/check-refs.py:9 - the path pattern, which stops at the extension
-- tools/check-refs.py:29-30 - exit 2 for a path that does not exist
-- tools/check-refs.py:77 - the `CHECK-REFS FAILED:` line
-- tools/check-refs.py:79 - the `CHECK-REFS CLEAN:` line
+- tools/check-refs.py:28 - the path pattern, which stops at the extension
+- tools/check-refs.py:53-54 - exit 2 for a path that does not exist
+- tools/check-refs.py:145 - the `CHECK-REFS FAILED:` line
+- tools/check-refs.py:147 - the `CHECK-REFS CLEAN:` line
 - tools/check-ignores.py:4 - check-ignores usage and exit codes
 - tools/leak-sweep.sh:2-4 - the `.ps1` twin must be kept in step
 - tools/leak-sweep.sh:5 - sweep usage
@@ -184,11 +190,12 @@ file:line; an absent tool names the manifest checked.
 - tools/token-lint.sh:5 - plain `exec python3`
 - tools/epic-coverage.sh:5 - plain `exec python3`
 - tools/status-after-pipe-guard.sh:2-5 - the status-after-pipe incident
-- tools/README.md:543-548 - the mission-fleet mod test command and the telemetry and `--debug` note
-- tools/README.md:587-591 - the spend-recorder mod test command and the same note
-- tools/README.md:606-607 - the token ratchet command
-- tools/record-check.sh:5 - `exec python3 -I` wrapper
-- tools/dod-check.sh:6 - `exec python3 -I` wrapper
+- tools/README.md:805-811 - the mission-fleet mod test command and the telemetry and `--debug` note
+- tools/README.md:849-853 - the spend-recorder mod test command and the same note
+- tools/README.md:924-925 - the token ratchet command
+- tools/witness.sh:4 - the registry check: each shipped fix's marker must still be present
+- tools/record-check.sh:6 - `exec python3 -I -B` wrapper (it imports a sibling module)
+- tools/dod-check.sh:7 - `exec python3 -I -B` wrapper (it imports a sibling module)
 - tools/tests/leak-guard.tests.sh:4 - how to run a shell suite
 - tools/tests/leak-guard.tests.sh:31 - a process-vocabulary case that must block
 - tools/tests/leak-sweep.tests.sh:3-4 - read the output, not only the exit status
@@ -213,6 +220,8 @@ file:line; an absent tool names the manifest checked.
 - tools/tests/docs-viewer-degraded.tests.sh:24 - the CANNOT VERIFY line
 - tools/tests/skill-coverage.test.ts:1 - how to run the skills suite
 - tools/tests/app-badge.tests.mjs:3 - how to run an app suite
+- tools/suites.sh:96 - the glob that finds a tool's own node test
+- tools/suites.sh:120 - the suite name is the file name without `.test.mjs`
 - .github/workflows/leak-sweep.yml:3-6 - CI loads no private terms
 - .github/workflows/leak-sweep.yml:28 - the CI sweep command
 - .github/workflows/leak-sweep.yml:32-34 - the PowerShell job runs on Windows

@@ -98,6 +98,8 @@ mka item-fenced mc-207 '$0 ~ /^- \[x\] \*\*Tested at the altitude of the risk\*\
 t "a ticked item inside a code fence is not the item" 1 "$F:$(ln "$F" '## Definition of Done'): Tested at the altitude of the risk: $(add "Tested at the altitude of the risk")" -- bash "$DC" "$F"
 mka item-fence-mixed mc-207 '$0 ~ /^- \[x\] \*\*Tested at the altitude of the risk\*\*/ { print "```"; print "~~~"; print; print "```"; next } { print }'
 t "a tilde line inside a backtick fence does not close it" 1 "$F:$(ln "$F" '## Definition of Done'): Tested at the altitude of the risk: $(add "Tested at the altitude of the risk")" -- bash "$DC" "$F"
+mka item-tilde-fence mc-207 '$0 ~ /^- \[x\] \*\*Tested at the altitude of the risk\*\*/ { print "~~~"; print; print "~~~"; next } { print }'
+t "a ticked item inside a tilde fence is not the item" 1 "$F:$(ln "$F" '## Definition of Done'): Tested at the altitude of the risk: $(add "Tested at the altitude of the risk")" -- bash "$DC" "$F"
 mka heading-fenced mc-207 '/^## Definition of Done/ { print "```"; print; print "```"; next } { print }'
 t "a heading inside a code fence is not the section" 2 "$F:1: no ## Definition of Done section" -- bash "$DC" "$F"
 
@@ -163,6 +165,20 @@ t "a template that lost an item is red" 1 "TEMPLATE-SYNC DRIFT: 8 titles, headin
 S="$W/template-heading.md"; sed 's/^## Definition of Done/## Done/' "$TEMPLATE" > "$S"
 cmp -s "$TEMPLATE" "$S" && bad "template-heading" "the break changed nothing"
 t "a template whose heading was renamed is red" 1 "TEMPLATE-SYNC DRIFT: 0 titles, heading Definition of Done not found" -- python3 -I -c "$SYNC" "$HERE/../dod-check.py" "$S"
+
+# --- the reader is loaded by its file path: a missing or broken mdlines.py is exit 2 and one line, and a module of that name elsewhere on sys.path cannot stand in for it
+mkdir -p "$W/nomd" "$W/badmd" "$W/stub"; WN="$(cd "$W" && pwd)"  # the folder as the script reads it from __file__, no doubled slash
+cp "$HERE/../dod-check.py" "$W/nomd/dod-check.py"; cp "$HERE/../dod-check.py" "$W/badmd/dod-check.py"
+printf 'def broken(:\n' > "$W/badmd/mdlines.py"
+printf 'def read_lines(path):\n    return []\n\n\ndef live_lines(lines):\n    return []\n' > "$W/stub/mdlines.py"
+t "a missing mdlines.py is exit 2 and one line, not a rule failure" 2 "dod-check: cannot load $WN/nomd/mdlines.py: FileNotFoundError" -- python3 -I -B "$WN/nomd/dod-check.py" "$FX/mc-207.md"
+t "an mdlines.py that does not parse is exit 2 and one line" 2 "dod-check: cannot load $WN/badmd/mdlines.py: SyntaxError" -- python3 -I -B "$WN/badmd/dod-check.py" "$FX/mc-207.md"
+# the stub leads sys.path, as a module installed in site-packages would; runpy leaves the script's folder off the path
+SHADOW='import runpy, sys
+sys.path.insert(0, sys.argv[1]); sys.argv = sys.argv[2:]
+runpy.run_path(sys.argv[0], run_name="__main__")'
+t "a stub mdlines ahead on sys.path does not change the reading" 0 "DOD: 9 of 9 settled" -- python3 -I -B -c "$SHADOW" "$W/stub" "$HERE/../dod-check.py" "$FX/mc-207.md"
+t "the stub is a real shadow: a plain import of mdlines finds it first" 0 "STUB-FIRST" -- python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import mdlines; print("STUB-FIRST" if mdlines.read_lines("x") == [] else "NOT-STUB")' "$W/stub"
 
 # --- NEGATIVE CONTROL: two breaks give two lines and the count, so a pass here is not silence
 F="$W/two-breaks.md"; sed -e 's/^- \[x\] \*\*Designed for scale\*\*/- [ ] **Designed for scale**/' -e 's/\*\*Whole vertical slice\*\*/**Whole vertical slices**/' "$FX/mc-207.md" > "$F"

@@ -65,7 +65,14 @@ export type PollItem = {
   askedAt?: string
   /** The Controller wrote it `urgent:`: asked before older questions. */
   urgent?: true
+  /**
+   * Who reads it: `founder` reaches the founder (the app's cards, Flight's AskUserQuestion); `engineering` is Flight's
+   * own to decide or run and never reaches the founder. Absent on an item stored before MC-175, which reads as `founder`.
+   */
+  audience?: 'founder' | 'engineering'
   decidedAt?: string
+  /** Who closed it: Flight deciding itself, the founder (typed, from the app, or through Flight's question), or relayed (Flight's tool passing on the founder's chat answer to a founder question). The Controller is told by whom. Absent reads as the founder. */
+  decidedBy?: 'Flight' | 'founder' | 'relayed'
   note?: string
   /** When the Controller that raised it was sent how it was closed; it is sent at most once. */
   outcomeToldAt?: string
@@ -77,6 +84,9 @@ export type PrWatch = { callSign: string; agentId: string; cwd: string; pr: numb
 
 export type PendingAdvisory = { id: string; front: string; text: string; at: string }
 
+/** The session this process cleared and the nonce its clear wrote into the store's marker (see adoptCleared). */
+export type ClearedSession = { from: string; nonce: string }
+
 export type AuditEntry = { at: string; op: string; target: string; result: string }
 
 /**
@@ -86,8 +96,11 @@ export type AuditEntry = { at: string; op: string; target: string; result: strin
  */
 export type Slots = Record<string, number>
 
+/** A sub-agent the session started itself, as the fleet tracks it for the Agents tab. Times are epoch milliseconds; endedAt is set once it ended. */
+export type SubAgent = { id: string; name: string; model?: string; status: string; startedAt: number; endedAt?: number }
+
 declare module 'claude-code' {
   interface PluginState {
-    'mission-fleet': { consoles: Console[]; audit: AuditEntry[]; reserving: Reservation[]; lineage: Lineage[]; loops: LoopEntry[]; poll: PollItem[]; pending: PendingAdvisory[]; pollSeq: number; watches: PrWatch[] }
+    'mission-fleet': { consoles: Console[]; audit: AuditEntry[]; reserving: Reservation[]; lineage: Lineage[]; loops: LoopEntry[]; poll: PollItem[]; pending: PendingAdvisory[]; pollSeq: number; watches: PrWatch[]; appCleared: ClearedSession | null; subagents: SubAgent[] }
   }
 }

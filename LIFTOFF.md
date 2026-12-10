@@ -18,8 +18,8 @@
 > on day one is overselling.
 >
 > Big portfolio? Do not lift off with all of it. Start with the fronts
-> you will touch THIS WEEK - the honest cost is roughly 4 to 6 minutes
-> per project - and let `/new-front` absorb the rest one at a time,
+> you will touch THIS WEEK - the measured cost is about six minutes of
+> the AI's time per small project, plus your answers - and let `/new-front` absorb the rest one at a time,
 > whenever each becomes real.
 
 ---

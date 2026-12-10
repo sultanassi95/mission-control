@@ -35,6 +35,22 @@ flowchart LR
                  [--local]
 ```
 
+## Optional tools
+
+Each tool below is an optional augmentation (`framework/engineering-standard.md`,
+"Optional augmentation"): the skill completes without it. When a run would use
+a tool below and the tool is not available, print its `DEGRADED:` line once, at
+the step the row names, then do that step without the tool, as the row's third
+cell says. `/design-review` and the doc-voice skill (both at step 6) ship with
+the product and are required, not optional.
+
+| Tool | What it adds | Lost without it | Line printed when absent |
+|---|---|---|---|
+| `artifact-design` | its guidance for a page or report (step 3) | the page or report is designed from the DESIGN.md alone | `DEGRADED: artifact-design unavailable - its design guidance skipped` |
+| `slides and document types` | the published slides and document types for a deck or doc (step 3) | a deck is one self-contained file, as a page is | `DEGRADED: slides and document types unavailable - published types skipped` |
+| `dataviz` | its chart rules, when the artifact has a chart (step 4) | charts are drawn from the DESIGN.md tokens alone | `DEGRADED: dataviz unavailable - chart rules skipped` |
+| `artifact publishing` | the private published link (step 7), not under `--local` | the file is written locally and its path given | `DEGRADED: artifact publishing unavailable - publishing skipped, written to a local file` |
+
 ## Steps
 
 1. **Audience first.** Name who reads it and what they do next because of
@@ -50,18 +66,20 @@ flowchart LR
    founder's word in the moment.
 3. **System.** Tokens from the chosen DESIGN.md, both themes unless the
    system commits to one. A deck uses the published slides type where one is
-   available; a page or report is a single self-contained file.
+   available; a page or report is a single self-contained file. Executors
+   where installed: the artifact-design skill's guidance for a page or
+   report, the published slides and document types for a deck or doc.
 4. **Real content only.** Every number traced to its source, every claim to
    evidence; nothing is invented to fill a layout. A figure that could not be
-   verified is labelled as such in the artifact.
+   verified is labelled as such in the artifact. Executor where installed:
+   the dataviz skill for any chart.
 5. **States.** An artifact has them too: empty sections, very long lists,
    narrow screens, print-free sharing. Each is handled, not hoped for.
-6. **Review once.** `/design-review --mode proposal` on the draft; fix what it
-   finds, then deliver. No loop.
-
-Executors where installed: the artifact design guidance, the dataviz skill
-for charts, the slides and document types for decks and docs, the doc-voice
-skill for a team or client register.
+6. **Review once.** A team or client artifact first gets the doc-voice
+   skill's register pass. Then `/design-review --mode proposal` on the draft;
+   fix what it finds, then deliver. No loop.
+7. **Deliver.** Publish as a private artifact where publishing is available;
+   under `--local`, or where it is not, write the local file.
 
 ## Outputs
 

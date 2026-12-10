@@ -1,18 +1,23 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register } from 'claude-code'
+import type { AgentInfo, EngineInterface, Register } from 'claude-code'
 
-import type { AuditEntry, Console, Lineage, LoopEntry, PendingAdvisory, PollItem, PrWatch, Reservation, Slots } from '../types'
+import type { AuditEntry, ClearedSession, Console, Lineage, LoopEntry, PendingAdvisory, PollItem, PrWatch, Reservation, Slots, SubAgent } from '../types'
 
-import { commonDir, CONTROLLER_PROMPT, CONTROLLER_TYPE, DEFAULT_BUDGET, EFFORTS, isInsideRelative, MODEL_IDS, spokeField, spokePath, staffingOrder } from './controller'
+import { commonDir, CONTROLLER_PROMPT, CONTROLLER_TYPE, DEFAULT_BUDGET, EFFORTS, isInsideRelative, MODEL_IDS, modelForms, resolveModel, spokeField, spokePath, staffingOrder } from './controller'
 
 const APP_PORT = 4777
-const MODEL_LIST = Object.keys(MODEL_IDS).join(', ')
+import { judgedOnDisk } from './landing'
+import { CHECK_FAILED_LINE, checkBases, replyOf, riskLines, riskReply, usableDirs } from './protection'
+import type { Run as ProtectionRun } from './protection'
 import { workflowCheck } from './workflow'
 import { fleetSelfApproval, isRelayedVerb, protectedFromSpoke, leadingCd, registersWorktree, RELAY_TTL, shellAfter, splitRelayCode, spendRelayCode, toolRefusal, unpinnedGitGh } from './guards'
 import type { CloneScope, RelayCodes } from './guards'
-import { advisoryText, answerWord, askPrompt, asSlots, callSignOf, choiceOf, decisionText, dependentsOf, freeSign, isAsked, isNothing, liveSeat, matchAnswers, migratePoll, newTodos, nextAsks, optionsOf, outcomeText, parseReport, parseStatus, placeSlots, plainReason, POLL_ID, pollId, prSignature, prsIn, sameItem } from './loops'
+import { advisoryText, answerWord, askPrompt, audienceAfterRelist, asSlots, callSignOf, choiceOf, decidePrompt, decisionAudience, decisionText, dependentsOf, freeSign, isAsked, headerVerdict, isNothing, latestStatus, liveSeat, matchAnswers, migratePoll, newTodos, nextAsks, nextForFlight, optionsOf, outcomeText, parseReport, parseStatus, placeSlots, plainReason, POLL_ID, pollId, prSignature, prsIn, routeOf, sameItem, todoAudience } from './loops'
+import { ACTIVE_STATUS, claimsSign, holdsSeat, isLive, isStaffing, listState, placeAgent, seatFlags, signsTaken, stoodDownOf, withoutGone } from './seats'
 import type { StoredPollItem } from './loops'
 import type { Role as GuardRole } from './guards'
+import { agentName, agentRows, consoleLive, sameAgents, trackAgents } from './subagents'
+import type { Spawn } from './subagents'
 
 const consoles = atom({ plugin: 'mission-fleet', key: 'consoles' } as const, [] as Console[])
 const audit = atom({ plugin: 'mission-fleet', key: 'audit' } as const, [] as AuditEntry[])
@@ -23,6 +28,29 @@ const poll = atom({ plugin: 'mission-fleet', key: 'poll' } as const, [] as PollI
 const pending = atom({ plugin: 'mission-fleet', key: 'pending' } as const, [] as PendingAdvisory[])
 const pollSeq = atom({ plugin: 'mission-fleet', key: 'pollSeq' } as const, 0)
 const watches = atom({ plugin: 'mission-fleet', key: 'watches' } as const, [] as PrWatch[])
+// The sub-agents this session started itself (no Controller owns them): live ones, and ended ones for an hour, the latest forty.
+// The Agents tab reads them from the snapshot; subagents.ts holds the rules.
+const subagents = atom({ plugin: 'mission-fleet', key: 'subagents' } as const, [] as SubAgent[])
+// When each agent started and the model it ran on, noted as its spawn goes through: the engine's agent list carries neither.
+const spawnNotes = new Map<string, Spawn>()
+// Each console's engine status as of the last read of the agent list, by agent id, for a push made while the list cannot be read.
+const lastLive = new Map<string, string>()
+function noteSpawn(agentId: string, model: string | undefined, at: number) {
+  spawnNotes.delete(agentId)
+  spawnNotes.set(agentId, { at, ...(model ? { model } : {}) })
+  while (spawnNotes.size > 200) spawnNotes.delete(spawnNotes.keys().next().value as string)
+}
+/**
+ * A spawn that went through, noted for the Agents tab, and returned exactly as the chain answered it. A refused spawn has no
+ * agent id and is not noted; a Controller's own agent is the Consoles tab's. The clock read cannot fail the spawn.
+ */
+async function notedSpawn<R extends { agentId?: string | undefined; model?: string | undefined }>($: EngineInterface, e: { subagentType: string }, started: R): Promise<R> {
+  if (started.agentId && e.subagentType !== `mission-fleet:${CONTROLLER_TYPE}`) noteSpawn(started.agentId, started.model, await $.clock.now().catch(() => Date.now()))
+  return started
+}
+// What this process's last /clear left: the cleared id and the marker's nonce. Held by the host for this process
+// alone, so it reaches a reload of this plugin (index.d.ts:3347-3352) and never another session.
+const appCleared = atom({ plugin: 'mission-fleet', key: 'appCleared' } as const, null as ClearedSession | null)
 const WATCH_EVERY = 10 * 60_000
 let watching = false
 // /console app [name] runs the app in this session under that name. The wish is kept in $.store
@@ -30,6 +58,12 @@ let watching = false
 // /console app stop and the session's end forget it. A wish older than APP_TTL is pruned; each start
 // of the server renews it. Its sid is the id the server was first spawned with, kept across a /clear.
 const appKey = (id: string) => `app:${id}`
+// A /clear ends the session under its old id and no session.start follows (the engine's SessionEndInput
+// says so), so a plugin reload before Flight's next turn loses the in-process id that followApp moves the
+// wish from. The end leaves a marker in the store (old id, folder, the moment, a random nonce) and puts the
+// same nonce in the appCleared atom, which only this process's host holds; a session start moves the wish
+// only when the atom and the marker agree on the nonce. See adoptCleared.
+const clearedKey = (id: string) => `appCleared:${id}`
 const APP_NAME = /^[a-z0-9-]{1,40}$/
 const APP_TTL = 14 * 24 * 3_600_000
 // Read once more only to delete it: the per-profile setting the per-session wish replaced.
@@ -43,7 +77,7 @@ const SLOTS_KEY = 'callSignSlots'
 let slotChain: Promise<unknown> = Promise.resolve()
 
 // The app bridge: one server per session, started by /console app.
-type App = { port?: number; token: string; key: string; stop: () => Promise<unknown>; stateFile: string; httpOk?: boolean; name?: string; profile?: string; tokenFile?: string; ended?: Promise<void> }
+type App = { port?: number; token: string; key: string; stop: () => Promise<unknown>; stateFile: string; httpOk?: boolean; name?: string; profile?: string; tokenFile?: string; ended?: Promise<void>; looked?: boolean }
 let app: App | undefined
 // What the app shows about Flight itself: is a turn running, is it waiting on a question at the terminal.
 let flightBusy = false
@@ -113,8 +147,8 @@ const FRONT = /^[a-z0-9][a-z0-9_-]{0,63}$/i
 
 const USAGE = [
   'Usage:',
-  '  /console staff <front> [--project <p>] [--name <label>] [--model haiku|sonnet|opus|fable] [--effort low|medium|high|xhigh|max] [--budget <n>] [--cwd <dir>]',
-  '  /console retune <call-sign> <model|-> [<effort>]',
+  '  /console staff <front> [--project <p>] [--name <label>] [--model <alias|alias@generation|full id>] [--effort low|medium|high|xhigh|max] [--budget <n>] [--cwd <dir>]',
+  '  /console retune <call-sign> <alias|alias@generation|full id|-> [<effort>]    (a model: opus, opus@5, or a full id; - keeps it)',
   '  /console list',
   '  /console call <call-sign> <message>',
   '  /console app [name|stop]            (start this session\'s Mission Control App on 127.0.0.1 under a name, or stop it)',
@@ -122,8 +156,8 @@ const USAGE = [
   '  /console dismiss <call-sign>         (ends it with nothing written: a test, or no work done)',
   '  /console answer <n|text>[ | <n|text>] (answers the question Flight sent to the app, from the Mac)',
   '  /console answer <id> <n|text>       (answers that open question wherever it waits, and tells its Controller)',
-  '  /console poll                       (lists the Controllers\' open questions, which Flight asks you, and their to-dos)',
-  '  /console done <id>                  (checks off a to-do a Controller left for you, and tells that Controller)',
+  '  /console poll                       (lists the Controllers\' open questions and to-dos: the founder\'s, which Flight asks, and Flight\'s own engineering items)',
+  '  /console done <id>                  (checks off a to-do a Controller left, and tells that Controller; Flight closes only one addressed to Flight)',
   '  /console dismiss-gate <id>          (closes a question or to-do that no longer matters, and tells its Controller to drop it)',
   '  /console tell <id>                  (sends a closed item\'s outcome to its Controller if it was not told; idempotent: already told answers so)',
   '  /console workflows [on|off]          (lets Controllers run sized, readable Workflow scripts within their budget; off by default)',
@@ -239,6 +273,7 @@ export const register: Register = on => {
     })
     await step('app.supervise', async () => {
       await pruneApps($).catch((err: unknown) => log($, 'session.start', 'app.prune', `failed: ${String(err).slice(0, 160)}`))
+      await adoptCleared($).catch((err: unknown) => log($, 'session.start', 'app.adopt', `failed: ${String(err).slice(0, 160)}`))
       if (await wantedApp($)) void superviseApp($).catch(() => undefined)
     })
     await step('tool.register', () => $.tool.register({
@@ -252,9 +287,25 @@ export const register: Register = on => {
   // Leaving the session ends its app for good; a /clear or a resume goes on in this process, so the app stays.
   on('session.end', async ($, e, next) => {
     if (e.reason === 'prompt_input_exit' || e.reason === 'logout' || e.reason === 'other') {
-      // Only this session's own end: a Controller's background session ends with its own id.
+      // Only this session's own end: a Controller's background session ends with its own id. After a /clear
+      // with no turn since, the process id is the new one while appSession is still the old one: both go.
+      const current = await $.session.id().catch(() => undefined)
+      if (e.sessionId === appSession || e.sessionId === current) {
+        for (const id of new Set([appSession, e.sessionId])) {
+          if (id === undefined) continue
+          await $.store.delete(appKey(id)).catch(() => undefined)
+          await $.store.delete(clearedKey(id)).catch(() => undefined)
+        }
+      }
+    } else if (e.reason === 'clear') {
+      // The new id is not known yet; the marker says which wish to move once it is, and when the clear was.
       const id = appSession ?? (await $.session.id().catch(() => undefined))
-      if (e.sessionId === id) await $.store.delete(appKey(id)).catch(() => undefined)
+      if (id !== undefined && e.sessionId === id && (await $.store.get(appKey(id)).catch(() => undefined)) !== undefined) {
+        const clearedAt = await $.clock.now().catch(() => Date.now())
+        const nonce = hex(16)
+        await $.store.set(clearedKey(id), { at: new Date(clearedAt).toISOString(), clearedAt, root: await $.session.root().catch(() => ''), nonce }).catch(() => undefined)
+        await update($, appCleared, () => ({ from: id, nonce })).catch(() => undefined)
+      }
     }
     return next(e)
   })
@@ -308,7 +359,11 @@ export const register: Register = on => {
     const { clone, worktrees } = await guardScope($, c, JSON.stringify(e.input ?? {}), start)
     const room = e.tool === 'Workflow' && role.kind === 'controller' && (await $.store.get(WORKFLOWS).catch(() => false)) === true ? workflowRoom(c, await $.agent.list()) : undefined
     // A workflow whose call has no id could not be told apart from another's, so its agents could not be guarded.
-    const why = toolRefusal(role.kind, e.tool, e.input, c.protectedBranches, c.cwd, clone, start, worktrees, room) ??
+    // A tool other than Bash reads a relative path from the folder the fleet follows the agent's shell to.
+    const base = start ?? (e.tool === 'Bash' ? undefined : trackedDir(e.agentId))
+    // A Bash line is not pinned by where the shell is (a bare repo call is refused or rewritten above), but a relative word on it is read from there.
+    const shellDir = e.tool === 'Bash' && start === undefined ? trackedDir(e.agentId) : undefined
+    const why = (await judgedOnDisk(landsAt($), resolve => toolRefusal(role.kind, e.tool, e.input, c.protectedBranches, c.cwd, clone, base, worktrees, room, resolve, shellDir))) ??
       (room !== undefined && !e.tool_use_id ? 'This Workflow call has no id the guard can follow its agents by, so it is refused.' : undefined)
     // An admitted workflow is remembered by its tool call, so each agent it starts is known as this Controller's.
     if (!why && room !== undefined) {
@@ -340,7 +395,7 @@ export const register: Register = on => {
     if (dir !== undefined && /^\/[A-Za-z0-9._\/+@-]*$/.test(dir) && unpinnedGitGh(e.command)) {
       const command = `cd ${dir} && ${e.command}`
       const { clone, worktrees } = await guardScope($, c, command, dir)
-      const why = toolRefusal(role.kind, 'Bash', { command }, c.protectedBranches, c.cwd, clone, undefined, worktrees)
+      const why = await judgedOnDisk(landsAt($), resolve => toolRefusal(role.kind, 'Bash', { command }, c.protectedBranches, c.cwd, clone, undefined, worktrees, undefined, resolve))
       if (why) {
         await log($, 'guard', c.callSign, `${role.kind} Bash denied: ${why}`)
         return { deny: why }
@@ -368,7 +423,9 @@ export const register: Register = on => {
     }
   }).catch(($, e, next) => (next.called ? next(e) : { deny: 'the fleet guard could not judge this call; run it again' }))
 
-  // The back-room budget, and Controllers staffed only through the console.
+  // The back-room budget, and Controllers staffed only through the console. A spawn that passes with no budget to keep (the
+  // session's own, or one under an agent no Controller owns) is noted for the Agents tab once it went through; the note
+  // reads the result and returns it as it came.
   on('agent.spawn', async ($, e, next) => {
     if (e.subagentType === `mission-fleet:${CONTROLLER_TYPE}` && next.origin.plugin !== 'mission-fleet') {
       return { deny: 'Controllers are staffed only through /console staff.' }
@@ -413,7 +470,7 @@ export const register: Register = on => {
       if (started.agentId) keepUnguarded(started.agentId)
       return started
     }
-    if (!e.parentAgentId) return next(e)
+    if (!e.parentAgentId) return notedSpawn($, e, await next(e))
     const role = await roleOf($, e.parentAgentId)
     if (!role) {
       // An agent the fleet cannot place and the engine does not list (a retried workflow agent, say) starts nothing while a Controller's workflow runs.
@@ -421,7 +478,7 @@ export const register: Register = on => {
         await log($, 'guard', 'unplaced', `spawn denied under agent ${e.parentAgentId} while a Controller workflow runs`)
         return { deny: 'An agent the fleet cannot place starts no agent while a Controller\'s workflow runs.' }
       }
-      return next(e)
+      return notedSpawn($, e, await next(e))
     }
     const c = role.console
     const live = liveBackRoom(await $.agent.list(), c) + workflowHeld(c)
@@ -593,17 +650,18 @@ export const register: Register = on => {
     const { args, code } = splitRelayCode(raw)
     const fromApp = spendRelayCode(relayCodes, code, args, Date.now())
     if (code && !fromApp) return { result: 'That app code is unknown, used or expired (a later answer from the app replaces an earlier one); send it again from the app if it still matters.', isError: true }
-    return { result: await runConsole($, args, fromApp) }
+    // A call that carries an app code is the app's op passed on by Flight: the one tool call that is evidence of the founder's word.
+    return { result: await runConsole($, args, fromApp, fromApp) }
   }).catch(() => ({ result: FAILED, isError: true }))
 }
 
-async function runConsole($: EngineInterface, args: string, fromPerson: boolean): Promise<string> {
+async function runConsole($: EngineInterface, args: string, fromPerson: boolean, relayed = false): Promise<string> {
   // An answer is free text, so it is taken whole, before flag parsing could read words of it as flags.
   // An answer by id may also come from Flight's tool, passing on an answer given in chat.
   if (/^\s*answer\b/i.test(args)) {
     const rest = args.replace(/^\s*answer\s*/i, '')
     const [, first = '', text = ''] = /^(\S*)\s*([\s\S]*)$/.exec(rest.trim()) ?? []
-    if (POLL_ID.test(first)) return answerById($, first.toUpperCase(), text, fromPerson)
+    if (POLL_ID.test(first)) return answerById($, first.toUpperCase(), text, fromPerson, relayed)
     if (!fromPerson) return "Flight's questions are the founder's to answer: type /console answer yourself, or use the app."
     return answerAsk($, rest)
   }
@@ -622,7 +680,7 @@ async function runConsole($: EngineInterface, args: string, fromPerson: boolean)
     return fleet
       .map(c => {
         const a = agents.find(x => x.id === c.agentId)
-        const state = c.status === 'staffed' ? (a?.status ?? 'unknown') : c.status
+        const state = listState(c, agents)
         const ran = c.applied ? `ran ${c.applied}` : c.model
         return `${c.callSign.padEnd(14)} ${state}  ${ran}  ${a?.type ?? '-'}  ${c.project ? `${c.front}/${c.project}` : c.front}  agent ${c.agentId}`
       })
@@ -632,7 +690,7 @@ async function runConsole($: EngineInterface, args: string, fromPerson: boolean)
   if (verb === 'call') {
     const [sign, ...words] = rest
     const text = free ? free.text : words.join(' ')
-    const c = fleet.find(x => x.callSign === callSignOf(sign ?? '') && x.status === 'staffed')
+    const c = fleet.find(x => x.callSign === callSignOf(sign ?? '') && holdsSeat(x))
     if (!c) return `No staffed console ${sign ?? ''}. /console list shows the fleet.`
     if (text === '') return USAGE
     const sent = await $.session.send({ to: { agentId: c.agentId }, text })
@@ -644,15 +702,17 @@ async function runConsole($: EngineInterface, args: string, fromPerson: boolean)
 
   if (verb === 'retune') {
     const [sign, model, effort] = rest
-    const c = fleet.find(x => x.callSign === callSignOf(sign ?? '') && x.status === 'staffed')
+    const c = fleet.find(x => x.callSign === callSignOf(sign ?? '') && holdsSeat(x))
     if (!c) return `No staffed console ${sign ?? ''}. /console list shows the fleet.`
-    if (!model || (model !== '-' && !(model in MODEL_IDS))) return `retune needs a model (${MODEL_LIST}, or - to keep it) and optionally an effort.\n${USAGE}`
+    if (!model) return `retune needs a model, or - to keep it. Allowed: ${modelForms()}.\n${USAGE}`
+    const picked = model === '-' ? undefined : resolveModel(model)
+    if (picked && 'error' in picked) return picked.error
     if (effort !== undefined && !(EFFORTS as readonly string[]).includes(effort)) return `effort must be one of ${EFFORTS.join(', ')}.`
     const tune = {
-      ...(model === '-' ? (c.tune?.model ? { model: c.tune.model } : {}) : { model: MODEL_IDS[model] }),
+      ...(picked ? { model: picked.id } : c.tune?.model ? { model: c.tune.model } : {}),
       ...(effort ? { effort } : c.tune?.effort ? { effort: c.tune.effort } : {}),
     }
-    await update($, consoles, list => list.map(x => (x.callSign === c.callSign ? { ...x, tune } : x)))
+    await update($, consoles, list => list.map(x => (x.agentId === c.agentId && x.callSign === c.callSign ? { ...x, tune } : x)))
     const label = `${tune.model ?? 'its model'} ${tune.effort ?? 'its effort'}`
     await log($, 'retune', c.callSign, label)
     return `${c.callSign} retuned to ${label}, from its next model request. /console list shows what its last request ran on.`
@@ -682,12 +742,20 @@ async function runConsole($: EngineInterface, args: string, fromPerson: boolean)
     const open = all.filter(p => p.state === 'open')
     const replaced = all.filter(p => p.state === 'superseded').slice(-3)
     const lines: string[] = []
-    for (const p of open) {
+    const listed = (p: PollItem) => {
       lines.push(`${p.id}  ${p.from}${p.urgent ? ' (urgent)' : ''}  ${p.kind}: ${p.title}${p.targets?.length ? `  (tells: ${p.targets.join(', ')})` : ''}`)
       if (p.kind !== 'todo') optionsOf(p).forEach((o, k) => lines.push(`      ${k + 1}) ${o.label}${o.does ? ` - ${o.does}` : ''}`))
     }
-    if (lines.length === 0) lines.push('Nothing is waiting on the founder.')
+    // The founder's items and Flight's own, apart: an engineering item never waits on the founder.
+    const forFounder = open.filter(p => routeOf(p) === 'founder')
+    const forFlight = open.filter(p => routeOf(p) === 'engineering')
+    forFounder.forEach(listed)
+    if (forFounder.length === 0) lines.push('Nothing is waiting on the founder.')
     else lines.push('', 'Flight asks each question as its own, in the app and here; check off a to-do with /console done <id>.')
+    if (forFlight.length) {
+      lines.push('', 'For Flight (engineering, decided without the founder): answer a question with /console answer <id> <n|text>, close a to-do it ran with /console done <id>.')
+      forFlight.forEach(listed)
+    }
     const untold = all.filter(p => isClosed(p) && !p.outcomeToldAt && p.kind !== 'advisory' && Date.now() - Date.parse(p.decidedAt ?? p.at) <= REPEAT_WINDOW)
     if (untold.length) lines.push('', ...untold.map(p => `closed, ${p.from} not yet told: ${p.id} ${p.title.slice(0, 100)}`), '/console tell <id> sends it.')
     if (replaced.length) lines.push('', 'Recently replaced by a newer report:', ...replaced.map(p => `  ${p.id}  ${p.from}: ${p.title.slice(0, 100)}`))
@@ -718,7 +786,7 @@ async function runConsole($: EngineInterface, args: string, fromPerson: boolean)
   }
 
   if (verb === 'done') {
-    if (!fromPerson) return 'A to-do is the founder\'s to check off: type /console done <id> yourself, or use the app.'
+    if (!fromPerson) return flightDone($, rest[0] ?? '')
     return checkOff($, rest[0] ?? '')
   }
 
@@ -728,7 +796,7 @@ async function runConsole($: EngineInterface, args: string, fromPerson: boolean)
   }
 
   if (verb === 'stand-down' || verb === 'dismiss') {
-    const c = fleet.find(x => x.callSign === callSignOf(rest[0] ?? '') && x.status === 'staffed')
+    const c = fleet.find(x => x.callSign === callSignOf(rest[0] ?? '') && holdsSeat(x))
     if (!c) return `No staffed console ${rest[0] ?? ''}.`
     const text = verb === 'dismiss'
       ? 'Dismissed by Flight: stop now. Write nothing to any file, make no git calls, and reply with one line: dismissed.'
@@ -738,7 +806,7 @@ async function runConsole($: EngineInterface, args: string, fromPerson: boolean)
       await log($, verb, c.callSign, `refused: ${sent.reason}`)
       return `${verb === 'dismiss' ? 'Dismissal' : 'Stand-down'} to ${c.callSign} not delivered: ${sent.reason}. It is still listed as staffed.`
     }
-    await update($, consoles, list => list.map(x => (x.callSign === c.callSign ? { ...x, status: 'stood-down' as const } : x)))
+    await update($, consoles, list => list.map(x => (x.agentId === c.agentId && x.callSign === c.callSign ? { ...x, status: 'stood-down' as const } : x)))
     await log($, verb, c.callSign, verb === 'dismiss' ? 'dismissed, nothing written' : 'handoff requested')
     return verb === 'dismiss' ? `${c.callSign} dismissed; nothing is written.` : `${c.callSign}: handoff requested; it stands down once the handoff is written.`
   }
@@ -841,7 +909,39 @@ async function guardScope($: EngineInterface, c: Console, text: string, start: s
   return { clone, worktrees }
 }
 
-const ACTIVE_STATUS = new Set(['pending', 'running', 'waiting'])
+/** The prefix the engine puts before a refusal from `$.fs.stat`: `<plugin>: $.fs.stat: `, as in `mission-fleet: $.fs.stat: ENOENT /a/b`. */
+const STAT_REFUSAL_PREFIX = /^[^:]*: \$\.fs\.stat: /
+
+/** True for the engine's answer that a path is not there: its `ENOENT`, or `ENOTDIR` when a folder on the way is a file. */
+function isNotThere(error: unknown): boolean {
+  const code = (error as { code?: unknown } | undefined)?.code
+  if (typeof code === 'string') return code === 'ENOENT' || code === 'ENOTDIR'
+  // The engine rejects with a HooksError that carries no code; its message is the engine's prefix, then the answer.
+  // The answer counts only when it opens with the errno, so a message that names a path holding the word (a folder
+  // called ENOENT, refused with EACCES) is not one.
+  const message = String((error as { message?: unknown } | undefined)?.message ?? error)
+  return /^(ENOENT|ENOTDIR)\b/.test(message.replace(STAT_REFUSAL_PREFIX, ''))
+}
+
+/**
+ * Where the engine says a path lands (every link followed), or undefined when the engine answers that it leads nowhere:
+ * `$.fs.stat` rejects `ENOENT` for a missing path, resolves without a `realPath` for a link whose target is gone, and
+ * rejects with the OS's errno for anything else. Any other failure, and an answer with no place for a path that is
+ * there, throw: the contract cannot tell a path it would not answer (a refusal, a hook above withholding it) from one that
+ * is not there by anything but that code, so the guard reads those as unanswered and refuses.
+ */
+const landsAt = ($: EngineInterface) => async (path: string): Promise<string | undefined> => {
+  let stat
+  try {
+    stat = await $.fs.stat(path, { resolve: true })
+  } catch (error) {
+    if (isNotThere(error)) return undefined
+    throw error
+  }
+  if (stat.realPath !== undefined) return stat.realPath
+  if (stat.isLink && stat.kind === 'other') return undefined
+  throw new Error(`the engine gave no place for ${path}`)
+}
 
 /**
  * Who an agent is in the fleet, read live from the engine's own parent chain:
@@ -853,22 +953,8 @@ async function roleOf($: EngineInterface, agentId: string): Promise<Role | undef
   const fleet = await read($, consoles)
   if (fleet.length === 0) return undefined
   const agents = await $.agent.list()
-  const byId = new Map(agents.map(a => [a.id, a]))
   const recorded = new Map((await read($, lineage)).map(l => [l.agentId, l.parentId]))
-  const consoleOf = (id: string) => {
-    const byAgent = fleet.find(c => c.agentId !== '' && c.agentId === id)
-    if (byAgent) return byAgent
-    // While staffing, before its id is written: only an agent Flight's own loop started, under the reserved name.
-    const a = byId.get(id)
-    return a && a.parentId === undefined && a.name ? fleet.find(c => c.status === 'staffing' && c.agentId === '' && c.name === a.name) : undefined
-  }
-  let cursor: string | undefined = agentId
-  for (let depth = 0; cursor !== undefined && depth < 32; depth++) {
-    const owner = consoleOf(cursor)
-    if (owner) return { kind: depth === 0 ? 'controller' : 'back room', console: owner }
-    cursor = byId.get(cursor)?.parentId ?? recorded.get(cursor)
-  }
-  return undefined
+  return placeAgent(agents, fleet, recorded, agentId)
 }
 
 /** Active agents beneath a console's Controller, at any depth. */
@@ -889,7 +975,7 @@ function liveBackRoom(agents: { id: string; parentId?: string; name?: string; st
 }
 
 async function tunedConsole($: EngineInterface, agentId: string): Promise<Console | undefined> {
-  return (await read($, consoles)).find(c => c.agentId === agentId && c.status === 'staffed')
+  return (await read($, consoles)).find(c => c.agentId === agentId && holdsSeat(c))
 }
 
 async function markApplied($: EngineInterface, c: Console, applied: string) {
@@ -968,11 +1054,24 @@ function keepSlots($: EngineInterface): Promise<Slots> {
   return run
 }
 
+/**
+ * How the protection read makes a process call on the host: by argument vector, in the directory given, within the
+ * time given. A call that cannot start, outlasts its time or answers in no shape reads as failed, never as an answer.
+ */
+const runsOn = ($: EngineInterface): ProtectionRun => async (c, cwd) => {
+  try {
+    return replyOf(await $.process.run(c.argv, { cwd, timeoutMs: c.timeoutMs, ...(c.env ? { env: c.env } : {}) }))
+  } catch (err) {
+    return { failed: String(err instanceof Error ? err.message : err) }
+  }
+}
+
 async function staff($: EngineInterface, front: string | undefined, flags: Record<string, string>): Promise<string> {
   if (!front) return USAGE
   const project = flags.project
   if (!FRONT.test(front) || (project !== undefined && !FRONT.test(project))) return `"${project ?? front}" is not a front or project name (letters, digits, - and _ only).`
-  if (flags.model && !(flags.model in MODEL_IDS)) return `--model must be one of ${MODEL_LIST}.`
+  const picked = flags.model ? resolveModel(flags.model) : undefined
+  if (picked && 'error' in picked) return `--model: ${picked.error}`
   if (flags.effort && !(EFFORTS as readonly string[]).includes(flags.effort)) return `--effort must be one of ${EFFORTS.join(', ')}.`
   const budget = flags.budget === undefined ? DEFAULT_BUDGET : /^\d{1,2}$/.test(flags.budget) ? Number(flags.budget) : NaN
   if (!(budget >= 0 && budget <= 20)) return '--budget must be a whole number from 0 to 20.'
@@ -1004,40 +1103,75 @@ async function staff($: EngineInterface, front: string | undefined, flags: Recor
 
   // Choose and reserve the call sign inside the state write, so two overlapping staff calls cannot take one sign.
   // A sign is taken while a live console holds it, and for good once a console of another scope has had it.
+  // A stood-down record of this scope stays while the engine lists its agent, ended or not, because a message may resume an
+  // ended one and it must still be guarded as a Controller; it holds its sign only while the agent has not ended. Once the
+  // agent has left the list the record is dropped here. The list is read live and only when such a record exists. An
+  // unreadable list counts as unread: every record is kept and holds its sign. A record whose agent is missing from this
+  // snapshot is dropped, so the snapshot is taken just before the write.
+  let listFailed = false
+  const agentsSeen = (await read($, consoles)).some(c => stoodDownOf(c, front, project))
+    ? await $.agent.list().catch(() => {
+      listFailed = true
+      return undefined
+    })
+    : undefined
   let holder: Console | undefined
   let foreign = false
+  let running: Console | undefined
   await update($, consoles, list => {
-    const live = list.filter(c => c.status === 'staffed' || c.status === 'staffing')
-    const elsewhere = new Set(list.filter(c => c.front !== front || c.project !== project).map(c => c.callSign))
-    callSign = freeSign(scope, label, new Set([...live.map(c => c.callSign), ...elsewhere]))
+    const kept = withoutGone(list, front, project, agentsSeen)
+    const live = kept.filter(isLive)
+    const elsewhere = new Set(kept.filter(c => c.front !== front || c.project !== project).map(c => c.callSign))
+    callSign = freeSign(scope, label, signsTaken(kept, front, project, agentsSeen))
     foreign = elsewhere.has(callSign)
     holder = live.find(c => c.callSign === callSign)
-    if (foreign || holder) return list
+    running = kept.find(c => stoodDownOf(c, front, project) && c.callSign === callSign && claimsSign(c, agentsSeen))
+    if (foreign || holder || running) return list
     name = `console-${callSign.toLowerCase()}`
     siblings = live.filter(c => c.front === front && c.project === project).map(c => c.callSign)
     const reserved: Console = {
       callSign, front, ...(project ? { project } : {}), name, agentId: '', cwd, budget,
       protectedBranches: [...new Set(spokes.flatMap(x => protectedFromSpoke(x.base)))], cloneHome, cloneFronts,
-      model: flags.model ?? 'default', ...(flags.effort ? { tune: { effort: flags.effort } } : {}), staffedAt: new Date().toISOString(), status: 'staffing',
+      model: picked && !picked.bare ? picked.id : flags.model ?? 'default', ...(flags.effort ? { tune: { effort: flags.effort } } : {}), staffedAt: new Date().toISOString(), status: 'staffing',
     }
-    return [...list.filter(c => c.callSign !== callSign), reserved]
+    // A stood-down record of an ended agent that is still listed stays beside it under the same call sign, for its guard.
+    return [...kept, reserved]
   })
+  if (listFailed) await log($, 'staff', callSign, 'agent list not read: stood-down records kept, their signs held')
   if (foreign) return `${callSign} already names a console of another front or project; pick another label.`
   if (holder) return `${callSign} is already ${holder.status} (agent ${holder.agentId || 'starting'}). Use /console call ${callSign} <message>.`
+  if (running) return `${callSign} is stood down but its agent ${running.agentId} still runs, and stays guarded as a Controller. Pick another label; this one frees when that agent ends, once it finishes its handoff or is stopped.`
   const mark = label ?? (callSign === callSignOf(scope) ? undefined : callSign.slice(callSignOf(scope).length + 1))
   // Its colour in the app: the one it had before, unless a console staffed earlier holds it.
   await keepSlots($).catch((err: unknown) => log($, 'slots', callSign, `not kept: ${String(err).slice(0, 120)}`))
 
-  const release = () => update($, consoles, list => list.filter(c => !(c.callSign === callSign && c.status === 'staffing')))
+  const release = () => update($, consoles, list => list.filter(c => !(c.callSign === callSign && isStaffing(c))))
+  // Whether the server protects each base the guard keeps a Controller off. Warn only: it never refuses, and every
+  // failure reads as an unknown finding. Read on every staffing, so a restaffed console meets a protection removed since.
+  // Read before the spawn's try, and caught here, so a failure of the check can never reach release-and-throw.
+  let risks: string[]
+  try {
+    // A spoke path names its repo in a risk line only when it is plain; one that is not is skipped, and its text goes to the audit log.
+    const { dirs, skipped, lines } = usableDirs(spokes.map(x => ({ cwd: `${root}/${x.path}`, label: x.path, branches: protectedFromSpoke(x.base) })))
+    for (const label of skipped) await log($, 'protection', callSign, `spoke path not checked, its label is not plain: ${label}`).catch(() => undefined)
+    const found = await checkBases(runsOn($), dirs)
+    risks = [...lines, ...riskLines(found)]
+    // What the remote or the process said goes to the audit log only, one line per finding; the order carries fixed phrases.
+    for (const f of found) await log($, 'protection', callSign, `${f.repo} ${f.branch} ${f.status}${f.raw ? `: ${f.raw}` : ''}`).catch(() => undefined)
+  } catch {
+    // A backstop only: checkBases and runsOn catch each call themselves, so nothing is expected to reach here.
+    risks = [CHECK_FAILED_LINE]
+  }
   let spawned: Awaited<ReturnType<EngineInterface['agent']['spawn']>>
   try {
     spawned = await $.agent.spawn({
-      prompt: staffingOrder({ front, ...(project ? { project } : {}), callSign, ...(mark ? { label: mark } : {}), siblings, root, hub, spokes: spokes.map(x => x.file), cwd, budget, progress: `${frontDir}/progress.md`, clone: { home: cloneHome, fronts: cloneFronts } }),
+      prompt: staffingOrder({ front, ...(project ? { project } : {}), callSign, ...(mark ? { label: mark } : {}), siblings, root, hub, spokes: spokes.map(x => x.file), cwd, budget, progress: `${frontDir}/progress.md`, clone: { home: cloneHome, fronts: cloneFronts }, risks }),
       description: `${callSign} console`,
       subagentType: `mission-fleet:${CONTROLLER_TYPE}`,
       name,
       cwd,
-      ...(flags.model ? { model: flags.model } : {}),
+      // A bare alias goes to the engine as the alias, which picks its own id; every other form goes as the resolved id.
+      ...(picked ? { model: picked.bare ? flags.model : picked.id } : {}),
     })
   } catch (err) {
     await release()
@@ -1052,7 +1186,7 @@ async function staff($: EngineInterface, front: string | undefined, flags: Recor
 
   const agentId = spawned.agentId
   await update($, consoles, list =>
-    list.map(c => (c.callSign === callSign && c.status === 'staffing' ? { ...c, agentId, model: spawned.model, status: 'staffed' as const } : c)),
+    list.map(c => (c.callSign === callSign && isStaffing(c) ? { ...c, agentId, model: spawned.model, status: 'staffed' as const } : c)),
   )
   // Its shell starts in the console's directory.
   rememberShell(agentId, cwd)
@@ -1060,7 +1194,7 @@ async function staff($: EngineInterface, front: string | undefined, flags: Recor
   // What waited while no console held this call sign: its front's held advisories.
   const handed = await deliverHeld($, { callSign, front, agentId })
   const said = handed === undefined ? '' : handed ? ' It was handed the advisories held for its front.' : ' The advisories held for its front did not reach it; they stay held.'
-  return `${callSign} staffed as ${name} (agent ${agentId}, ${spawned.model}) in ${cwd}. Its first status check arrives when it finishes reading the hub.${said}`
+  return `${callSign} staffed as ${name} (agent ${agentId}, ${spawned.model}) in ${cwd}. Its first status check arrives when it finishes reading the hub.${said}${riskReply(risks)}`
 }
 
 /**
@@ -1125,9 +1259,13 @@ async function recordReport($: EngineInterface, agentId: string, answer: string)
   const items: Omit<PollItem, 'id'>[] = []
   const at = new Date().toISOString()
   const base = { at, from: c.callSign, agentId, detail: answer.trim(), state: 'open' as const }
-  if (report.decisions) for (const d of report.decisions) items.push({ ...base, kind: 'question', title: d.question, ...(d.options.length ? { options: d.options } : {}), ...(d.urgent ? { urgent: true as const } : {}) })
+  // Each question and to-do carries who reads it. A legacy blocked line and an advisory carry none, and read as the founder's.
+  if (report.decisions) for (const d of report.decisions) items.push({ ...base, kind: 'question', title: d.question, ...(d.options.length ? { options: d.options } : {}), ...(d.urgent ? { urgent: true as const } : {}), audience: decisionAudience(d) })
   else if (report.todos === undefined && report.notes === undefined && !isNothing(report.blocked)) items.push({ ...base, kind: 'gate', title: report.blocked ?? '' })
-  for (const t of report.todos ?? []) items.push({ ...base, kind: 'todo', title: t })
+  for (const t of report.todos ?? []) {
+    const to = todoAudience(t)
+    items.push({ ...base, kind: 'todo', title: to.text, audience: to.audience })
+  }
   if (!isNothing(report.contract)) {
     const root = await findRoot($)
     const maps: { front: string; text: string }[] = []
@@ -1155,21 +1293,39 @@ async function recordReport($: EngineInterface, agentId: string, answer: string)
   let fresh: PollItem[] = []
   let replaced: PollItem[] = []
   let repeats: { title: string; old: PollItem }[] = []
+  let rerouted: { id: string; from: string; to: string }[] = []
+  let raisedFresh = new Set<string>()
   const now = Date.now()
   await update($, poll, list => {
     const mine = (p: PollItem) => p.state === 'open' && p.from === c.callSign
+    rerouted = []
+    raisedFresh = new Set()
     // A question Flight is asking right now keeps its words: the founder's answer to it wins.
     const kept = list.map(p => {
+      // A repeated to-do is raised to the founder by a founder line, as a question is, and never lowered.
+      if (mine(p) && p.kind === 'todo') {
+        const same = items.find(i => i.kind === 'todo' && sameItem(i, p))
+        const to = same?.audience === undefined ? routeOf(p) : audienceAfterRelist(p, same.audience)
+        if (to === routeOf(p)) return p
+        rerouted.push({ id: p.id, from: routeOf(p), to })
+        return { ...p, audience: to }
+      }
       if (!mine(p) || !ASKED(p) || onScreen.has(p.id.toLowerCase())) return p
       const again = items.find(i => sameItem(i, p))
       if (again) {
         const options = again.options && JSON.stringify(again.options) !== JSON.stringify(p.options ?? []) ? { options: again.options } : {}
         const urgent = again.urgent && !p.urgent ? { urgent: true as const } : {}
-        return Object.keys(options).length || Object.keys(urgent).length ? { ...p, ...options, ...urgent } : p
+        // An item the founder reads stays the founder's however the new line is marked; a founder line raises an engineering one.
+        const raised = again.audience === undefined ? routeOf(p) : audienceAfterRelist(p, again.audience)
+        const audience = raised !== routeOf(p) ? { audience: raised } : {}
+        if (raised !== routeOf(p)) rerouted.push({ id: p.id, from: routeOf(p), to: raised })
+        return Object.keys(options).length || Object.keys(urgent).length || Object.keys(audience).length ? { ...p, ...options, ...urgent, ...audience } : p
       }
       return replacing && replaces(p) ? { ...p, state: 'superseded' as const } : p
     })
     replaced = kept.filter((p, k) => p.state === 'superseded' && list[k]?.state === 'open')
+    // A reworded question is a new item, so when this report replaces a question the founder read, every new question it files is the founder's.
+    const raiseAll = replaced.some(p => routeOf(p) === 'founder')
     // A to-do repeating an open one from this Controller is left out; the open one stays.
     const todos = items.filter(i => i.kind === 'todo')
     const isNew = newTodos(kept.filter(p => mine(p) && p.kind === 'todo').map(p => p.title), todos.map(i => i.title))
@@ -1182,10 +1338,17 @@ async function recordReport($: EngineInterface, agentId: string, answer: string)
         if (old) repeats.push({ title: i.title, old })
         return !old
       })
-      .map((i, k) => ({ ...i, id: pollId(i.from, first + k) }))
+      .map((i, k) => {
+        const id = pollId(i.from, first + k)
+        const raise = raiseAll && i.kind === 'question' && routeOf(i) !== 'founder'
+        if (raise) raisedFresh.add(id)
+        return { ...i, id, ...(raise ? { audience: 'founder' as const } : {}) }
+      })
     return [...kept, ...fresh].slice(-200)
   })
   for (const p of replaced) await log($, 'replaced', p.id, `${c.callSign}: no longer asked`)
+  // A re-listed line that raises an item to the founder: the old route and the new.
+  for (const r of rerouted) await log($, 'route', r.id, `${r.to} (was ${r.from})`)
   // This hook has returned, so a send from here is refused under auto mode (MC-118): the outcome rides a tell relayed to Flight.
   const relayed = new Set<string>()
   for (const r of repeats) {
@@ -1196,13 +1359,18 @@ async function recordReport($: EngineInterface, agentId: string, answer: string)
     }
     await log($, 'repeat', r.old.id, `${c.callSign}: ${r.title.slice(0, 100)}${tell ? '; relayed tell' : ''}`)
   }
-  for (const i of fresh) await log($, i.kind === 'todo' ? 'todo' : 'asked', i.id, `${c.callSign} ${i.kind}: ${i.title.slice(0, 120)}`)
-  const asked = fresh.filter(i => i.kind !== 'todo')
-  const todos = fresh.filter(i => i.kind === 'todo')
+  for (const i of fresh) {
+    await log($, i.kind === 'todo' ? 'todo' : 'asked', i.id, `${c.callSign} ${i.kind}: ${i.title.slice(0, 120)}`)
+    // One line per routed item: who reads it.
+    await log($, 'route', i.id, raisedFresh.has(i.id) ? 'founder (was engineering)' : routeOf(i))
+  }
+  // Only what is the founder's alerts the founder; an engineering item is Flight's alone.
+  const asked = fresh.filter(i => i.kind !== 'todo' && routeOf(i) === 'founder')
+  const todos = fresh.filter(i => i.kind === 'todo' && routeOf(i) === 'founder')
   // The alert names the call sign and a count, never the Controller's words.
   if (asked.length) await alert($, `${c.callSign} asks you ${asked.length === 1 ? 'a question' : `${asked.length} questions`}${asked.some(i => i.urgent) ? ' (urgent)' : ''}: Flight asks ${asked.length === 1 ? 'it' : 'them'} in the app and at the Mac.`)
   if (todos.length) await alert($, `${c.callSign} left you ${todos.length === 1 ? 'a to-do' : `${todos.length} to-dos`}: see the app's Flight tab, or /console poll.`)
-  if (asked.length) await askQueue($).catch((err: unknown) => log($, 'ask', c.callSign, `not put to Flight: ${String(err).slice(0, 160)}`))
+  if (fresh.some(i => i.kind !== 'todo' || routeOf(i) === 'engineering')) await askQueue($).catch((err: unknown) => log($, 'ask', c.callSign, `not put to Flight: ${String(err).slice(0, 160)}`))
 }
 
 /** Questions put to Flight one batch at a time; a call while one is being put runs again once it is done. */
@@ -1225,15 +1393,22 @@ async function askQueue($: EngineInterface): Promise<void> {
   putting = true
   try {
     const now = Date.now()
-    const batch = nextAsks(await read($, poll), now, await read($, consoles))
+    const items = await read($, poll)
+    const seats = await read($, consoles)
+    // Two kinds of item reach Flight: engineering ones it decides or runs itself, and the founder's, which it asks.
+    const decide = nextForFlight(items, now, seats)
+    const asking = nextAsks(items, now, seats)
+    const batch = [...asking, ...decide]
     if (!batch.length) return
+    // The founder's question comes first and alone says "before anything else": engineering work waits until it is asked.
+    const text = [asking.length ? askPrompt(asking) : '', decide.length ? decidePrompt(decide) : ''].filter(Boolean).join('\n\n')
     const ids = new Set(batch.map(p => p.id))
     const at = new Date(now).toISOString()
     await update($, poll, list => list.map(p => (ids.has(p.id) && p.state === 'open' ? { ...p, askedAt: at } : p)))
     const unmark = () => update($, poll, list => list.map(p => (ids.has(p.id) && p.askedAt === at ? omitAsked(p) : p)))
     let sent: Awaited<ReturnType<EngineInterface['prompt']['submit']>>
     try {
-      sent = await $.prompt.submit({ text: askPrompt(batch) })
+      sent = await $.prompt.submit({ text })
     } catch (err) {
       await unmark()
       await log($, 'ask', [...ids].join(','), `NOT put to Flight: ${String(err).slice(0, 160)}`)
@@ -1244,7 +1419,9 @@ async function askQueue($: EngineInterface): Promise<void> {
       await log($, 'ask', [...ids].join(','), `NOT put to Flight, the prompt was dropped: ${sent.drop.slice(0, 160)}`)
       return
     }
-    await log($, 'ask', [...ids].join(','), `put to Flight to ask (${batch.map(p => p.from).join(', ')})`)
+    // One line per route, so a mixed batch says what went each way.
+    if (asking.length) await log($, 'ask', asking.map(p => p.id).join(','), `put to Flight to ask (${asking.map(p => p.from).join(', ')})`)
+    if (decide.length) await log($, 'ask', decide.map(p => p.id).join(','), `put to Flight to decide, engineering (${decide.map(p => p.from).join(', ')})`)
   } finally {
     putting = false
     if (again) {
@@ -1287,7 +1464,27 @@ async function deliverAnswers($: EngineInterface, questions: AskQuestion[], answ
   const items = await read($, poll)
   const matched = matchAnswers(items, questions, answers)
   const lines: string[] = []
-  for (const m of matched) lines.push(await deliver($, m.item, m.choice, m.note))
+  for (const m of matched) {
+    // An answer reaches an item only through that item's own question: the text of the question that carried the header
+    // must be the item's title. A match by the question's text alone passes by construction. Anything else stays open.
+    const verdict = headerVerdict(m.item, m.question, m.byHeader)
+    if (verdict === 'refuse-id' || verdict === 'refuse-text') {
+      const why = verdict === 'refuse-id' ? 'the answer did not come under the item\'s own id' : 'the question asked is not the item\'s own text'
+      await log($, 'ask', m.item.id, `answer not delivered: ${why}; answer: ${m.note.slice(0, 120) || m.choice}`)
+      lines.push(verdict === 'refuse-id'
+        ? `An answer matching ${m.item.id} by its text alone was not delivered: it did not come under ${m.item.id} as its header. It stays open.`
+        : `The answer under ${m.item.id} was not delivered: the question asked was not its own text. It stays open.`)
+      if (routeOf(m.item) === 'engineering') lines.push(`${m.item.id} is yours to decide: /console answer ${m.item.id} <n|text>.`)
+      continue
+    }
+    // An engineering item answered through its own question was put to the founder by Flight: it is the founder's now.
+    if (verdict === 'raise') {
+      await update($, poll, list => list.map(p => (p.id === m.item.id && p.at === m.item.at ? { ...p, audience: 'founder' as const } : p)))
+      await log($, 'route', m.item.id, 'founder (was engineering)')
+    }
+    // The founder answered in the fleet's own question and Flight carried it, so the Controller reads it as passed on.
+    lines.push(await deliver($, m.item, m.choice, m.note, 'relayed'))
+  }
   for (const q of questions) {
     const header = (q.header ?? '').trim()
     const answer = (answers[q.question ?? ''] ?? '').trim()
@@ -1346,7 +1543,7 @@ async function dropWatch($: EngineInterface, w: PrWatch, why: string) {
 
 async function checkWatch($: EngineInterface, w: PrWatch, fleet: Console[]) {
   const c = fleet.find(x => x.agentId === w.agentId)
-  if (!c || c.status !== 'staffed') return dropWatch($, w, 'console not staffed')
+  if (!c || !holdsSeat(c)) return dropWatch($, w, 'console not staffed')
   if (Date.now() - Date.parse(w.since) > 14 * 24 * 60 * 60_000) return dropWatch($, w, 'watched for 14 days')
   const r = await $.process.run(['gh', 'pr', 'view', String(w.pr), '--json', 'state,reviewDecision,comments,reviews,statusCheckRollup'], { cwd: w.cwd, timeoutMs: 30_000 }).catch((err: unknown) => ({ exitCode: -1, stdout: '', stderr: String(err) }))
   let view: { state?: string } & Parameters<typeof prSignature>[0]
@@ -1470,9 +1667,10 @@ async function sendTo($: EngineInterface, agentId: string, text: string): Promis
 async function deliver($: EngineInterface, item: PollItem, choice: number, note: string, by?: string): Promise<string> {
   const words = choice === 0
   const state: PollItem['state'] = item.kind === 'question' || words ? 'answered' : choice === 2 ? 'no-go' : 'go'
-  const decided: PollItem = { ...item, state, choice, ...(note ? { note } : {}) }
+  const decidedBy = by === 'Flight' ? ('Flight' as const) : by === 'relayed' ? ('relayed' as const) : ('founder' as const)
+  const decided: PollItem = { ...item, state, choice, decidedBy, ...(note ? { note } : {}) }
   const word = answerWord(decided)
-  await update($, poll, list => list.map(p => (p.id === item.id && p.at === item.at ? { ...p, state, choice, decidedAt: new Date().toISOString(), ...(note ? { note } : {}) } : p)))
+  await update($, poll, list => list.map(p => (p.id === item.id && p.at === item.at ? { ...p, state, choice, decidedBy, decidedAt: new Date().toISOString(), ...(note ? { note } : {}) } : p)))
   const told: string[] = []
   let failed: string | undefined
   if (item.kind === 'gate' || item.kind === 'question' || (item.kind === 'advisory' && words)) {
@@ -1486,7 +1684,7 @@ async function deliver($: EngineInterface, item: PollItem, choice: number, note:
     const text = `Advisory from Flight: ${item.from} reports a ${item.title}. Check what your front consumes from it before your next change.`
     for (const front of item.targets ?? []) {
       let reached = false
-      for (const target of fleet.filter(c => c.front === front && c.status === 'staffed')) {
+      for (const target of fleet.filter(c => c.front === front && holdsSeat(c))) {
         if (!(await sendTo($, target.agentId, text)).isDelivered) continue
         reached = true
         told.push(target.callSign)
@@ -1495,7 +1693,7 @@ async function deliver($: EngineInterface, item: PollItem, choice: number, note:
       if (!reached) await hold($, front, text)
     }
   }
-  await log($, state, item.id, `${by ? `by ${by}; ` : ''}${failed ? `NOT delivered to ${item.from}: ${failed}` : told.length ? `told ${told.join(', ')}` : 'recorded; held for unstaffed fronts'}`)
+  await log($, state, item.id, `${by && by !== 'relayed' ? `by ${by === 'Flight' && routeOf(item) === 'founder' ? "Flight, reporting the founder's words" : by}; ` : ''}${failed ? `NOT delivered to ${item.from}: ${failed}` : told.length ? `told ${told.join(', ')}` : 'recorded; held for unstaffed fronts'}`)
   const said = state === 'answered' ? `answered ${word}` : `${word} recorded`
   const quiet = item.kind === 'advisory' && words ? '; no dependent front was told, since the answer gave no Tell them' : ''
   if (failed) return `${item.id} (${item.from}): ${said}, but ${failed}${quiet}`
@@ -1506,16 +1704,29 @@ async function deliver($: EngineInterface, item: PollItem, choice: number, note:
  * Checks off an open to-do a Controller left and tells that Controller it is done. With tell false
  * (the app's Done) only the state is written; the notice goes through Flight as tell.
  */
-async function checkOff($: EngineInterface, id: string, tell = true): Promise<string> {
+async function checkOff($: EngineInterface, id: string, tell = true, by?: string): Promise<string> {
   const item = await itemById($, id)
   if (!item) return `No poll item ${id}. /console poll lists them.`
   if (item.kind !== 'todo') return `${item.id} is not a to-do: Flight asks it as a question.`
   if (item.state !== 'open') return `${item.id} is already closed: ${item.state}.`
-  await update($, poll, list => list.map(p => (p.id === item.id && p.at === item.at && p.state === 'open' ? { ...p, state: 'done' as const, decidedAt: new Date().toISOString() } : p)))
-  await log($, 'done', item.id, `${item.from}: ${item.title.slice(0, 100)}`)
+  const decidedBy = by === 'Flight' ? ('Flight' as const) : ('founder' as const)
+  await update($, poll, list => list.map(p => (p.id === item.id && p.at === item.at && p.state === 'open' ? { ...p, state: 'done' as const, decidedBy, decidedAt: new Date().toISOString() } : p)))
+  await log($, 'done', item.id, `${by ? `by ${by}; ` : ''}${item.from}: ${item.title.slice(0, 100)}`)
   if (!tell) return `${item.id} done.`
-  const told = await tellOutcome($, { ...item, state: 'done' })
+  const told = await tellOutcome($, { ...item, state: 'done', decidedBy })
   return told.told ? `${item.id} done; ${item.from} was told.` : `${item.id} done, but ${item.from} was not told: ${told.why}`
+}
+
+/**
+ * Flight closes a to-do it ran itself, and only one addressed to Flight (engineering): a to-do addressed to the
+ * founder stays the founder's to check off, so Flight's own tool call cannot close it.
+ */
+async function flightDone($: EngineInterface, id: string): Promise<string> {
+  const item = await itemById($, id)
+  if (!item) return `No poll item ${id}. /console poll lists them.`
+  if (item.kind !== 'todo') return `${item.id} is a question, not a to-do: close it with /console answer ${item.id} <n|text>.`
+  if (routeOf(item) !== 'engineering') return `A to-do is the founder's to check off unless its Controller addressed it to Flight: type /console done ${item.id} yourself, or use the app.`
+  return checkOff($, id, true, 'Flight')
 }
 
 /** The question as the terminal shows it while the app holds the answer. */
@@ -1557,7 +1768,7 @@ async function answerAsk($: EngineInterface, raw: string): Promise<string> {
  * that question's answer; otherwise it is delivered here, an option number or label, else words.
  * Typed at the Mac, sent from the app, or run by Flight's tool to pass on an answer given in chat.
  */
-async function answerById($: EngineInterface, id: string, text: string, fromPerson: boolean): Promise<string> {
+async function answerById($: EngineInterface, id: string, text: string, fromPerson: boolean, relayed = false): Promise<string> {
   const word = text.trim()
   if (!word) return `Give an answer after ${id}: /console answer ${id} <n|text>.`
   const item = await itemById($, id)
@@ -1572,7 +1783,8 @@ async function answerById($: EngineInterface, id: string, text: string, fromPers
     return postAnswers($, app, ask.id, { [q.question]: typedAnswer(q, word) })
   }
   const choice = choiceOf(item, word)
-  return deliver($, item, choice, choice ? '' : word, fromPerson ? 'founder' : 'Flight')
+  // Only the app's own op (a minted code) is evidence of the founder's word passed on by Flight. An answer Flight types itself is Flight's, on a founder item too: the Controller is told Flight reported it.
+  return deliver($, item, choice, choice ? '' : word, relayed ? 'relayed' : fromPerson ? 'founder' : 'Flight')
 }
 
 async function startApp($: EngineInterface, name?: string, sid?: string): Promise<string> {
@@ -1729,7 +1941,47 @@ async function forgetApp($: EngineInterface) {
 async function pruneApps($: EngineInterface) {
   for (const key of await $.store.keys()) {
     if (key === OLD_APP_ALWAYS || (key.startsWith('app:') && !fresh(await $.store.get(key)))) await $.store.delete(key)
+    // A clear's marker is of use while the wish it names is.
+    if (key.startsWith('appCleared:')) {
+      const marker = (await $.store.get(key)) as { at?: unknown } | undefined
+      const young = typeof marker?.at === 'string' && Date.now() - Date.parse(marker.at) < APP_TTL
+      if (!young || !fresh(await $.store.get(appKey(key.slice('appCleared:'.length))))) await $.store.delete(key)
+    }
   }
+}
+
+// How far a session's start may lie from a clear's moment for the session to be the one that cleared.
+// A /clear resets the session's startedAt at that moment (SessionUsage.startedAt, index.d.ts:11624-11636),
+// so the cleared session's startedAt sits next to the marker's clearedAt, while a session launched
+// separately has its own, far from it. The few seconds between the end hook and the reset are [UNVERIFIED].
+const CLEAR_WINDOW_MS = 5000
+
+/**
+ * At session start only: after a /clear and a plugin reload with no turn between, this process has no id to
+ * move the wish from. It takes the wish only when every one of these holds, so that nothing but the session
+ * that cleared can: this process's appCleared atom names the cleared id and a nonce, the store's marker for
+ * that id carries the same nonce (a session in another process has no such atom, so it never matches), the
+ * marker's folder is this session's, this session began at the marker's moment, and it holds no wish of its
+ * own. Whether the atom outlives a /clear is [UNVERIFIED]; if it does not, nothing is ever adopted, which is
+ * the safe side. A turn never adopts.
+ */
+async function adoptCleared($: EngineInterface) {
+  const id = await $.session.id()
+  if ((await $.store.get(appKey(id))) !== undefined) return
+  const cleared = await read($, appCleared)
+  if (!cleared || cleared.from === id || cleared.nonce === '') return
+  const marker = (await $.store.get(clearedKey(cleared.from))) as { clearedAt?: unknown; root?: unknown; nonce?: unknown } | undefined
+  if (marker?.nonce !== cleared.nonce || typeof marker.clearedAt !== 'number') return
+  if (marker.root !== (await $.session.root().catch(() => ''))) return
+  const started = (await $.session.usage().catch(() => undefined))?.startedAt
+  if (typeof started !== 'number' || Math.abs(started - marker.clearedAt) > CLEAR_WINDOW_MS) return
+  const kept = await $.store.get(appKey(cleared.from))
+  if (!fresh(kept)) return
+  await $.store.set(appKey(id), { sid: cleared.from, ...kept })
+  await $.store.delete(appKey(cleared.from))
+  await $.store.delete(clearedKey(cleared.from))
+  await update($, appCleared, () => null)
+  appSession = id
 }
 
 /** At Flight's turn: a /clear gave the session a new id, so the wish moves to it; then the app runs if wanted. */
@@ -1738,6 +1990,7 @@ async function followApp($: EngineInterface) {
   if (appSession && appSession !== id) {
     const kept = await $.store.get(appKey(appSession))
     await $.store.delete(appKey(appSession))
+    await $.store.delete(clearedKey(appSession))
     if (kept !== undefined) await $.store.set(appKey(id), { sid: appSession, ...(kept as AppWish) })
     appSession = id
   }
@@ -1768,11 +2021,34 @@ function withSpoken(messages: { role: string; text: string }[]) {
   return out
 }
 
+/**
+ * The Agents tab's rows: the agents the engine lists that no Controller owns (a Controller, or anything beneath
+ * one, is the Consoles tab's), tracked so an ended one stays for an hour. The tracked list is written back only
+ * when it changed. A store that cannot be read shows the live list alone for that push and is not written, so the kept ended
+ * agents are not lost for good. The first look of each app start is `fresh`: the stored list outlived the app (the app
+ * object is new at every start, `looked` marks its first look).
+ */
+async function subAgents($: EngineInterface, current: App, agents: AgentInfo[], fleet: Console[], redact: (t: string) => string) {
+  const recorded = new Map((await read($, lineage)).map(l => [l.agentId, l.parentId]))
+  const own = agents.filter(a => placeAgent(agents, fleet, recorded, a.id) === undefined).map(a => ({ id: a.id, name: agentName(a, redact), status: a.status }))
+  let kept: SubAgent[] = []
+  let readable = true
+  try {
+    kept = await read($, subagents)
+  } catch {
+    readable = false
+  }
+  const next = trackAgents(kept, own, spawnNotes, await $.clock.now().catch(() => Date.now()), !current.looked)
+  current.looked = true
+  if (readable && !sameAgents(kept, next)) await update($, subagents, () => next).catch(() => undefined)
+  return agentRows(next)
+}
+
 /** What the app shows: the fleet, the poll, the loops and the commands the session can run. */
-async function snapshot($: EngineInterface) {
+async function snapshot($: EngineInterface, current: App) {
   // Placing slots here too gives a colour to a console staffed before slots were kept.
   const [fleet, items, traffic, agents, commands, messages, kept] = await Promise.all([
-    read($, consoles), read($, poll), read($, loops), $.agent.list(), $.command.list().catch(() => []), $.session.messages().catch(() => []), keepSlots($).catch(() => undefined),
+    read($, consoles), read($, poll), read($, loops), $.agent.list().catch(() => undefined), $.command.list().catch(() => []), $.session.messages().catch(() => []), keepSlots($).catch(() => undefined),
   ])
   // The app link carries its token: never send it back into the page or the state file.
   const secret = app?.token
@@ -1781,6 +2057,10 @@ async function snapshot($: EngineInterface) {
     out = out.replace(/([?&]t=)[0-9a-f]{16,}/gi, '$1<token>').replace(/\b[0-9a-f]{48}\b/gi, '<token>')
     return out
   }
+  // The engine's list not read: the page is told so, never handed an empty list that reads as "no sub-agents".
+  const subs = agents === undefined ? undefined : await subAgents($, current, agents, fleet, redact)
+  // A Controller's status while the list is unread is the last one read, so the Consoles tab keeps showing it as it was.
+  const liveOf = consoleLive(lastLive, fleet, agents)
   return {
     flight: {
       // A turn that never reported its end (an abort) stops counting as busy after 15 minutes.
@@ -1795,14 +2075,20 @@ async function snapshot($: EngineInterface) {
           return { role: m.role, text: clean.length > 6000 ? `${clean.slice(0, 6000)}\n…` : clean }
         }),
     },
-    // Each console carries its own latest status check, parsed once here, so a quiet console never loses it to the loops window.
+    // Each console carries its own latest status check, parsed once here (latestStatus): the newest report since it was staffed, when
+    // it came in, and the newest message's first line when that message is not the report, so a reply never hides the report.
     consoles: fleet.map(c => {
-      const mine = traffic.filter(l => l.from === c.callSign && l.kind === 'status')
-      return { ...c, live: agents.find(a => a.id === c.agentId)?.status ?? null, report: parseStatus(mine[mine.length - 1]?.text ?? '') }
+      const { report, reportAt, said, saidAt } = latestStatus(traffic, c.callSign, { since: c.staffedAt, redact })
+      return { ...c, ...seatFlags(c), live: liveOf(c.agentId), report, ...(reportAt !== undefined ? { reportAt } : {}), ...(said !== undefined ? { said, saidAt } : {}) }
     }),
+    // The session's own sub-agents, apart from the Controllers (the Agents tab); agentsListed false: the engine's list was not read.
+    agents: subs ?? [],
+    agentsListed: subs !== undefined,
     // What waits on the founder: each Controller's open question (which Flight asks) and to-do.
-    questions: items.filter(isAsked).map(p => ({ id: p.id, at: p.at, from: p.from, kind: p.kind, title: p.title, asks: optionsOf(p), ...(p.urgent ? { urgent: true } : {}), ...(p.askedAt ? { askedAt: p.askedAt } : {}), ...(liveSeat(p, fleet) ? {} : { stoodDown: true }) })),
-    todos: items.filter(p => p.state === 'open' && p.kind === 'todo').map(p => ({ id: p.id, at: p.at, from: p.from, title: p.title, detail: p.detail })),
+    // A question's stoodDown is not a console's: it says no console holds a seat for the item (liveSeat), so Flight will not ask it.
+    // Only the founder's: an engineering item (routeOf) is Flight's alone and never reaches a founder card.
+    questions: items.filter(p => isAsked(p) && routeOf(p) === 'founder').map(p => ({ id: p.id, at: p.at, from: p.from, kind: p.kind, title: p.title, asks: optionsOf(p), ...(p.urgent ? { urgent: true } : {}), ...(p.askedAt ? { askedAt: p.askedAt } : {}), ...(liveSeat(p, fleet) ? {} : { stoodDown: true }) })),
+    todos: items.filter(p => p.state === 'open' && p.kind === 'todo' && routeOf(p) === 'founder').map(p => ({ id: p.id, at: p.at, from: p.from, title: p.title, detail: p.detail })),
     // Each call sign's colour slot; while the store cannot be read, the live consoles still get distinct ones.
     slots: kept ?? placeSlots({}, fleet),
     loops: traffic.slice(-80),
@@ -1820,7 +2106,7 @@ async function pushState($: EngineInterface, current: App) {
 }
 
 async function pushStateNow($: EngineInterface, current: App) {
-  const body = JSON.stringify(await snapshot($))
+  const body = JSON.stringify(await snapshot($, current))
   if (current.port && current.httpOk !== false) {
     try {
       const r = await $.http.fetch(`http://127.0.0.1:${current.port}/bridge/state`, { method: 'POST', headers: { 'x-bridge-key': current.key, 'Content-Type': 'application/json' }, body })

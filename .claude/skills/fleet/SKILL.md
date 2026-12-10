@@ -46,15 +46,15 @@ flowchart LR
 
 | Command | What it does |
 |---|---|
-| `/console staff <front> [--project <p>] [--name <label>] [--model haiku\|sonnet\|opus\|fable] [--effort low\|medium\|high\|xhigh\|max] [--budget <n>] [--cwd <dir>]` | starts a Controller as the `mission-fleet:controller` agent type, in its scope's repo directory (or `--cwd`), with a staffing order naming the hub, spokes, progress log and back-room budget; `--budget` is a whole number from 0 to 20, default 4. Any number of Controllers can hold one front or project: `--name swd-05` gives `<FRONT>[-<PROJECT>]-SWD-05` (letters, digits, - and _, 1 to 24 characters, starting with a letter or digit), and with no `--name` the plain sign is taken when free, else the lowest free `-2`, `-3`. A sign a staffed Controller holds is refused, and so is a front console's `--name` that reads as one of its projects' signs, or a sign another front or project has ever held (the numbering skips such signs too). When others hold the same scope, the staffing order names them. Advisories held for a front go to the first Controller staffed on it; a Tell them answered while several are staffed reaches each |
+| `/console staff <front> [--project <p>] [--name <label>] [--model <alias\|alias@generation\|full id>] [--effort low\|medium\|high\|xhigh\|max] [--budget <n>] [--cwd <dir>]` | starts a Controller as the `mission-fleet:controller` agent type, in its scope's repo directory (or `--cwd`), with a staffing order naming the hub, spokes, progress log and back-room budget; `--budget` is a whole number from 0 to 20, default 4. Any number of Controllers can hold one front or project: `--name swd-05` gives `<FRONT>[-<PROJECT>]-SWD-05` (letters, digits, - and _, 1 to 24 characters, starting with a letter or digit), and with no `--name` the plain sign is taken when free, else the lowest free `-2`, `-3`. A sign a staffed Controller holds is refused, and so is a front console's `--name` that reads as one of its projects' signs, or a sign another front or project has ever held (the numbering skips such signs too). When others hold the same scope, the staffing order names them. Advisories held for a front go to the first Controller staffed on it; a Tell them answered while several are staffed reaches each. A bare alias leaves the id to the engine at staff, and any other form (`opus@5`, a full id) is resolved against the table of known ids and refused, with the allowed forms named, when it is not in it |
 | `/console list` | the fleet: state, the model its last request ran on, type, scope |
 | `/console call <sign> <message>` | a message to one Controller, taken whole: words that start with two dashes and new lines reach it as written; its answer comes back as a status check. A call never closes a question or to-do, even one it names by id: `/console answer <id>` does |
-| `/console retune <sign> <model\|-> [<effort>]` | changes model and effort from the Controller's next request |
-| `/console poll` · `/console loops [<sign>]` | what waits on the founder, each open question with its numbered options and each to-do (read-only; Flight asks the questions); recent traffic. One item per thing: a report that lists again a question or to-do the founder answered, checked off or dismissed in the last 14 days (the same words from the same agent; an old id named in a new line does not count) opens nothing and logs `repeat <id>`; when its Controller was never told how it closed, the fleet relays `tell <id>` to Flight once per report (`; relayed tell` on the line). The poll lists each item closed but not yet told as `closed, <SIGN> not yet told: <id> <title>` |
-| `/console done <id>` | **the founder's alone**: checks off a to-do and tells the Controller that left it |
+| `/console retune <sign> <alias\|alias@generation\|full id\|-> [<effort>]` | changes model and effort from the Controller's next request |
+| `/console poll` · `/console loops [<sign>]` | what waits on the founder, each open question with its numbered options and each to-do (read-only; Flight asks the questions), then a separate `For Flight` block for the engineering questions and `flight:` to-dos Flight decides itself; recent traffic. One item per thing: a report that lists again a question or to-do the founder answered, checked off or dismissed in the last 14 days (the same words from the same agent; an old id named in a new line does not count) opens nothing and logs `repeat <id>`; when its Controller was never told how it closed, the fleet relays `tell <id>` to Flight once per report (`; relayed tell` on the line). The poll lists each item closed but not yet told as `closed, <SIGN> not yet told: <id> <title>` |
+| `/console done <id>` | checks off a to-do and tells the Controller that left it. The founder may check off any to-do; Flight's tool only a `flight:` or `engineering:` one (anything else is refused with a pointer to the founder), and the audit line carries `by Flight` |
 | `/console dismiss-gate <id>` | **the founder's alone**: closes a question or to-do that no longer matters and tells its Controller to drop it; the app's Dismiss closes the card at once and sends that message through Flight as `tell <id>` |
 | `/console tell <id>` | **the founder's alone** (or relayed with a one-time code): sends a closed item's outcome to the agent that raised it while its console is staffed, once (audit `told <id> <SIGN>: <state>`, or `told <id> NOT told: <reason>`); idempotent: an item already told answers so |
-| `/console answer <n\|text>[ \| <n\|text>]` · `/console answer <id> <n\|text>` | **the founder's alone**: answers a question Flight sent to the app, from the Mac (an option number or free text, ` \| ` between several questions); a Controller's question is answered this way too. With an id, answers that open question wherever it waits: on Flight's screen it is that question's answer, otherwise it is recorded and sent to its Controller at once (an option label, then its number, else words). The id form is the only way to close an item by id; Flight's own tool may run it to pass on an answer the founder gave in chat, and the audit says which (`answered <id> by founder` or `by Flight`). An unknown id, an id with no answer, and an advisory's id are refused |
+| `/console answer <n\|text>[ \| <n\|text>]` · `/console answer <id> <n\|text>` | answers a question Flight sent to the app, from the Mac (an option number or free text, ` \| ` between several questions); a Controller's question is answered this way too. With an id, answers that open question wherever it waits: on Flight's screen it is that question's answer, otherwise it is recorded and sent to its Controller at once (an option label, then its number, else words). The id form is the only way to close an item by id; An answer Flight types itself is Flight's: on an engineering item the audit carries `by Flight`, on a founder item `by Flight, reporting the founder's words`; otherwise it carries `by founder`. An unknown id, an id with no answer, and an advisory's id are refused |
 | `/console stand-down <sign>` | asks the Controller for a dated handoff to the front's progress log, headed with its call sign so two Controllers on one front never write the same one, and lists it stood down as soon as the request is delivered; the Controller writes the handoff, reports it and ends |
 | `/console dismiss <sign>` | the end, nothing written (tests, or no work done) |
 | `/console app [<name>\|stop]` | **the founder's alone**: starts this session's Front Room on 127.0.0.1 under `<name>` (no name: the profile's name), one app per named session; it comes back by itself after the server dies, a plugin reload or a crash, and stops only on `/console app stop` or when the session ends |
@@ -83,11 +83,51 @@ A Controller's status check may add, below its four lines, a `decisions:`
 block, a `notes:` line and a `for you to do:` block:
 
     decisions:
-    - Retry failed card charges once, or three times? | 1) Once: fewer duplicate-charge risks | 2) Three times: recovers more revenue
+    - founder: Retry failed card charges once, or three times? | 1) Once: fewer duplicate-charge risks | 2) Three times: recovers more revenue
     notes: the leak sweep found 0 hits
     for you to do:
     - Close PR #31, superseded by #37 https://github.com/OWNER/REPO/pull/31
+    - flight: Rebuild the index
 
+- Each `decisions:` line starts with who reads it: `founder:` (product, strategy,
+  money, risk, anything irreversible or outward-facing) or `engineering:`
+  (how the work is built). The marker may sit before or after `urgent: `. An
+  engineering question, and a line with no marker, goes to Flight alone: it
+  never reaches the app's cards or the founder's prompt. Flight is handed it
+  to decide and answers with `/console answer <id> <n|text>`, and the
+  Controller is told Flight answered. A decision whose question,
+  option labels, option descriptions or raw line (even an option dropped for want
+  of a second) name money (a dollar or other currency amount included), a merge,
+  a push to a base or deploy branch, a deploy, a deletion, a credential,
+  production, a release or ship, a live system or an apply, a plan upgrade, or a
+  message to a person or a third party, in any inflection, goes to the founder
+  whatever its marker, as does a to-do naming one. The broad words (token,
+  key, email, pay, partner, vendor, client) route to the founder, with only the
+  benign cases carved out (a design token, a token file, a primary key, an email
+  field or column, paying attention, a partner API). A head
+  carrying a founder marker among any number of engineering ones is the
+  founder's, at most one `urgent:` is read, markers may be wrapped in bold or
+  backticks, and the rest is the question. A question or to-do whose first clause
+  (up to the first colon, ` - `, question mark, period or `|`, at most six
+  words) names the founder is the founder's, marked or not. Flight's prompt puts the founder's
+  questions first and says to close every engineering question with
+  `/console answer`. A
+  question the founder reads is never lowered to Flight by a later line, and a
+  report that replaces one files every new question as the founder's; a
+  repeated to-do is raised the same way. Each routed item writes
+  `route <id> engineering|founder` to the audit log, and a raise writes
+  `route <id> founder (was engineering)`. An answer Flight
+  types itself with `/console answer` is Flight's: on a founder item the
+  Controller reads "Flight answered <id>, reporting the founder's words" and the
+  audit says the same, and it never reads "The founder answered". The founder's
+  answer in Flight's own question, or an app op passed on with its code, reads
+  "The founder answered <id> (passed on by Flight)". An answer binds to an
+  item only when its header is the item's poll id and its question is the item's
+  text, together: on any item, a match by text alone, or a header naming the
+  item over another question, delivers nothing, the item stays open, the audit
+  says so and Flight is told. An engineering question answered
+  through its own question becomes the founder's. An item stored before the marker existed reads as the
+  founder's.
 - Each `decisions:` line opens one question with its options (two to four,
   the most AskUserQuestion shows; past four the rest are dropped, and a line
   with fewer than two is asked as Go or No-go). A question that starts
@@ -99,7 +139,11 @@ block, a `notes:` line and a `for you to do:` block:
   Flight is asking at that moment is never replaced. A `decisions:` header
   whose items do not parse changes nothing, so a malformed block never
   withdraws the open questions.
-- Each `for you to do:` line opens a to-do, checked off with
+- Each `for you to do:` line opens a to-do. One that opens with `flight:` or
+  `engineering:` is Flight's: Flight runs it and closes it with
+  `/console done <id>` (Flight's tool may close only such a to-do), and the app
+  never shows it. Any other is the founder's, and stays so when it only
+  mentions Flight. A founder's to-do is checked off with
   `/console done <id>` or the app's Done, which tells the Controller, or
   closed with the app's Dismiss (`/console dismiss-gate <id>`), which tells
   the Controller to drop it. A to-do with the same words and links as one

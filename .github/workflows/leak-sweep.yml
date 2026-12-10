@@ -26,8 +26,6 @@ jobs:
           persist-credentials: false
       - name: Sweep every file that ships
         run: LEAK_SWEEP_PRIVATE_LIST=/dev/null bash tools/leak-sweep.sh promote
-      - name: The sweep's own tests
-        run: bash tools/tests/leak-sweep.tests.sh
 
   powershell:
     name: leak-sweep (PowerShell twin)

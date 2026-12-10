@@ -7,7 +7,7 @@
 // MCAPP_SERVER=<path to a server.mjs> runs the same requests against another copy of the server.
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -229,9 +229,15 @@ test('a ticket is issued only to the owner, from the app\'s own origin, for a sh
 
 // ---- Spellings, revoking a file that is gone, and the instance's own state (MC-172 review 3) ----
 
-test('one file is one entry whatever its letter case, and revoking it in any case stops it', async () => {
+test('one file is one entry whatever its letter case, and revoking it in any case stops it', async t => {
   const path = join(DIR, 'Case.md')
   writeFileSync(path, '# case')
+  // Case.md and case.md are one file only on a case-insensitive disk (the Mac's); on Linux they are two paths.
+  if (!existsSync(join(DIR, 'case.md'))) {
+    // The Mac's disk is case-insensitive, so a case-sensitive probe there is a broken scratch volume, never a skip.
+    assert.notEqual(process.platform, 'darwin', 'expected a case-insensitive disk on macOS')
+    return t.skip('this disk is case-sensitive: case.md is not Case.md here')
+  }
   assert.equal(share(path).status, 0)
   assert.equal(share(join(DIR, 'case.md')).status, 0)
   assert.equal(JSON.parse(readFileSync(LIST, 'utf8')).files.filter(f => f.path.toLowerCase().endsWith('/case.md')).length, 1)

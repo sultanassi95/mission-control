@@ -6,13 +6,13 @@ shell or PowerShell scripts, opt-in per instance, never calling a model.
 ```mermaid
 flowchart LR
   subgraph PUB[publish gates]
-    LS[leak-sweep] --- CR[check-refs] --- CI[check-ignores]
+    LS[leak-sweep] --- CR[check-refs] --- CC[check-counts] --- CI[check-ignores]
   end
   subgraph HK[settings hooks]
     LG[leak-guard] --- SP[status-after-pipe-guard] --- FC[front-context]
   end
   subgraph PLAN[plan and design gates]
-    EC[epic-coverage] --- TL[token-lint]
+    EC[epic-coverage] --- TL[token-lint] --- WT[witness]
   end
   subgraph INST[instance checks]
     CF[check-fronts]
@@ -23,6 +23,7 @@ flowchart LR
   end
   subgraph METER[spend meter]
     SR[mods/spend-recorder] --> SPEND["/spend"]
+    TLG[token-ledger] --> SPEND
   end
 ```
 
@@ -33,14 +34,19 @@ flowchart LR
 | `check-refs` | every repo path and link a doc names must exist | `.sh` (with `.py`), `.ps1` |
 | `check-ignores` | the paths that must be gitignored are, and the ones that ship still can | `.sh` + `.py`, `.ps1` |
 | `check-fronts` | each front's folder holds its repos, and no worktree sits at the top of `fronts/` | `.sh` + `.py` |
+| `check-counts` | every skill count the READMEs state, in digits or words, and every row of the skills table, match the skills folder | `.sh` + `.py` |
 | `dod-check` | a ticket's Definition of Done checklist is settled: ticked, with evidence or a reason | `.sh` + `.py` |
+| `mdlines` | the shared markdown line reader and fence rule that `check-refs`, `check-counts`, `dod-check` and `record-check` import | `.py` |
 | `epic-coverage` | the E4 gate of epic-flow | `.sh`, `.py` |
 | `record-check` | a sub-agent record keeps the schema: the line cap, the fields, the sweep or the stances | `.sh` + `.py` |
 | `status-after-pipe-guard`, `front-context` | settings hooks | `.sh` |
 | `token-lint` | the design-token ratchet | `.sh`, `.py` |
+| `witness` | re-proves each shipped fix by a marker that must stay present in its file | `.sh` (needs `jq`) |
+| `design-skills-degraded` (a suite only) | each design skill declares its optional tools and the `DEGRADED:` line for each | `.sh` |
 | `mods/mission-fleet` | the console fleet, a Claude Code plugin | TypeScript |
 | `check-mod-types` | type-checks a mod against the plugin types its engine wrote | `.sh` |
 | `mods/spend-recorder` | records the tokens every model call used, for `/spend` | TypeScript |
+| `token-ledger` | prices a session's recorded tokens in USD from a dated price table, for `/spend` | `.mjs` |
 | `app/` | the Mission Control App | Node |
 
 On macOS and Linux use the `.sh` entry points; the `.ps1` twins exist for
@@ -199,10 +205,18 @@ catch.
   only) is the shell twin and the one to use on macOS and Linux. It checks
   paths under `framework/`, `.claude/skills/`, `kit/` and `tools/`, and
   relative links; links written inside code, links in the instance
-  templates and gitignored paths are not counted as broken. It takes files or
-  folders (default: every tracked `.md`).
+  templates and gitignored paths are not counted as broken. A `kit/` path
+  is the exception: it resolves only against `framework/kit/` or the doc's own
+  folder, never through the gitignore escape, which passes anything at the
+  repository root. A template named bare (`_task.template.md`) is read against
+  `framework/kit/templates/`, `framework/kit/` and the doc's own folder, and
+  each first-column file of the kit README's tables against that section's
+  folder (any `## ` heading ends the section before it). Code fences are read by `mdlines`.
+  It takes files or folders (default: every tracked `.md`).
 - `tools/check-refs.ps1` is the original PowerShell form for Windows. It
-  checks the `framework/`, `.claude/skills/` and `kit/` paths only.
+  checks the `framework/`, `.claude/skills/` and `kit/` paths, the bare
+  template names and the kit README rows by the same rules; it does not
+  follow links.
 
 Exit 0 is clean, 1 prints `file:line` for each broken reference, and 2 means a
 named path does not exist. Run it with the sweep before any publish.
@@ -257,6 +271,51 @@ check: the root does not exist, `fronts/` is not a folder, or a folder cannot
 be read. Tests: `tests/check-fronts.tests.sh`. A `.ps1` twin is deferred
 until a Windows operator exists; there, run the `.py` with Python 3.
 
+## check-counts
+
+A README that states a number of skills goes stale the day a skill ships. `bash
+tools/check-counts.sh [root]` (with `check-counts.py`, Python 3; the root
+defaults to the folder above `tools/`) counts the folders under
+`.claude/skills/` that hold a `SKILL.md`, then reads two docs, `README.md` and
+`.claude/skills/README.md`, for every number written beside the word skills.
+Numbers are found by pattern, never by line. Each paragraph (the consecutive
+non-blank lines, joined with single spaces) is read as one line, so a count that
+wraps across a line break is read, and is reported at the line its number
+starts on. Lines inside a code fence are not read, and a blank line, a fence, a
+heading or a list item ends a paragraph. A number is read in these shapes:
+
+- digits or words, with a hyphen or a space in a compound (`26 skills`,
+  `Twenty-nine skills`, `twenty nine skills`, `twenty` and `nine skills` on two lines);
+- bare, bold or italic (`**26** skills`, `**26 skills**`, `_26_ skills`);
+- with one word between (`26 bundled skills`);
+- in a badge URL, `skills-26` or the number-first `badge/26%20skills-...`.
+
+**A number beside "skills" in these two docs is a total.** The check cannot tell
+a total from a part, so write a partial count another way: by name, or as "the
+design skills". Three kinds of wording are not read as a total on purpose: one
+of `of`, `more`, `other`, `others`, `new`, `extra`, `additional`, `different`,
+`the`, `these`, `those`, `our`, `your`, `my`, `their`, `its`, `and`, `or`
+between the number and the noun (`3 of the skills`, `two other skills`); more
+than one word between them; and the singular `skill`. A sentence such as
+`Four skills run it` is read as a total and is red; the fix is a reword.
+
+It also reads the skills table of `.claude/skills/README.md` (the rows under
+the `| Group | Skill |` header) and requires its rows to name exactly the
+folders, each once.
+
+It prints one line per problem, `<file>:<line>: <what>`, then `CHECK-COUNTS
+FAILED: <n> problem(s), <count> skills in .claude/skills.`, and exits 1: a stated
+number that is not the folder count (a badge and an alt text on one line are two
+numbers), a table row with no folder, a folder with no row (named at the table
+header), a repeated row, and a doc that states no count at all (a pattern that
+reads nothing proves nothing). Exit 0 prints `CHECK-COUNTS CLEAN: <count> skills
+...`. Exit 2 means it could not check: the root or the skills folder is
+missing, no folder holds a `SKILL.md`, a doc cannot be read, or `mdlines.py`
+does not load. It reads only. Tests: `tests/check-counts.tests.sh`, on scratch
+trees; `tools/suites.sh` runs the check on this repository's tree as its own
+`check-counts-tree` line, so CI carries it. There is no `.ps1` twin; on Windows
+run the `.py` with Python 3.
+
 ## dod-check
 
 `bash <workspace>/tools/dod-check.sh <ticket path>` reads one ticket's
@@ -285,9 +344,7 @@ write: `missing: add a "- [x] **<title>** - ticked: <evidence>" line under the
 section`. Wording of
 the template left behind an empty marker does not count as the text. The section
 runs to the next `## ` heading; a line or heading inside a code fence is not
-counted (a fence opens on three or more backticks or tildes after at most three spaces,
-closes on a bare run of the same character at least as long,
-in all three checkers); a UTF-8 BOM and CRLF are read through, and lines are split on `\n`
+counted (the fence rule under `mdlines`); a UTF-8 BOM and CRLF are read through, and lines are split on `\n`
 only. The `DOD_TEMPLATE` environment variable points at another template and
 exists for the suite's unreadable-template and renamed-title cases only.
 
@@ -304,6 +361,42 @@ reason and became `N/A: <reason>` (three lines), and a follow-up naming a test
 library that does not exist in this repository lost its path, which check-refs
 reads once the fixture is tracked.
 
+## mdlines
+
+`tools/mdlines.py` is the one reader of markdown lines for `check-refs`,
+`check-counts`, `record-check` and `dod-check`: `read_lines(path)` and `live_lines(lines)`.
+Neither is run on its own. The checkers load it by its file path in their own folder
+(`importlib.util.spec_from_file_location`), with no path search, since
+`python3 -I` keeps that folder off `sys.path` and an importable `mdlines`
+elsewhere must not stand in for it. When the file is missing or does not load,
+the checker prints `<tool>: cannot load <path>: <error name>` and exits 2. The
+wrappers run `python3 -I -B`: `-I` ignores `PYTHONDONTWRITEBYTECODE`, so `-B` is
+what keeps a `__pycache__` out of `tools/` (a run of the `.py` by hand can leave
+one; the root `.gitignore` ignores it).
+
+The bootstrap that loads the module (`_load_mdlines`) is written out in
+`tools/record-check.py`, `tools/dod-check.py`, `tools/check-refs.py` and
+`tools/check-counts.py`: a shared loader would itself have to be found by a path
+search. Only the tool name in its message differs (and the quote marks, in
+`tools/record-check.py` and `tools/dod-check.py`), so a fix to one reaches all four. The fence rule
+also lives, by hand, in `tools/gauntlet.sh` (awk) and in the kit README rows
+of `tools/check-refs.ps1`.
+
+The one fence rule: a fence opens on a run of three or more backticks or
+tildes after at most three spaces; it closes on a bare run (only spaces or tabs
+after it) of the same character, at least as long as the opening run, after at
+most three spaces. A line inside a fence, and the fence lines themselves, are
+not live. The reader splits on `\n` only, reads a UTF-8 BOM through and drops a
+trailing CR, so a CRLF closing line closes a fence and a lone CR is not a line
+break.
+
+`gauntlet.sh` follows the same rule in awk (`parse_rows`, with the rule stated
+above it) rather than calling the python: it is a bash tool and a python
+dependency would cost more than the few awk lines it saves. Its fence cases
+sit in `tests/gauntlet.tests.sh` beside the two checkers' own
+(`tests/record-check.tests.sh`, `tests/dod-check.tests.sh`); a change to the
+rule is made in `mdlines.py` and `parse_rows` together.
+
 ## epic-coverage (`epic-coverage.sh` / `epic-coverage.py`)
 
 The E4 gate of epic-flow: diffs fragment-owned outputs against the
@@ -318,7 +411,7 @@ Windows operator exists.
 a repository's `REVIEW.md` the way mission-flow Phase 6 requires: each in its
 check form, each exit status on the command's own line. Without an argument it
 reads `REVIEW.md` in the current directory, else at the git root. Only the
-first `## Commands` table is read, and nothing inside a fence (the fence rule under `dod-check`) or indented as code (listed as unparsed, never run, and closes the table); a second
+first `## Commands` table is read, and nothing inside a fence (the fence rule under `mdlines`, which this tool keeps in awk) or indented as code (listed as unparsed, never run, and closes the table); a second
 `## Commands` section is ignored with the line
 `second ## Commands section ignored at line <n>`, and a second table in the
 section is listed as `row unparsed`.
@@ -368,6 +461,43 @@ Tests: `bash tools/tests/gauntlet.tests.sh`, a scratch `REVIEW.md` per case
 under `$TMPDIR`, each case asserting a whole output line and the exit status;
 the failed count has an exit-3 row as its negative control.
 
+## suites
+
+`bash tools/suites.sh` runs every suite of this repository, the run
+`.github/workflows/suites.yml` makes in CI, and prints `<suite>=<status>` on its
+own line for each: `check-refs-tree` (`tools/check-refs.sh` on the tree), `check-counts-tree` (`tools/check-counts.sh` on the tree), every `tools/tests/*.tests.sh`, every
+`tools/tests/app-*.tests.mjs` and `tools/tests/*.test.mjs` (a tool's own test,
+such as `token-ledger.test.mjs`; both `node --test`) and `skill-coverage`
+(`bun test`). Suites are found by glob, so a new one needs no edit here. The
+run goes on past a red suite and ends red after printing every line. Under
+GitHub Actions each suite's output sits in a `::group::`; elsewhere it follows a
+`--- <suite>` header. `--mods` runs each `tools/mods/*/` under
+`claude plugin test` (`mod-<name>=<status>`) and is a separate call because the
+claude CLI needs node 22, which CI sets up for it; it exits 2 when `claude` is
+not on PATH. `--root <dir>` runs the same logic in another tree.
+
+A status is the suite's exit code, or `degraded` for an optional augmentation
+that exited 2 and printed its one expected first-gate line:
+`docs-viewer-degraded` (the `MC_MMDC` line) and `verify-web` (the
+`@playwright/test` or the chromium line). The `DEGRADED: <tool> unavailable -
+<suite> not run, ...` line says the suite did not run. Any other exit 2, such as
+a missing server template, is red. Red also: an empty glob (`shell-glob=...`,
+`app-glob=...`, `node-glob=...`, `mods-glob=...`) and a file under `tools/tests` named `*.test.*`
+or `*.tests.*` that no runner claims (`unclaimed=<path>`); `.ps1` twins are not
+checked, as `leak-sweep.tests.ps1` runs in `leak-sweep.yml`'s windows job and
+`leak-guard.tests.ps1` runs in no workflow.
+
+| Exit | Meaning |
+|---|---|
+| 0 | every suite passed or degraded |
+| 1 | a suite, a glob or the unclaimed guard is red; the line `suites: at least one suite is red` follows the last status |
+| 2 | the run could not start: bad usage, an unreadable root, or `claude` missing under `--mods` |
+
+Tests: `bash tools/tests/suites.tests.sh`, a scratch tree per case with `bun`
+and `claude` stubbed, each case asserting a whole output line and the exit
+status; planted breaks of the fail-at-end, optional-match, unclaimed and
+glob rules each turn named cases red.
+
 ## leak-guard
 
 The mechanical tier for outward artifacts: a `PreToolUse` hook that blocks
@@ -396,7 +526,7 @@ fences and the review template's stance headings. What the schema leaves open
 is settled here: a note after `complete - ` is within the status enum, so is
 `failed - <reason>`, and `done` is not; a PASS is evidenced by a `path:NN` (the
 path holds a letter), a backtick span or `rc=<n>`; a heading or sweep line
-inside a code fence is not counted (the fence rule under `dod-check`); a UTF-8 BOM, CRLF
+inside a code fence is not counted (the fence rule under `mdlines`); a UTF-8 BOM, CRLF
 line endings and quotes round a frontmatter value are read through, and lines
 are split on `\n` only, so a lone CR is not a line break. An implementer
 record needs its own sections but may carry `## Findings` or
@@ -524,6 +654,138 @@ comparison each get a negative control on a scratch page. It prints
 nothing. The kit's files and the installed copies are held identical by
 `tools/tests/kit-ci.tests.sh`, not by this suite.
 
+## design-skills-degraded
+
+`bash tools/tests/design-skills-degraded.tests.sh` reads the SKILL.md of
+`design-new`, `design-adopt`, `design-review` and `design-artifact` against
+`framework/engineering-standard.md`, "Optional augmentation". Each skill holds
+an `## Optional tools` section: either the line `This skill uses no optional
+tool.` or one sentence (print its `DEGRADED:` line once, at the step the row
+names, then do that step without the tool) and one table (tool, what it adds,
+what is lost without it, the line). The suite asserts that each row's line is
+`DEGRADED: <tool> unavailable - <what was skipped>` with the row's own tool
+(the `playwright` row must instead equal the line the browser harness prints,
+`framework/kit/verify/web/run.sh`, so that tool has one line and not two); that
+every sentence introducing a tool with an availability phrase ("where
+installed", "where available", "where publishing is not available" and the
+like) names a tool a row covers, item by item for a "where installed:" list;
+that every tool in the suite's KNOWN list the prose names has a row or is named
+as required in the section; and that no row names a tool the prose stopped
+using, matched by the whole tool name. A tool introduced by a phrase the
+availability pattern does not match, and absent from the KNOWN list, is not
+seen. Negative controls on scratch copies (each asserts the break applied by
+`cmp`, then that the failure names the skill and the rule) cover a removed
+line, a harness line that drifted, a line off the shape, a missing row, a
+missing section, a stale row, a sentence that does not say the step still runs,
+a tool added to a "where installed" list and a sentence with an availability
+phrase and no row, a tool named without a row, a required tool no longer named,
+a row that matches only part of a tool's name, and the no-tool form three ways.
+`DESIGN_SKILLS_DIR` points the suite at another skills folder, for a hand-planted
+break. It prints `design-skills-degraded tests: N passed, M failed`.
+
+It proves the declaration and the line exist and agree with the prose. It runs
+no skill: an executed absent-path test would need a recorded agent run per
+skill with and without each tool, read for the printed line, which this suite
+does not attempt.
+
+## witness
+
+```mermaid
+flowchart LR
+  REG[witness.json] --> V[verify]
+  V -->|marker present| G[GREEN]
+  V -->|marker gone, file gone| R[RED, exit 1]
+  GA[gauntlet row in REVIEW.md] --> V
+  RG[register] -->|R1 to R4 hold| REG
+  RG -.->|any refused| X[nothing written]
+  RT[retire] --> REG
+```
+
+A fix that shipped is only guarded while its ticket is open: nothing re-asserts
+it once a later change refactors the line it lives on. The registry
+`witness.json` (repository root, tracked) holds one row per fix: a `marker`, a
+text that fix created, and the `file` that must contain it. A presence check,
+not a behaviour check: it complements the gauntlet's tests and never replaces
+them. `verify` reads the checkout that holds the registry (`--root <dir>`,
+default this script's repository), so it needs no git history and runs in a
+shallow CI checkout.
+
+`bash tools/witness.sh verify` prints one line per fix and a summary. A fix whose
+marker is gone prints `RED: <id> (<ticket>) <file>: marker absent`. Other red
+states, each with its own reason: `MISSING FILE`; `SYMLINK` (a registered file
+is a regular file, never a link that could point outside the repository);
+`UNREADABLE, the marker could not be counted` (a file the run cannot read, which
+must never read green); `repeated id, each fix needs its own` (on every row that
+shares the id); and `malformed entry: ...` for a row whose id, ticket, file or
+marker is not a string, a marker that is empty (it would match every file) or
+spans lines, or a file path that is absolute or climbs out. A present fix prints `GREEN: <id> (<ticket>) <file>`. The summary is
+`WITNESS CLEAN: <n> fixes present` or `WITNESS FAILED: <r> of <n> fixes red`.
+A registry with no fixes is not a pass: it exits 2.
+
+`bash tools/witness.sh register --id <id> --ticket <KEY-n> --file <path>
+--marker <text> [--desc <text>] [--base <rev>]` appends a row, after four
+refusals, each printed as `WITNESS REFUSED: <rule> ...` with nothing written:
+
+| Rule | Refused when | Why |
+|---|---|---|
+| R1 | the file is not in HEAD, or the marker is not in it there (the working tree does not count) | the marker must describe what shipped |
+| R2 | the marker occurs more than once in the file at HEAD, on one line or several | a later edit to the other site would leave it green |
+| R3 | the marker is already in the file at the base commit | the fix did not add it, so it proves nothing about the fix |
+| R4 | no commit after the base that names the ticket changed the marker's count in the file (`git log -S`) | absent at the base is not enough: a later ticket may have added it |
+
+The base for R3 is `--base <rev>` when given (it must be an ancestor of HEAD).
+Otherwise it is the parent of the oldest commit in HEAD's history whose message
+names the ticket (`git log --grep`, case-insensitive, the key bounded so `ZZ-5`
+does not match `zz-55`, case folded in the pattern so the `-S` match stays exact), because a fix squashed into history has no live branch
+to take a merge base from. The row stores that commit as `base`, for audit only: `verify` never reads it. With no commit
+naming the ticket it exits 2 and asks for `--base`; when the oldest such commit
+is the root commit there is nothing before it, and R3 refuses. An id already
+registered or retired is refused, so a fix reworded in good faith is retired and
+registered again under a new id.
+
+`bash tools/witness.sh retire --id <id> --reason <text>` moves the row out of
+verification into `retired`, with `retiredOn` (today) and the reason, so a
+removal leaves a record. An id that is not registered is refused; a repeated
+id retires its first row only. Retiring is how a fix that was reworded, or whose
+marker proved too weak (a definition that stays when its call is deleted), is
+replaced by a stronger row. R1 also refuses a symlinked file.
+
+Row shape: `id`, `ticket`, `desc`, `file`, `marker`, `addedOn`, `artifact`
+(`source`; a front with a build step would register `build`), `base`. The marker
+is a one-line text and is matched as a fixed string. `jq` is required; without it
+every verb exits 2 with `WITNESS CANNOT RUN: jq is required and not on PATH`.
+
+| Exit | Meaning |
+|---|---|
+| 0 | verify clean, register done, retire done |
+| 1 | a fix is red, or register or retire refused |
+| 2 | usage, no `jq`, no `witness.json` or one that is not JSON with a `fixes` array, no fixes registered, not a repository, or no base derivable |
+
+`REVIEW.md` carries a `Witness registry` row, so `tools/gauntlet.sh` runs
+`verify` and a red fix fails the gauntlet. CI runs the suite through
+`tools/suites.sh`, which finds `tools/tests/*.tests.sh` by glob; the suite needs
+only `jq` and `git`, both on the runner.
+
+Tests: `bash tools/tests/witness.tests.sh`. `verify` runs on the real registry
+(one case per registered fix) and on scratch copies of it: for every registered
+fix its marker is removed, the removal is confirmed by a count, and `verify`
+must name that fix in a `RED:` line and no other, then the restored tree is
+green. The per-fix cases are read from the registry, so a retire never turns the
+suite red; a fixed list of every id ever registered must stay in `fixes` or
+`retired`, so a row deleted by hand fails by name (add an id to that list when
+one is registered). A deleted file, an unreadable file (skipped with a named line
+when the suite runs as root), a symlink, a repeated id, a non-string marker, an
+empty marker, a missing, non-JSON or empty registry and a missing `jq` each exit
+as the table says. `register` and `retire` run
+against throwaway repositories under `$TMPDIR` (no case reads this
+repository's history): each refusal has a control that registers, R3 runs both
+from the derived base and from `--base`, R4 refuses a marker that a differently
+named later commit added even with an explicit `--base`, the ticket key boundary has a case where
+a longer key must not match, and a retired fix stops failing `verify`. A
+scratch `REVIEW.md` holding the real `Witness registry` row runs under
+`gauntlet.sh`, green, then red once a marker is removed. It prints
+`witness tests: N passed, M failed`.
+
 ## mods/mission-fleet
 
 The console fleet: a Claude Code mod, packaged as a plugin, that adds
@@ -589,6 +851,62 @@ the time of writing; the run prints the count).
 If the runner refuses with a stale rollout-switch message while the mod
 runs in the session, run it with `DISABLE_TELEMETRY=1` in front; and never put
 `--debug` before `plugin test`, the CLI reads the rest of the line as a prompt.
+
+## token-ledger
+
+`node tools/token-ledger.mjs <log path | session id> [--prices <file>] [--json]`
+sums a session's input, output, cache creation and cache read tokens per model
+from Claude Code's own session log (each assistant turn carries a `usage`
+block) and prices them in USD. It exists because `/spend` could only count
+dispatches, and a routing audit needs the tokens and the money, not the
+session's own account of itself. The session's `subagents/*.jsonl` logs are
+read with it, and a response written on several lines (one per content block,
+one message id) counts once across all of the session's files, by its last
+copy. Cache read is reported on its own line and column, never folded into
+input.
+
+**The USD is a figure that can understate, never a bill.** `cache_write` is the
+5 minute write rate, so a 1 hour write (billed higher) is priced low. Standard
+global routing only: the 1.1x US-only inference multiplier and fast mode
+pricing are not applied. A model the table does not list is not priced at all
+(see below). When the ledger and the spend recorder (`mods/spend-recorder`)
+disagree, report both and quote the ledger: it reads the whole log and prices
+from a dated table, while the recorder counts only the calls made after it
+loaded.
+
+Prices live in `tools/token-ledger.prices.json`: `verifiedOn`, the `source`
+URL the rates were read from, and four USD-per-million-token rates per model
+id (`input`, `output`, `cache_write`, `cache_read`). The match is on the exact
+model id, as an own key of the table (so an id such as `toString` is simply
+unpriced), with no substring fallback; `<synthetic>` is listed as unbilled. A
+model with a `longContext` tier uses it for a call whose prompt is over its
+threshold. The prompt counts input plus cache creation plus cache read tokens,
+so a cache hit on a long prompt still takes the higher rates. Update the table
+by re-reading the source page, never from memory, and set `verifiedOn` to the
+day you read it.
+
+A figure is never partial and clean. Each of these lines has a fixed prefix and
+makes the run exit 1, and the table's total is then labelled partial:
+
+| Line | Meaning |
+|---|---|
+| `UNPRICED: <model> ...` | the model has no price; its row reads `UNPRICED`, its tokens are shown and left out of the USD total |
+| `INCOMPLETE: N calls (<models>) ...` | a call's usage block lacks one of the four fields or holds a non-number; it is not priced as zero and not in the table |
+| `SKIPPED: N lines not read: ...` | lines that were not JSON or were assistant lines with a usage block and no model; exits 1 when any of them carried a usage block, and is informational (exit 0) when they were plain noise |
+| `SKIPPED: log file <path> could not be read` | a log file of the session could not be read |
+
+| Exit | Meaning |
+|---|---|
+| 0 | complete and priced; a `WARN: price table verified N days ago` line on stderr, and the age on the `Prices:` line of stdout, when `verifiedOn` is more than 90 days old |
+| 1 | a line in the table above |
+| 2 | cannot run: no session, no model calls in the log, or an unreadable price table |
+
+A model id is printed with control characters replaced by `?`; `--json` keeps
+the raw id.
+
+Tests: `node --test tools/tests/token-ledger.test.mjs` on the synthetic session
+in `tools/tests/fixtures/token-ledger/`, with a `jq` recomputation of the same
+files as the independent check (`jq` is required).
 
 ## app
 

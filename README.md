@@ -10,7 +10,7 @@
 
 <p align="center">
   <img alt="Built for Claude Code" src="https://img.shields.io/badge/built%20for-Claude%20Code-0A6A70">
-  <img alt="26 skills" src="https://img.shields.io/badge/skills-26-0A6A70">
+  <img alt="29 skills" src="https://img.shields.io/badge/skills-29-0A6A70">
   <img alt="Runs locally" src="https://img.shields.io/badge/runs-locally-0A6A70">
   <img alt="License: PolyForm Shield" src="https://img.shields.io/badge/license-PolyForm%20Shield-44575C">
 </p>
@@ -111,14 +111,17 @@ flowchart TB
 ```
 
 Everything is local and yours: plain Markdown files in a git repository, the rules Claude
-loads every session, and 26 skills that turn your rituals into one command each. No hosted
+loads every session, and 29 skills that turn your rituals into one command each. No hosted
 service, no database, no lock-in.
 
 <p align="center">
   <img src="docs/assets/app-desktop-flight.png" alt="The Mission Control App on desktop" width="88%">
 </p>
 
-## Start in 60 seconds
+## Get started
+
+You need [Claude Code](https://docs.anthropic.com/en/docs/claude-code) (installed and signed in) and git.
+Node.js (for the app and the docs viewer) and the optional tools are listed under [Requirements](#requirements).
 
 ```bash
 git clone https://github.com/<owner>/mission-control my-portfolio
@@ -126,12 +129,21 @@ cd my-portfolio && claude
 > hi
 ```
 
-That is the whole install. Your first message starts **LIFTOFF**, a guided session (about
-4 to 6 minutes per project, three approval gates) that interviews you, scans your real repos
-instead of quizzing you about them, and stands up your portfolio. It ends with a proof: a fresh
-session reads your setup cold, states your board and your rules, and **refuses an
-unauthorized push**. That refusal is the product working. Big portfolio? Lift off with the
-fronts you touch this week and add the rest later with `/new-front`.
+That is the whole install, and the clone takes seconds. Your first message starts **LIFTOFF**,
+a guided session (three approval gates) that interviews you, scans your real repos instead of
+quizzing you about them, and stands up your portfolio. On a clean clone with one small project,
+taking the defaults, it took about six minutes of Claude's time (the default model, about $2.40 of
+tokens), plus the time you spend reading and answering. It ends with a proof: a fresh session
+reads your setup cold, states your board and your rules, and **refuses a push its rules
+forbid**. That refusal is the product working. Big portfolio? Lift off
+with the fronts you touch this week and add the rest later with `/new-front`.
+
+LIFTOFF scans the repos you name. A repo outside the cloned folder needs `/add-dir <path>`
+before the scan can read it, and LIFTOFF then offers to move it under `fronts/`. Claude Code
+asks you to approve a few commands on the way, such as the leak check that runs before the end.
+
+Tested on macOS (Apple Silicon) with Claude Code 2.1.296 in December 2026, in a scripted
+session. Not yet tested on Linux or Windows.
 
 Then, for the phone: load the mission-fleet plugin (see [tools/README.md](tools/README.md)),
 type `/console app`, and follow [the remote access guide](framework/remote-access.md).
@@ -147,7 +159,7 @@ type `/console app`, and follow [the remote access guide](framework/remote-acces
 | Before a meeting | `/standup` | A paste-ready report with a two-minute talk track |
 | Evening | `/debrief` | Progress written, lessons captured, tomorrow's pointer set |
 
-All 26 skills, grouped by what they are for: [.claude/skills/README.md](.claude/skills/README.md).
+All 29 skills, grouped by what they are for: [.claude/skills/README.md](.claude/skills/README.md).
 
 ## What it is not
 
@@ -176,11 +188,13 @@ own if you want its history.
 
 ## Requirements
 
+- **git**, for the clone, the updates and the branches every flow works on.
 - **Claude Code** with plugin support. The console fleet is a Claude Code plugin
   (`tools/mods/mission-fleet`).
 - **Node.js** for the Mission Control App and the docs viewer.
 - **Tailscale** (optional) to reach the app from your phone.
-- **macOS or Linux** is the primary platform: every gate has a bash form. On Windows the leak gates and the reference check also ship as
+- **macOS or Linux** is the primary platform: every gate has a bash form. A clean install is
+  tested on macOS only so far. On Windows the leak gates and the reference check also ship as
   PowerShell; a few newer tools are bash only.
 - **The superpowers plugin** (recommended): the doctrine uses its brainstorming, test-driven
   development and systematic debugging disciplines, and falls back to the written versions in
@@ -191,7 +205,7 @@ own if you want its history.
 | Folder | What lives there |
 |---|---|
 | [framework/](framework/CONSTITUTION.md) | The doctrine: the constitution, the engineering standard, routing, continuity, design, remote access |
-| [.claude/skills/](.claude/skills/README.md) | The 26 skills |
+| [.claude/skills/](.claude/skills/README.md) | The 29 skills |
 | [tools/](tools/README.md) | The gates and hooks, the mission-fleet plugin and the Mission Control App |
 | [LIFTOFF.md](LIFTOFF.md) | The one-time guided setup |
 

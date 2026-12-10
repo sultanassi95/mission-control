@@ -60,7 +60,8 @@ button { cursor: pointer; }
 .send { border: 0; background: var(--accent); color: var(--accent-ink); }
 
 /* Tabs */
-.tabs { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--line); background: var(--bg); padding: var(--s1) var(--s1) calc(var(--s2) + env(safe-area-inset-bottom, 0px)); }
+.tabbar { border-top: 1px solid var(--line); background: var(--bg); padding: var(--s1) var(--s1) calc(var(--s2) + env(safe-area-inset-bottom, 0px)); }
+.tabs { display: grid; grid-template-columns: repeat(4, 1fr); }
 .tab { border: 0; background: none; display: flex; flex-direction: column; align-items: center; gap: var(--s1); min-height: calc(var(--target) + var(--s2)); font-size: var(--t-xs); line-height: var(--lh-xs); color: var(--ink-faint); position: relative; border-radius: var(--r-field); padding: var(--s1) 0; }
 .tab[aria-selected="true"] { color: var(--accent); font-weight: 600; }
 .badge { position: absolute; top: 0; left: calc(50% + var(--s2)); min-width: var(--t-lg); height: var(--t-lg); padding: 0 var(--s1); border-radius: var(--r-chip); background: var(--wait); color: var(--bg); font-size: var(--t-xs); line-height: var(--t-lg); font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
@@ -96,6 +97,7 @@ button { cursor: pointer; }
 /* Cards in Flight: Flight's question, a Controller's to-do */
 .gate { border: 1px solid var(--line); background: var(--raised); border-radius: var(--r-card); padding: var(--s4); display: grid; gap: var(--s2); }
 .gate .kind { font-size: var(--t-xs); line-height: var(--lh-xs); text-transform: uppercase; letter-spacing: var(--ls-3); color: var(--ink-faint); display: flex; gap: var(--s2); flex-wrap: wrap; }
+.gate .kind .age { text-transform: none; letter-spacing: normal; }
 .gate h2 { margin: 0; font-size: var(--t-md); line-height: var(--lh-md); font-weight: 400; overflow-wrap: anywhere; }
 .gate h2 a { color: var(--accent); }
 .gate details { font-size: var(--t-sm); line-height: var(--lh-sm); color: var(--ink-soft); }
@@ -193,7 +195,8 @@ button { cursor: pointer; }
   .top { grid-area: top; }
   .main { grid-area: main; padding: var(--s5); }
   .composer { grid-area: composer; }
-  .tabs { grid-area: rail; display: flex; flex-direction: column; gap: var(--s1); border-top: 0; border-right: 1px solid var(--line); padding: var(--s5) var(--s3); }
+  .tabbar { grid-area: rail; border-top: 0; border-right: 1px solid var(--line); padding: var(--s5) var(--s3); }
+  .tabs { display: flex; flex-direction: column; gap: var(--s1); }
   .tab { flex-direction: row; justify-content: flex-start; gap: var(--s3); padding: var(--s2) var(--s3); font-size: var(--t-md); line-height: var(--lh-md); min-height: var(--target); }
   .tab[aria-selected="true"] { background: var(--accent-tint); }
   .badge { position: static; margin-left: auto; }
@@ -207,6 +210,16 @@ button { cursor: pointer; }
   .toast { bottom: var(--s6); }
   .sheet { max-width: var(--sheet-w); border-radius: var(--r-sheet); bottom: var(--s5); }
 }
+
+/* Agents (MC-217): the session's own sub-agents, one `.card` row each (DESIGN.md, Agent row). */
+.agents { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s2); }
+.agents .task { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--ink); }
+/* A row nothing can be done with sits flat on the surface; a card that opens something keeps its border and answers a hover or a press. */
+.agents .card { background: var(--surface); border-color: transparent; }
+button.card:hover, button.card:active { border-color: var(--accent); }
+/* The Agents list is scrolled by keyboard through the page itself, so its focus ring sits inside the edge, where the screen does not clip it. */
+.main:focus-visible { outline-offset: calc(var(--s1) * -1); }
+@media (min-width: 1024px) { .view-agents > * { width: 100%; max-width: var(--read); margin-inline: auto; } }
 
 /* Attachments (MC-107, MC-134): the tray above the composer, and the files a sent message carried (DESIGN.md, Attachments). */
 .attach svg { width: var(--t-lg); height: var(--t-lg); stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
@@ -264,7 +277,8 @@ span.doc { flex-wrap: wrap; column-gap: var(--s2); row-gap: 0; padding-block: va
   .main { grid-area: main; padding: var(--s2) max(var(--s4), env(safe-area-inset-right, 0px)) var(--s2) var(--s4); }
   .composer { grid-area: composer; padding: var(--s1) max(var(--s3), env(safe-area-inset-right, 0px)) calc(var(--s1) + env(safe-area-inset-bottom, 0px)) var(--s3); }
   .quick { display: none; }
-  .tabs { grid-area: rail; display: flex; flex-direction: column; justify-content: center; gap: var(--s1); border-top: 0; border-right: 1px solid var(--line); padding: var(--s1) var(--s1) var(--s1) max(var(--s1), env(safe-area-inset-left, 0px)); }
+  .tabbar { grid-area: rail; display: flex; flex-direction: column; justify-content: center; border-top: 0; border-right: 1px solid var(--line); padding: var(--s1) var(--s1) var(--s1) max(var(--s1), env(safe-area-inset-left, 0px)); }
+  .tabs { display: flex; flex-direction: column; gap: var(--s1); }
   .tab { min-height: var(--target); padding: var(--s1) var(--s2); }
   .view-flight > * { width: 100%; max-width: var(--read); margin-inline: auto; }
   .composer > * { width: 100%; max-width: var(--read); margin-inline: auto; }
